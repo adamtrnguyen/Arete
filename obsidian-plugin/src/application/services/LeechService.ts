@@ -3,8 +3,6 @@ import { StatsCache, ProblematicCard } from '@/domain/stats';
 
 export interface LeechCard extends ProblematicCard {
 	filePath: string;
-	fileName: string;
-	deck: string;
 }
 
 export class LeechService {
@@ -28,8 +26,6 @@ export class LeechService {
 					leeches.push({
 						...card,
 						filePath: concept.filePath,
-						fileName: concept.fileName,
-						deck: concept.primaryDeck,
 					});
 				}
 			}

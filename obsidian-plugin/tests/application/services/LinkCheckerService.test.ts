@@ -51,7 +51,7 @@ describe('LinkCheckerService', () => {
 					arete: true,
 					cards: [
 						{
-							Front: '![[broken-img]]',
+							Front: '![[broken-img]] and [[plain-wikilink]]',
 							Back: 'Valid content',
 							Hint: '![[custom-field.png#heading]] and ![[#local-only]]',
 							tags: '![[ignored-reserved.png]]',
@@ -69,6 +69,10 @@ describe('LinkCheckerService', () => {
 			expect(broken[0].type).toBe('image');
 			expect(app.metadataCache.getFirstLinkpathDest).toHaveBeenCalledWith(
 				'custom-field.png',
+				'test.md',
+			);
+			expect(app.metadataCache.getFirstLinkpathDest).not.toHaveBeenCalledWith(
+				'plain-wikilink',
 				'test.md',
 			);
 		});

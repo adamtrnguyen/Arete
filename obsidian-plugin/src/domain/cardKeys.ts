@@ -1,25 +1,14 @@
 /**
- * Structural metadata keys on a card entry in frontmatter.
+ * Structural metadata keys on a card entry in frontmatter, matching Python's `ARETE_CARD_KEYS`.
  * Every other scalar key is a card content field (e.g. Front, Back, Text).
  */
 const RESERVED_CARD_KEYS: ReadonlySet<string> = new Set([
 	'id',
-	'ID',
 	'model',
-	'Model',
 	'deck',
-	'Deck',
 	'tags',
-	'Tags',
 	'anki',
-	'Anki',
 	'deps',
-	'Deps',
-	'prerequisites',
-	'related',
-	'markdown',
-	'cid',
-	'nid',
 	'__line__',
 ]);
 

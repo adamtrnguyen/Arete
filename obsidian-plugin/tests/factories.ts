@@ -80,7 +80,6 @@ export function ankiCardStats(overrides: Partial<AnkiCardStats> = {}): AnkiCardS
 		ease: 2500,
 		difficulty: 0.3,
 		deckName: TEST_DECK,
-		interval: 10,
 		due: 0,
 		reps: 5,
 		averageTime: 5000,

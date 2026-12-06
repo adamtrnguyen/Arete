@@ -80,10 +80,6 @@
 		box-shadow var(--anim-duration-fast) ease-out;
 }
 
-.arete-gutter-marker.is-end .arete-gutter-bar {
-	background: linear-gradient(to bottom, currentColor, transparent);
-}
-
 .arete-gutter-marker.is-hovered .arete-gutter-bar,
 .arete-gutter-marker:hover .arete-gutter-bar,
 .arete-gutter-marker.is-active .arete-gutter-bar {
@@ -101,6 +97,7 @@
 }
 
 .arete-gutter-marker.is-end .arete-gutter-bar {
+	background: linear-gradient(to bottom, currentColor, transparent);
 	border-bottom-left-radius: var(--radius-s);
 	border-bottom-right-radius: var(--radius-s);
 }
@@ -163,8 +160,8 @@
 }
 
 /* Card Line Highlight */
-.arete-card-highlight {
-	background-color: color-mix(in oklch, var(--interactive-accent) 10%, transparent) !important;
+.cm-editor .cm-line.arete-card-highlight {
+	background-color: color-mix(in oklch, var(--interactive-accent) 10%, transparent);
 	border-left: var(--size-2-1) solid var(--interactive-accent);
 }
 

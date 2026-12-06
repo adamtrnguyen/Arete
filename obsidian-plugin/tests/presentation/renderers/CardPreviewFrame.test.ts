@@ -126,8 +126,9 @@ describe('renderCardPreviewFrame', () => {
 			expect(dom.body.innerHTML).toBe('<b>front</b>');
 			const base = dom.head.children.find((c) => c.tag === 'base');
 			expect(base.href).toBe('app://obsidian.md/index.html');
-			const style = dom.head.children.filter((c) => c.tag === 'style').pop();
-			expect(style.textContent).toBe('.card{color:red}');
+			const styles = dom.head.children.filter((c) => c.tag === 'style');
+			expect(styles[0].textContent).toContain('.arete-type-answer');
+			expect(styles.pop().textContent).toBe('.card{color:red}');
 		});
 
 		it('copies MathJax rules from the CSSOM, or the text when there is no sheet', () => {

@@ -125,7 +125,7 @@ export class CardYamlEditorView extends ItemView {
 		this.previewContainer = rightPanel.createDiv({ cls: 'arete-preview-container' });
 		this.previewContainer.hide();
 
-		await this.loadCards();
+		this.loadCards();
 		this.renderIndex();
 		this.renderToolbar();
 		this.createEditor();
@@ -176,7 +176,7 @@ export class CardYamlEditorView extends ItemView {
 		}
 	}
 
-	private async loadCards() {
+	private loadCards() {
 		this.setParseError(null);
 		const activeFile = this.app.workspace.getActiveFile();
 		if (!activeFile) {
@@ -223,10 +223,9 @@ export class CardYamlEditorView extends ItemView {
 			if (cards !== undefined && cards === this.loadedSourceCards) return;
 		}
 		const reload = () => {
-			void this.loadCards().then(() => {
-				this.renderIndex();
-				this.refreshActiveView();
-			});
+			this.loadCards();
+			this.renderIndex();
+			this.refreshActiveView();
 		};
 		if (this.pendingSync || this.syncDebounceTimer) {
 			void this.flushPendingSync().then(reload);
@@ -384,15 +383,10 @@ export class CardYamlEditorView extends ItemView {
 			viewMode: this.viewMode,
 			settings: this.plugin.settings,
 			statsService: this.plugin.statsService,
-			onScrollToCard: () => void this.scrollToCard(this.currentCardIndex),
+			onScrollToCard: () => this.scrollToCard(this.currentCardIndex),
 			onOpenInAnki: () => void this.openInAnki(this.currentCardIndex),
 			onOpenLocalGraph: () => {
-				const current = this.cards[this.currentCardIndex];
-				if (current && current.id) {
-					void this.plugin.activateLocalGraphView(current.id);
-				} else {
-					void this.plugin.activateLocalGraphView();
-				}
+				void this.plugin.activateLocalGraphView(this.cards[this.currentCardIndex]?.id);
 			},
 			onSelectMode: (mode) => this.setViewMode(mode),
 		});
@@ -822,11 +816,11 @@ export class CardYamlEditorView extends ItemView {
 		if (this.pendingSync?.file.path === file.path) {
 			this.cancelPendingSync();
 		}
-		void this.syncFromMain();
+		this.syncFromMain();
 	}
 
-	private async syncFromMain() {
-		await this.loadCards();
+	private syncFromMain() {
+		this.loadCards();
 		this.renderIndex();
 		this.refreshActiveView();
 	}
@@ -849,7 +843,7 @@ export class CardYamlEditorView extends ItemView {
 		return null;
 	}
 
-	private async scrollToCard(index: number) {
+	private scrollToCard(index: number) {
 		const mdView = this.findMarkdownViewForCurrentFile();
 		if (mdView) {
 			const editor = mdView.editor;
@@ -937,7 +931,7 @@ export class CardYamlEditorView extends ItemView {
 		const sameFile = activeFile !== null && activeFile.path === this.currentFilePath;
 		const flushed = await this.flushPendingSync();
 		if (!flushed && sameFile) return;
-		await this.loadCards();
+		this.loadCards();
 		this.focusCard(cardIndex);
 	}
 
@@ -986,7 +980,7 @@ export class CardYamlEditorView extends ItemView {
 		if (updatedCards) {
 			this.cards = updatedCards;
 		} else {
-			await this.loadCards();
+			this.loadCards();
 		}
 		this.currentCardIndex = nextIndex(this.cards.length);
 		this.renderIndex();

@@ -90,7 +90,7 @@ export class TemplateRenderer {
 					} else if (kind === 'type') {
 						value =
 							side === 'Front'
-								? '<span class="arete-type-answer" style="display:inline-block;min-width:10em;padding:2px 8px;border:1px solid #999;border-radius:4px;color:#888">type answer</span>'
+								? '<span class="arete-type-answer">type answer</span>'
 								: value;
 					} else if (kind === 'hint') {
 						// Blank lines inside <details> let CommonMark/Obsidian parse inner Markdown and math.
@@ -165,8 +165,7 @@ export class TemplateRenderer {
 			return null;
 		}
 
-		// Default to the first card type found (e.g., "Card 1")
-		// TODO: In the future, allow picking specific card type if needed.
+		// Preview the first card template of the model (e.g., "Card 1").
 		const cardTypeName = cardTypeNames[0];
 		const cardTemplates = data.templates[cardTypeName];
 

@@ -12,7 +12,6 @@ import type {
 } from '@/domain/stats';
 import {
 	cardState,
-	difficultyOutOfTen,
 	emptyCardStateCounts,
 	metricStates,
 	shouldReplaceNoteFallback,
@@ -35,7 +34,7 @@ export class StatsService {
 		this.app = app;
 		this.settings = settings;
 		this.client = client;
-		this.cache = initialCache || { concepts: {}, lastFetched: 0 };
+		this.cache = initialCache || { concepts: {} };
 	}
 
 	getCache(): StatsCache {
@@ -43,26 +42,16 @@ export class StatsService {
 	}
 
 	clearCache(): void {
-		this.cache = { concepts: {}, lastFetched: 0 };
+		this.cache = { concepts: {} };
 	}
 
-	private classifyCardIssues(stat: AnkiCardStats): string[] {
+	private isProblematicCard(stat: AnkiCardStats): boolean {
 		const states = metricStates(stat, this.settings);
-		const issues: string[] = [];
-
-		if (states.lapses === 'error') {
-			issues.push(`Lapses: ${stat.lapses}`);
-		}
-
+		if (states.lapses === 'error') return true;
 		if (this.settings.stats_algorithm === 'fsrs') {
-			if (states.difficulty === 'error' && stat.difficulty != null) {
-				issues.push(`Diff: ${difficultyOutOfTen(stat.difficulty).toFixed(1)}/10`);
-			}
-		} else if (states.ease === 'warning') {
-			issues.push(`Ease: ${(stat.ease / 10).toFixed(0)}%`);
+			return states.difficulty === 'error' && stat.difficulty != null;
 		}
-
-		return issues;
+		return states.ease === 'warning';
 	}
 
 	/**
@@ -72,25 +61,16 @@ export class StatsService {
 	recomputeProblematicCards(settings: AretePluginSettings = this.settings): void {
 		this.settings = settings;
 		for (const concept of Object.values(this.cache.concepts)) {
-			const prevBack = new Map<number, string>();
-			for (const p of concept.problematicCards ?? []) {
-				if (p.back) prevBack.set(p.cardId, p.back);
-			}
-
 			const problematic: ProblematicCard[] = [];
 			for (const stat of uniqueCardStats(concept.cardStats ?? {})) {
-				const issues = this.classifyCardIssues(stat);
-				if (issues.length > 0) {
+				if (this.isProblematicCard(stat)) {
 					problematic.push({
 						front: stat.front ?? 'Unknown',
-						back: prevBack.get(stat.cardId) ?? '',
 						cardId: stat.cardId,
 						noteId: stat.noteId,
 						lapses: stat.lapses,
 						ease: stat.ease,
 						difficulty: stat.difficulty,
-						deckName: stat.deckName || 'Default',
-						issue: issues.join(', '),
 					});
 				}
 			}
@@ -103,10 +83,7 @@ export class StatsService {
 
 	async refreshStats(): Promise<ConceptStats[]> {
 		const files = this.app.vault.getMarkdownFiles();
-		const nidMap = new Map<
-			number,
-			{ file: TFile; index: number; front: string; back: string }
-		>();
+		const nidMap = new Map<number, { file: TFile; index: number; front: string }>();
 		const conceptMap: Record<string, ConceptStats> = {};
 		const conceptDeckCounts: Record<string, Record<string, number>> = {}; // filePath -> { deckName: count }
 
@@ -127,12 +104,8 @@ export class StatsService {
 						problematicCardsCount: 0,
 						problematicCards: [],
 						cardStats: {}, // Init empty
-						averageEase: 0,
-						averageDifficulty: null, // Init as null
-						difficultyCount: 0, // NEW: Track valid difficulty
 						totalLapses: 0,
 						score: 0,
-						lastUpdated: Date.now(),
 						// Init raw sums
 						sumDifficulty: 0,
 						countDifficulty: 0,
@@ -155,7 +128,6 @@ export class StatsService {
 									file,
 									index,
 									front: card.Front || card.Text || 'Unknown',
-									back: card.Back || card['Back Extra'] || '',
 								});
 							}
 						}
@@ -167,7 +139,6 @@ export class StatsService {
 		if (nidMap.size === 0) {
 			debugLog('[Arete] No linked Anki cards found in vault.');
 			this.cache.concepts = {};
-			this.cache.lastFetched = Date.now();
 			return [];
 		}
 
@@ -198,17 +169,8 @@ export class StatsService {
 
 			concept.totalCards++;
 			concept.totalLapses += stat.lapses;
-			// Accumulate metrics
-			concept.averageEase += stat.ease;
+			// Accumulate FSRS sums for tree aggregation
 			if (stat.difficulty !== undefined && stat.difficulty !== null) {
-				// If averageDifficulty is null, initialize it to 0 before adding
-				if (concept.averageDifficulty === null) {
-					concept.averageDifficulty = 0;
-				}
-				concept.averageDifficulty += stat.difficulty;
-				concept.difficultyCount = (concept.difficultyCount || 0) + 1;
-
-				// Extended agg
 				concept.sumDifficulty = (concept.sumDifficulty || 0) + stat.difficulty;
 				concept.countDifficulty = (concept.countDifficulty || 0) + 1;
 			}
@@ -229,39 +191,24 @@ export class StatsService {
 			conceptDeckCounts[meta.file.path][deck]++;
 
 			// Check if problematic using the shared domain thresholds
-			const issues = this.classifyCardIssues(stat);
-
-			if (issues.length > 0) {
+			if (this.isProblematicCard(stat)) {
 				concept.problematicCardsCount++;
 				concept.problematicCards.push({
 					front: meta.front,
-					back: meta.back,
 					cardId: stat.cardId,
 					noteId: stat.noteId,
 					lapses: stat.lapses,
 					ease: stat.ease,
 					difficulty: stat.difficulty,
-					deckName: deck,
-					issue: issues.join(', '),
 				});
 			}
 		}
 
-		// Finalize Averages, Scores, and Primary Deck
+		// Finalize Scores and Primary Deck
 		const results: ConceptStats[] = [];
 		for (const key in conceptMap) {
 			const c = conceptMap[key];
 			if (c.totalCards > 0) {
-				c.averageEase = Math.round(c.averageEase / c.totalCards);
-
-				if (c.difficultyCount && c.difficultyCount > 0) {
-					c.averageDifficulty = parseFloat(
-						(c.averageDifficulty! / c.difficultyCount).toFixed(2),
-					);
-				} else {
-					c.averageDifficulty = null; // Explicitly null if no valid difficulty stats
-				}
-
 				c.score = c.problematicCardsCount / c.totalCards;
 
 				// Determine Primary Deck if not already set by YAML
@@ -283,7 +230,6 @@ export class StatsService {
 
 		// Update Cache
 		this.cache.concepts = conceptMap;
-		this.cache.lastFetched = Date.now();
 
 		return results.sort((a, b) => b.score - a.score); // Sort by problematic score desc
 	}
@@ -478,7 +424,6 @@ export class StatsService {
 			ease: d.ease,
 			difficulty: d.difficulty, // 0..1
 			deckName: d.deck_name,
-			interval: d.interval,
 			due: d.due,
 			reps: d.reps,
 			averageTime: d.average_time_ms, // Updated field name

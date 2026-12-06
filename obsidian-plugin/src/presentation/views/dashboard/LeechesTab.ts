@@ -13,10 +13,7 @@ export interface LeechesTabContext {
 	goToCard: (filePath: string, frontText: string, noteId?: number) => void;
 }
 
-export async function renderLeechesTab(
-	ctx: LeechesTabContext,
-	container: HTMLElement,
-): Promise<void> {
+export function renderLeechesTab(ctx: LeechesTabContext, container: HTMLElement): void {
 	const leeches = ctx.leechService.getLeeches(ctx.statsService.getCache());
 
 	if (leeches.length === 0) {

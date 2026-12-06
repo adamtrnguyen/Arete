@@ -52,7 +52,7 @@ function entries(set: Markers): { from: number; marker: any }[] {
 	return out;
 }
 
-const cardMarkers = (set: Markers) => entries(set).filter((e) => 'lineIndex' in e.marker);
+const cardMarkers = (set: Markers) => entries(set).filter((e) => 'index' in e.marker);
 
 const NIDS = [1762277751241, 1762277751465, 1762277751777];
 const threeCards = () =>
@@ -137,19 +137,30 @@ describe('card gutter markers', () => {
 
 		const doc = g.view.state.doc;
 		const { ranges } = CardParserService.parseCards(doc.toString());
-		for (const { from, marker } of cardMarkers(after)) {
-			const range = ranges[marker.index];
-			expect(from).toBe(doc.line(range.startLine + marker.lineIndex + 1).from);
+		for (const range of ranges) {
+			const expectedFroms = Array.from(
+				{ length: range.endLine - range.startLine + 1 },
+				(_, offset) => doc.line(range.startLine + offset + 1).from,
+			);
+			const actualFroms = cardMarkers(after)
+				.filter((e) => e.marker.index === range.index)
+				.map((e) => e.from);
+			expect(actualFroms).toEqual(expectedFroms);
 		}
 
-		const oldByKey = new Map(
-			cardMarkers(before).map((e) => [`${e.marker.index}:${e.marker.lineIndex}`, e.marker]),
-		);
-		for (const { marker } of cardMarkers(after)) {
-			const old = oldByKey.get(`${marker.index}:${marker.lineIndex}`);
-			const equal = !!old && old.compare(marker);
-			expect(equal).toBe(marker.index !== 0);
+		const byCard = (set: Markers, idx: number) =>
+			cardMarkers(set)
+				.filter((e) => e.marker.index === idx)
+				.map((e) => e.marker);
+		// Cards 1 and 2 moved down one line, but every one of their markers still compares equal.
+		for (const idx of [1, 2]) {
+			const prev = byCard(before, idx);
+			const next = byCard(after, idx);
+			expect(next).toHaveLength(prev.length);
+			expect(next.every((m, i) => prev[i].compare(m))).toBe(true);
 		}
+		// Card 0 gained a line, so its marker count grew.
+		expect(byCard(after, 0).length).toBe(byCard(before, 0).length + 1);
 	});
 
 	it('keeps a separate cache per editor view', () => {
@@ -225,9 +236,15 @@ describe('cardRangesField', () => {
 		expect(g.view.state.field(cardRangesField)).toBe(result);
 		expect(g.markers()).toBe(before);
 		const doc = g.view.state.doc;
-		for (const { from, marker } of cardMarkers(before)) {
-			const range = result.ranges[marker.index];
-			expect(from).toBe(doc.line(range.startLine + marker.lineIndex + 1).from);
+		for (const range of result.ranges) {
+			const expectedFroms = Array.from(
+				{ length: range.endLine - range.startLine + 1 },
+				(_, offset) => doc.line(range.startLine + offset + 1).from,
+			);
+			const actualFroms = cardMarkers(before)
+				.filter((e) => e.marker.index === range.index)
+				.map((e) => e.from);
+			expect(actualFroms).toEqual(expectedFroms);
 		}
 	});
 });
@@ -236,7 +253,7 @@ describe('gutter marker eq', () => {
 	const g = setup(threeCards());
 	const all = entries(g.markers());
 	const start = all.find((e) => e.marker.isStart && e.marker.index === 0)!.marker;
-	const skip = all.find((e) => !('lineIndex' in e.marker))!.marker;
+	const skip = all.find((e) => !('index' in e.marker))!.marker;
 	const variant = (m: any, field: string, value: unknown) =>
 		Object.assign(Object.create(Object.getPrototypeOf(m)), m, { [field]: value });
 
@@ -249,8 +266,6 @@ describe('gutter marker eq', () => {
 		['index', (m: any) => m.index + 1],
 		['isStart', (m: any) => !m.isStart],
 		['isEnd', (m: any) => !m.isEnd],
-		['lineIndex', (m: any) => m.lineIndex + 1],
-		['totalLines', (m: any) => m.totalLines + 1],
 		['stats', (m: any) => ({ ...m.stats })],
 		['algorithm', () => 'sm2'],
 		['isSynced', (m: any) => !m.isSynced],
@@ -507,7 +522,7 @@ describe('card gutter DOM', () => {
 
 	it('the skip button is an icon, built without innerHTML', () => {
 		const g = setup(threeCards());
-		const skip = entries(g.markers()).find((e) => !('lineIndex' in e.marker))!.marker;
+		const skip = entries(g.markers()).find((e) => !('index' in e.marker))!.marker;
 		const el = skip.toDOM();
 		expect(jest.requireMock('obsidian').setIcon).toHaveBeenCalledWith(el, 'arrow-down');
 		expect(el.innerHTML).toBeUndefined();

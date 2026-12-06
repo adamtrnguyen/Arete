@@ -3,7 +3,6 @@ import { CheckResultHost, CheckResultModal } from '@presentation/modals/CheckRes
 import { ConfirmModal } from '@presentation/modals/ConfirmModal';
 import { AretePluginSettings } from '@/domain/settings';
 import { StatsCache } from '@/domain/stats';
-import { TemplateRenderer } from '@application/services/TemplateRenderer';
 import { GraphService } from '@application/services/GraphService';
 import { StatsService } from '@application/services/StatsService';
 
@@ -13,7 +12,6 @@ export type SettingsHost = Plugin &
 		settings: AretePluginSettings;
 		statsCache: StatsCache;
 		statsService?: Pick<StatsService, 'clearCache' | 'getCache' | 'recomputeProblematicCards'>;
-		templateRenderer: TemplateRenderer;
 		graphService: GraphService;
 		saveSettings(): Promise<void>;
 		testConfig(): Promise<void>;
@@ -91,7 +89,6 @@ export class AreteSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						this.plugin.settings.renderer_mode = value as 'obsidian' | 'anki';
 						await this.plugin.saveSettings();
-						this.plugin.templateRenderer.setMode(this.plugin.settings.renderer_mode);
 					}),
 			);
 
@@ -242,7 +239,7 @@ export class AreteSettingTab extends PluginSettingTab {
 							this.plugin.statsService.clearCache();
 							this.plugin.statsCache = this.plugin.statsService.getCache();
 						} else {
-							this.plugin.statsCache = { concepts: {}, lastFetched: 0 };
+							this.plugin.statsCache = { concepts: {} };
 						}
 						await this.plugin.saveSettings();
 						(this.app.workspace as any).trigger?.('arete:stats-updated');

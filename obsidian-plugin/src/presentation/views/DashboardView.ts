@@ -149,10 +149,10 @@ export class DashboardView extends ItemView {
 
 		switch (this.activeTab) {
 			case 'overview':
-				await this.renderOverview(contentEl);
+				this.renderOverview(contentEl);
 				break;
 			case 'leeches':
-				await this.renderLeeches(contentEl);
+				this.renderLeeches(contentEl);
 				break;
 			case 'integrity':
 				this.renderIntegrity(contentEl);
@@ -243,7 +243,7 @@ export class DashboardView extends ItemView {
 				this.aggregated?.concepts === this.plugin.statsService.getCache().concepts &&
 				this.aggregated?.thresholds === this.thresholdSnapshot(),
 			rebuildOverview: (el) => {
-				void this.renderOverview(el);
+				this.renderOverview(el);
 			},
 			persistExpansion: () => this.persistExpansion(),
 			openFile: (filePath) => {
@@ -255,7 +255,7 @@ export class DashboardView extends ItemView {
 		};
 	}
 
-	async renderOverview(container: HTMLElement) {
+	renderOverview(container: HTMLElement) {
 		container.empty();
 
 		const conceptsMap = this.plugin.statsService.getCache().concepts;
@@ -297,8 +297,8 @@ export class DashboardView extends ItemView {
 		this.plugin.requestSaveUiState();
 	}
 
-	async renderLeeches(container: HTMLElement) {
-		await renderLeechesTab(
+	renderLeeches(container: HTMLElement) {
+		renderLeechesTab(
 			{
 				settings: this.plugin.settings,
 				statsService: this.plugin.statsService,
@@ -331,11 +331,7 @@ export class DashboardView extends ItemView {
 				},
 				renderSuccess: (el, msg) => this.renderSuccess(el, msg),
 				goToIssue: (file, searchText, line) => {
-					if (line !== undefined) {
-						void this.goToIssue(file, searchText, line);
-					} else {
-						void this.goToIssue(file, searchText);
-					}
+					void this.goToIssue(file, searchText, line);
 				},
 			},
 			container,

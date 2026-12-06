@@ -847,9 +847,7 @@ describe('CardYamlEditorView: field editor', () => {
 				model: 'Basic',
 				deck: 'Math',
 				tags: ['exam'],
-				markdown: true,
-				cid: 10,
-				nid: 20,
+				deps: { requires: ['b'] },
 				Front: 'q',
 				Back: 'a',
 				anki: { nid: 1 },
@@ -1181,10 +1179,10 @@ describe('CardYamlEditorView: scrolling the note editor to a card', () => {
 		expect(editor.setCursor).not.toHaveBeenCalled();
 	});
 
-	it('does nothing when the most recent leaf is not a Markdown editor', async () => {
+	it('does nothing when the most recent leaf is not a Markdown editor', () => {
 		const { view, app } = makeView(cards());
 		app.workspace.getMostRecentLeaf = jest.fn().mockReturnValue({ view: {} });
-		await expect(view.scrollToCard(0)).resolves.toBeUndefined();
+		expect(() => view.scrollToCard(0)).not.toThrow();
 	});
 
 	it('prefers the MarkdownView leaf matching currentFilePath over an unrelated recent leaf', async () => {

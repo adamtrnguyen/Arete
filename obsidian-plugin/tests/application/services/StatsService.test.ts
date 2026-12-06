@@ -153,7 +153,7 @@ describe('StatsService', () => {
 
 		const stats = await service.refreshStats();
 		expect(stats[0].problematicCardsCount).toBe(1);
-		expect(stats[0].problematicCards[0].issue).toContain('Diff: 8.0/10');
+		expect(stats[0].problematicCards[0]).toMatchObject({ cardId: 1, difficulty: 0.8 });
 	});
 
 	test('merges multiple cards per nid (FSRS)', async () => {
@@ -415,8 +415,11 @@ describe('StatsService', () => {
 		expect(concept.problematicCardsCount).toBe(1);
 		expect(concept.score).toBe(0.5);
 		expect(concept.problematicCards).toHaveLength(1);
-		expect(concept.problematicCards[0].cardId).toBe(1);
-		expect(concept.problematicCards[0].issue).toBe('Lapses: 3, Diff: 8.0/10');
+		expect(concept.problematicCards[0]).toMatchObject({
+			cardId: 1,
+			lapses: 3,
+			difficulty: 0.8,
+		});
 
 		// Loosening thresholds clears the issue again.
 		service.settings.stats_difficulty_threshold = 0.95;

@@ -125,9 +125,7 @@ function renderNodeBody(
 	depth: number,
 ): void {
 	if (!node.isLeaf && ctx.expandedDecks.has(node.deckName)) {
-		Object.values(node.children).forEach((child) =>
-			renderDeckNodeView(ctx, body, child, depth + 1),
-		);
+		node.children.forEach((child) => renderDeckNodeView(ctx, body, child, depth + 1));
 	} else if (node.isLeaf && ctx.expandedConcepts.has(node.filePath)) {
 		const concept = ctx.statsService.getCache().concepts[node.filePath];
 		if (concept) {

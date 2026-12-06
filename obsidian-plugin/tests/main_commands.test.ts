@@ -599,7 +599,6 @@ describe('AretePlugin commands, views and status bar', () => {
 		test('saveStats stores the deduplicated stats cache beside the settings', async () => {
 			const stat = { cardId: 10, noteId: 99, lapses: 1, ease: 2500 };
 			const cache = {
-				lastFetched: 123,
 				concepts: { 'A.md': { cardStats: { 10: stat, 99: stat } } },
 			};
 			(plugin.statsService.getCache as jest.Mock).mockReturnValue(cache);
@@ -608,7 +607,6 @@ describe('AretePlugin commands, views and status bar', () => {
 
 			const savedCache = (plugin.saveData as jest.Mock).mock.calls.pop()![0].statsCache;
 			expect(savedCache).toEqual({
-				lastFetched: 123,
 				concepts: { 'A.md': { cardStats: { 10: stat } } },
 			});
 			// In-memory noteId alias stays intact for gutter lookup.

@@ -1,8 +1,6 @@
 /**
- * LocalGraphView - Physics-based dependency graph utilizing D3.js
- *
- * Replaces the static column view with an interactive force-directed graph
- * that mimics Obsidian's native graph view behavior.
+ * LocalGraphView - Force-directed dependency graph utilizing D3.js
+ * and 3d-force-graph.
  */
 
 import { ItemView, WorkspaceLeaf, setIcon, setTooltip, TFile, Component } from 'obsidian';
@@ -50,7 +48,6 @@ interface GraphNode extends d3.SimulationNodeDatum {
 	group: 'center' | 'prereq' | 'dependent' | 'related';
 	filePath: string;
 	lineNumber: number;
-	radius?: number;
 }
 
 interface GraphLink extends d3.SimulationLinkDatum<GraphNode> {
@@ -565,7 +562,6 @@ export class LocalGraphView extends ItemView {
 					group,
 					filePath: nodeData.filePath,
 					lineNumber: nodeData.lineNumber,
-					radius: group === 'center' ? 8 : 5,
 				});
 			}
 		};
@@ -649,10 +645,7 @@ export class LocalGraphView extends ItemView {
 
 		// Apply clustering force in 2D mode if enabled
 		if (this.clusteringEnabled) {
-			applyFileClusteringForce2D(this.simulation, nodes, {
-				forceXName: 'cluster',
-				radius: 300,
-			});
+			applyFileClusteringForce2D(this.simulation, nodes, { radius: 300 });
 		}
 
 		// Links

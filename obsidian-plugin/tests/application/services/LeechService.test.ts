@@ -38,7 +38,7 @@ describe('LeechService', () => {
 		expect(leeches[1].cardId).toBe(1); // (5)
 		expect(leeches[2].cardId).toBe(3); // (2)
 		expect(leeches[0].filePath).toBe('f1.md');
-		expect(leeches[0].deck).toBe('D1');
+		expect(leeches[2].filePath).toBe('f2.md');
 	});
 
 	test('suspendCard calls areteClient', async () => {

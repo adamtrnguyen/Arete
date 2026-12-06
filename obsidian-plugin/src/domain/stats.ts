@@ -13,7 +13,6 @@ export interface AnkiCardStats {
 	ease: number; // Factor (SM-2)
 	difficulty?: number; // FSRS difficulty, normalized 0..1 (see difficultyOutOfTen)
 	deckName: string;
-	interval: number;
 	due: number; // Epoch
 	reps: number;
 	averageTime: number; // ms
@@ -35,14 +34,11 @@ export interface AnkiCardStats {
 
 export interface ProblematicCard {
 	front: string;
-	back: string;
 	cardId: number;
 	noteId: number;
 	lapses: number;
 	ease: number;
 	difficulty?: number;
-	deckName: string;
-	issue: string; // e.g. "High Lapses (5)" or "Ease Hell (130%)"
 }
 
 export interface ConceptStats {
@@ -52,13 +48,9 @@ export interface ConceptStats {
 	totalCards: number;
 	problematicCardsCount: number;
 	problematicCards: ProblematicCard[];
-	cardStats: Record<number, AnkiCardStats>; // Store all stats by Note ID
-	averageEase: number;
-	averageDifficulty: number | null; // Null if no FSRS data found
-	difficultyCount?: number; // Internal tracking
+	cardStats: Record<number, AnkiCardStats>; // Store all stats by Card ID (and Note ID fallback in memory)
 	totalLapses: number;
 	score: number; // 0.0 to 1.0 (Problematic Ratio)
-	lastUpdated: number;
 	// Raw sums for aggregation
 	sumDifficulty?: number;
 	countDifficulty?: number;
@@ -92,10 +84,9 @@ export interface StatsNode {
 
 export interface StatsCache {
 	concepts: Record<string, ConceptStats>; // Keyed by filePath
-	lastFetched: number;
 }
 
-export const DEFAULT_FSRS6_DECAY = 0.1542;
+const DEFAULT_FSRS6_DECAY = 0.1542;
 
 /**
  * FSRS-6 power-law retrievability: `R(t, S) = (1 + factor * t / S)^(-d)`,
@@ -187,11 +178,32 @@ const DROPPED_CARD_STAT_KEYS = new Set([
 	'volatility',
 	'retAtReview',
 	'fsrsHistoryMissing',
+	'interval',
 ]);
 
 function stripLegacyCardStatFields(stat: AnkiCardStats): AnkiCardStats {
 	const entries = Object.entries(stat).filter(([k]) => !DROPPED_CARD_STAT_KEYS.has(k));
 	return Object.fromEntries(entries) as unknown as AnkiCardStats;
+}
+
+function normalizeProblematicCard(raw: unknown): ProblematicCard | null {
+	if (!isPlainObject(raw)) return null;
+	if (typeof raw.cardId !== 'number' || !Number.isFinite(raw.cardId)) return null;
+	const card: ProblematicCard = {
+		front: typeof raw.front === 'string' ? raw.front : 'Unknown',
+		cardId: raw.cardId,
+		noteId: typeof raw.noteId === 'number' && Number.isFinite(raw.noteId) ? raw.noteId : 0,
+		lapses: typeof raw.lapses === 'number' && Number.isFinite(raw.lapses) ? raw.lapses : 0,
+		ease: typeof raw.ease === 'number' && Number.isFinite(raw.ease) ? raw.ease : 0,
+	};
+	if (typeof raw.difficulty === 'number' && Number.isFinite(raw.difficulty)) {
+		card.difficulty = raw.difficulty;
+	}
+	return card;
+}
+
+function finiteOrUndefined(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -203,13 +215,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * rebuild the `noteId` fallback entries that `serializeStatsCache` strips on save.
  */
 export function normalizeStatsCache(raw: unknown, algorithm: 'fsrs' | 'sm2' = 'fsrs'): StatsCache {
-	if (!isPlainObject(raw)) return { concepts: {}, lastFetched: 0 };
-	const lastFetched =
-		typeof raw.lastFetched === 'number' &&
-		Number.isFinite(raw.lastFetched) &&
-		raw.lastFetched >= 0
-			? raw.lastFetched
-			: 0;
+	if (!isPlainObject(raw)) return { concepts: {} };
 	const concepts: Record<string, ConceptStats> = {};
 	if (isPlainObject(raw.concepts)) {
 		for (const [filePath, entry] of Object.entries(raw.concepts)) {
@@ -237,8 +243,12 @@ export function normalizeStatsCache(raw: unknown, algorithm: 'fsrs' | 'sm2' = 'f
 				const nid = Number(nidStr);
 				if (!(nid in rebuilt)) rebuilt[nid] = stat;
 			}
-			concepts[filePath] = {
-				...(entry as unknown as ConceptStats),
+			const problematicCards = Array.isArray(entry.problematicCards)
+				? entry.problematicCards
+						.map(normalizeProblematicCard)
+						.filter((c): c is ProblematicCard => c !== null)
+				: [];
+			const concept: ConceptStats = {
 				filePath: typeof entry.filePath === 'string' ? entry.filePath : filePath,
 				fileName: typeof entry.fileName === 'string' ? entry.fileName : filePath,
 				primaryDeck: typeof entry.primaryDeck === 'string' ? entry.primaryDeck : 'Unknown',
@@ -251,19 +261,8 @@ export function normalizeStatsCache(raw: unknown, algorithm: 'fsrs' | 'sm2' = 'f
 					Number.isFinite(entry.problematicCardsCount)
 						? entry.problematicCardsCount
 						: 0,
-				problematicCards: Array.isArray(entry.problematicCards)
-					? entry.problematicCards
-					: [],
+				problematicCards,
 				cardStats: rebuilt,
-				averageEase:
-					typeof entry.averageEase === 'number' && Number.isFinite(entry.averageEase)
-						? entry.averageEase
-						: 0,
-				averageDifficulty:
-					typeof entry.averageDifficulty === 'number' &&
-					Number.isFinite(entry.averageDifficulty)
-						? entry.averageDifficulty
-						: null,
 				totalLapses:
 					typeof entry.totalLapses === 'number' && Number.isFinite(entry.totalLapses)
 						? entry.totalLapses
@@ -272,14 +271,24 @@ export function normalizeStatsCache(raw: unknown, algorithm: 'fsrs' | 'sm2' = 'f
 					typeof entry.score === 'number' && Number.isFinite(entry.score)
 						? entry.score
 						: 0,
-				lastUpdated:
-					typeof entry.lastUpdated === 'number' && Number.isFinite(entry.lastUpdated)
-						? entry.lastUpdated
-						: 0,
 			};
+			const sumDifficulty = finiteOrUndefined(entry.sumDifficulty);
+			const countDifficulty = finiteOrUndefined(entry.countDifficulty);
+			const sumStability = finiteOrUndefined(entry.sumStability);
+			const countStability = finiteOrUndefined(entry.countStability);
+			const sumRetrievability = finiteOrUndefined(entry.sumRetrievability);
+			const countRetrievability = finiteOrUndefined(entry.countRetrievability);
+			if (sumDifficulty !== undefined) concept.sumDifficulty = sumDifficulty;
+			if (countDifficulty !== undefined) concept.countDifficulty = countDifficulty;
+			if (sumStability !== undefined) concept.sumStability = sumStability;
+			if (countStability !== undefined) concept.countStability = countStability;
+			if (sumRetrievability !== undefined) concept.sumRetrievability = sumRetrievability;
+			if (countRetrievability !== undefined)
+				concept.countRetrievability = countRetrievability;
+			concepts[filePath] = concept;
 		}
 	}
-	return { concepts, lastFetched };
+	return { concepts };
 }
 
 /**
@@ -287,7 +296,7 @@ export function normalizeStatsCache(raw: unknown, algorithm: 'fsrs' | 'sm2' = 'f
  * of duplicating every card object under both `cardId` and `noteId`.
  */
 export function serializeStatsCache(cache: StatsCache | undefined): StatsCache {
-	if (!cache) return { concepts: {}, lastFetched: 0 };
+	if (!cache) return { concepts: {} };
 	const concepts: Record<string, ConceptStats> = {};
 	for (const [filePath, concept] of Object.entries(cache.concepts ?? {})) {
 		if (!concept || !isPlainObject(concept.cardStats)) {
@@ -302,7 +311,7 @@ export function serializeStatsCache(cache: StatsCache | undefined): StatsCache {
 		}
 		concepts[filePath] = { ...concept, cardStats: deduped };
 	}
-	return { ...cache, concepts };
+	return { concepts };
 }
 
 /** A metric against its cut-offs. `none`: the stat is absent, so there is nothing to judge. */

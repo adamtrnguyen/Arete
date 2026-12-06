@@ -130,11 +130,9 @@ export class DependencyResolver {
 		const dependentIds = new Set<string>();
 		const relatedIds = new Set<string>();
 
-		// Walk prerequisites backward
-		this.walkPrereqs(cardId, depth, prereqIds);
-
-		// Walk dependents forward
-		this.walkDependents(cardId, depth, dependentIds);
+		// Walk prerequisites backward and dependents forward
+		this.walk(cardId, depth, prereqIds, (id) => this.graphBuilder.getPrerequisites(id));
+		this.walk(cardId, depth, dependentIds, (id) => this.graphBuilder.getDependents(id));
 
 		// Get direct related
 		for (const relId of this.graphBuilder.getRelated(cardId)) {
@@ -202,40 +200,14 @@ export class DependencyResolver {
 	// --- Private helpers ---
 
 	/**
-	 * BFS traversal to collect prerequisites up to set depth.
+	 * BFS traversal up to `maxDepth` hops using `getNeighbors`.
 	 */
-	private walkPrereqs(startCardId: string, maxDepth: number, collected: Set<string>): void {
-		if (maxDepth <= 0) return;
-
-		// Queue: { id, depth } (depth is distance from start)
-		const queue: Array<{ id: string; distance: number }> = [{ id: startCardId, distance: 0 }];
-		const visited = new Set<string>([startCardId]);
-
-		while (queue.length > 0) {
-			const { id, distance } = queue.shift()!;
-
-			if (distance >= maxDepth) continue;
-
-			// Get prereqs (outgoing/upstream)
-			const neighbors = this.graphBuilder.getPrerequisites(id);
-			for (const nid of neighbors) {
-				if (this.graphBuilder.hasNode(nid)) {
-					// We collect it
-					collected.add(nid);
-
-					if (!visited.has(nid)) {
-						visited.add(nid);
-						queue.push({ id: nid, distance: distance + 1 });
-					}
-				}
-			}
-		}
-	}
-
-	/**
-	 * BFS traversal to collect dependents up to set depth.
-	 */
-	private walkDependents(startCardId: string, maxDepth: number, collected: Set<string>): void {
+	private walk(
+		startCardId: string,
+		maxDepth: number,
+		collected: Set<string>,
+		getNeighbors: (id: string) => Iterable<string>,
+	): void {
 		if (maxDepth <= 0) return;
 
 		const queue: Array<{ id: string; distance: number }> = [{ id: startCardId, distance: 0 }];
@@ -243,15 +215,11 @@ export class DependencyResolver {
 
 		while (queue.length > 0) {
 			const { id, distance } = queue.shift()!;
-
 			if (distance >= maxDepth) continue;
 
-			// Get dependents (incoming/downstream)
-			const neighbors = this.graphBuilder.getDependents(id);
-			for (const nid of neighbors) {
+			for (const nid of getNeighbors(id)) {
 				if (this.graphBuilder.hasNode(nid)) {
 					collected.add(nid);
-
 					if (!visited.has(nid)) {
 						visited.add(nid);
 						queue.push({ id: nid, distance: distance + 1 });

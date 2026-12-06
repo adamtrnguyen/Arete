@@ -2,7 +2,6 @@ import { App, ButtonComponent, ExtraButtonComponent, Notice, TFile, setTooltip }
 import { BrokenReference, LinkCheckerService } from '@application/services/LinkCheckerService';
 
 const INTEGRITY_TYPE_LABEL: Record<BrokenReference['type'], string> = {
-	link: 'Broken link',
 	image: 'Broken image',
 	'invalid-yaml': 'Invalid YAML',
 };
@@ -77,7 +76,7 @@ export function renderIntegrityTab(ctx: IntegrityTabContext, container: HTMLElem
 	if (!brokenRefs) return;
 
 	if (brokenRefs.length === 0) {
-		ctx.renderSuccess(container, 'No broken links or missing images found!');
+		ctx.renderSuccess(container, 'No missing images or YAML issues found.');
 		return;
 	}
 

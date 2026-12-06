@@ -7,14 +7,12 @@ export interface BrokenReference {
 	sourceFile: TFile;
 	linkText: string;
 	linkPath: string; // The resolved path we tried to find
-	type: 'link' | 'image' | 'invalid-yaml';
+	type: 'image' | 'invalid-yaml';
 	errorMessage?: string; // Detailed error from CLI
 	errorLine?: number; // 1-based line number from CLI for invalid YAML
-	position: {
-		start: { line: number; col: number; offset: number };
-		end: { line: number; col: number; offset: number };
-	} | null;
 }
+
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.svg', '.webp']);
 
 /** A YAML block the metadata cache could not parse: empty, or invalid. */
 export type FrontmatterProblem = 'empty' | 'invalid';
@@ -150,25 +148,13 @@ export class LinkCheckerService {
 					const dest = this.app.metadataCache.getFirstLinkpathDest(targetPath, file.path);
 					if (!dest) {
 						// STRICT CHECK: Only report if it has a known image extension
-						const imageExtensions = [
-							'.png',
-							'.jpg',
-							'.jpeg',
-							'.gif',
-							'.bmp',
-							'.svg',
-							'.webp',
-						];
-						const lower = targetPath.toLowerCase();
-						const hasImageExt = imageExtensions.some((ext) => lower.endsWith(ext));
-
-						if (hasImageExt) {
+						const ext = path.extname(targetPath).toLowerCase();
+						if (IMAGE_EXTENSIONS.has(ext)) {
 							broken.push({
 								sourceFile: file,
 								linkText: embed.original,
 								linkPath: embed.link,
 								type: 'image',
-								position: embed.position,
 							});
 						}
 					}
@@ -185,30 +171,25 @@ export class LinkCheckerService {
 		brokenList: BrokenReference[],
 		context: string,
 	) {
-		// Regex for [[wikilinks]] and ![[embeds]]
-		const linkRegex = /(!?)\[\[([^|\]]+)(?:\|[^\]]+)?\]\]/g;
+		// Match ![[embeds]] only — plain wikilinks are not reported as broken images.
+		const embedRegex = /!\[\[([^|\]]+)(?:\|[^\]]+)?\]\]/g;
 		let match;
 
-		while ((match = linkRegex.exec(text)) !== null) {
-			const isEmbed = match[1] === '!';
-			const linkPath = match[2]; // The path part (may include #heading or #^block)
+		while ((match = embedRegex.exec(text)) !== null) {
+			const linkPath = match[1]; // The path part (may include #heading or #^block)
 			const targetPath = linkPath.split('#')[0];
 			if (!targetPath) continue;
 			const original = match[0];
 
 			const dest = this.app.metadataCache.getFirstLinkpathDest(targetPath, file.path);
-
 			if (!dest) {
 				// Frontmatter context: report every broken embed, whatever its extension.
-				if (isEmbed) {
-					brokenList.push({
-						sourceFile: file,
-						linkText: `${context}: ${original}`, // Add context since we lack line numbers
-						linkPath: linkPath,
-						type: 'image',
-						position: null,
-					});
-				}
+				brokenList.push({
+					sourceFile: file,
+					linkText: `${context}: ${original}`, // Add context since we lack line numbers
+					linkPath: linkPath,
+					type: 'image',
+				});
 			}
 		}
 	}
@@ -224,7 +205,6 @@ export class LinkCheckerService {
 				type: 'invalid-yaml',
 				errorMessage: 'Empty Frontmatter. Please add content or remove the block.',
 				errorLine: 1,
-				position: null,
 			};
 		}
 
@@ -263,7 +243,6 @@ export class LinkCheckerService {
 				type: 'invalid-yaml',
 				errorMessage: reason,
 				errorLine,
-				position: null,
 			};
 		}
 		return null;

@@ -3,7 +3,6 @@ import * as d3 from '@/presentation/graph/D3';
 interface ClusterCentroid {
 	x: number;
 	y: number;
-	z: number;
 }
 
 export function hashToHue(str: string): number {
@@ -15,7 +14,7 @@ export function hashToHue(str: string): number {
 }
 
 /**
- * Distribute distinct file clusters around a ring (with alternating z depth for 3D).
+ * Distribute distinct file clusters around a ring.
  */
 function computeFileClusterCentroids(
 	filePaths: Iterable<string>,
@@ -36,7 +35,6 @@ function computeFileClusterCentroids(
 		centroids.set(fp, {
 			x: Math.cos(angle) * ringRadius,
 			y: Math.sin(angle) * ringRadius,
-			z: (i % 2 === 0 ? 1 : -1) * 100,
 		});
 		i++;
 	}
@@ -46,15 +44,15 @@ function computeFileClusterCentroids(
 export function applyFileClusteringForce2D<N extends d3.SimulationNodeDatum & { filePath: string }>(
 	simulation: d3.Simulation<N, any>,
 	nodes: N[],
-	options: { forceXName?: string; radius?: number; strength?: number } = {},
+	options: { radius?: number; strength?: number } = {},
 ): void {
-	const { forceXName = 'clusterX', radius, strength = 0.3 } = options;
+	const { radius, strength = 0.3 } = options;
 	const centroids = computeFileClusterCentroids(
 		nodes.map((n) => n.filePath),
 		radius,
 	);
 	simulation.force(
-		forceXName,
+		'clusterX',
 		d3
 			.forceX<N>()
 			.x((d) => centroids.get(d.filePath)?.x || 0)
@@ -122,7 +120,7 @@ export function observeElementResize(el: HTMLElement, onResize: () => void): Res
 	return observer;
 }
 
-export function appendArrowMarker(
+function appendArrowMarker(
 	svg: d3.Selection<SVGSVGElement, unknown, null, undefined>,
 	id: string,
 	arrowClass: string,

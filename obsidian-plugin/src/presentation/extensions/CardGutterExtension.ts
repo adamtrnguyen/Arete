@@ -94,8 +94,6 @@ class CardGutterMarker extends GutterMarker {
 	index: number;
 	isStart: boolean;
 	isEnd: boolean;
-	lineIndex: number;
-	totalLines: number;
 	stats: AnkiCardStats | null;
 	algorithm: 'fsrs' | 'sm2';
 	isSynced: boolean;
@@ -108,8 +106,6 @@ class CardGutterMarker extends GutterMarker {
 		index: number,
 		isStart: boolean,
 		isEnd: boolean,
-		lineIndex: number,
-		totalLines: number,
 		stats: AnkiCardStats | null,
 		algorithm: 'fsrs' | 'sm2',
 		isSynced: boolean,
@@ -120,8 +116,6 @@ class CardGutterMarker extends GutterMarker {
 		this.index = index;
 		this.isStart = isStart;
 		this.isEnd = isEnd;
-		this.lineIndex = lineIndex;
-		this.totalLines = totalLines;
 		this.stats = stats;
 		this.algorithm = algorithm;
 		this.isSynced = isSynced;
@@ -141,8 +135,6 @@ class CardGutterMarker extends GutterMarker {
 			other.index === this.index &&
 			other.isStart === this.isStart &&
 			other.isEnd === this.isEnd &&
-			other.lineIndex === this.lineIndex &&
-			other.totalLines === this.totalLines &&
 			other.stats === this.stats &&
 			other.algorithm === this.algorithm &&
 			other.isSynced === this.isSynced &&
@@ -396,8 +388,6 @@ export function createCardGutter(
 						const line = view.state.doc.line(lineNum + 1); // 1-indexed
 						const isStart = lineNum === range.startLine;
 						const isEnd = lineNum === range.endLine;
-						const totalLines = range.endLine - range.startLine + 1;
-						const lineIndex = lineNum - range.startLine;
 
 						builder.add(
 							line.from,
@@ -406,8 +396,6 @@ export function createCardGutter(
 								range.index,
 								isStart,
 								isEnd,
-								lineIndex,
-								totalLines,
 								stats,
 								thresholds.stats_algorithm,
 								isSynced,

@@ -316,7 +316,7 @@ describe('DashboardView shell', () => {
 		const scanPromise = m.rec.buttons[0].onClick!();
 		rerender.mockClear();
 		closed = true;
-		finishScan([{ type: 'link' }]);
+		finishScan([{ type: 'image' }]);
 		await scanPromise;
 
 		expect(setBrokenRefs).not.toHaveBeenCalled();
@@ -654,7 +654,6 @@ describe('DashboardView integrity', () => {
 		linkText: '![[pic.png]]',
 		linkPath: 'pic.png',
 		type: 'image',
-		position: null as null,
 		...over,
 	});
 
@@ -718,15 +717,11 @@ describe('DashboardView integrity', () => {
 
 	it('labels badges in sentence case and flags invalid YAML with mod-error', () => {
 		const { el, rec } = renderIntegrity({
-			refs: [
-				ref(),
-				ref({ type: 'link' }),
-				ref({ type: 'invalid-yaml', errorMessage: 'bad' }),
-			],
+			refs: [ref(), ref({ type: 'invalid-yaml', errorMessage: 'bad' })],
 		});
 		const badges = walk(el).filter((w) => w.classes.includes('arete-badge'));
-		expect(badges.map((b) => b.text)).toEqual(['Broken image', 'Broken link', 'Invalid YAML']);
-		expect(badges.map((b) => b.classes.includes('mod-error'))).toEqual([false, false, true]);
+		expect(badges.map((b) => b.text)).toEqual(['Broken image', 'Invalid YAML']);
+		expect(badges.map((b) => b.classes.includes('mod-error'))).toEqual([false, true]);
 		expect(rec.tooltips.map((t) => t.text)).toContain('bad');
 	});
 
@@ -739,7 +734,7 @@ describe('DashboardView integrity', () => {
 		});
 		const go = jest.spyOn(view, 'goToIssue').mockResolvedValue(undefined);
 		rec.extraButtons[0].onClick!();
-		expect(go).toHaveBeenCalledWith({ basename: 'Note' }, '![[pic.png]]');
+		expect(go).toHaveBeenCalledWith({ basename: 'Note' }, '![[pic.png]]', undefined);
 	});
 
 	it('passes the parsed 0-based line to goToIssue for invalid-yaml and empty-yaml entries', () => {

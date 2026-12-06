@@ -27,7 +27,7 @@ const BASELINE: Record<string, Row> = {
 	},
 	zIndexLiteral: { re: /z-index:\s*-?\d+/g, max: 1, use: 'var(--layer-*)' },
 	transitionAll: { re: /transition:\s*all\b/g, max: 0, use: 'a list of named properties' },
-	important: { re: /!important/g, max: 1, use: 'raise specificity instead' },
+	important: { re: /!important/g, max: 0, use: 'raise specificity instead' },
 };
 
 /** Source of a stylesheet without its comments, so prose in a comment is not counted. */

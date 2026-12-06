@@ -10,7 +10,7 @@ jest.mock('@infrastructure/arete/CheckService');
 jest.mock('@application/services/StatsService', () => ({
 	StatsService: jest.fn().mockImplementation(() => ({
 		refreshStats: jest.fn().mockResolvedValue([]),
-		getCache: jest.fn().mockReturnValue({ concepts: {}, lastFetched: 0 }),
+		getCache: jest.fn().mockReturnValue({ concepts: {} }),
 		settings: {},
 	})),
 }));
@@ -67,7 +67,7 @@ describe('AretePlugin: what a click in the card gutter does', () => {
 		it('highlights the card, focuses it in the editor, and announces it to the graph', () => {
 			onCardClick(1);
 
-			expect(plugin.highlightCardLines).toHaveBeenCalledWith(1);
+			expect(plugin.highlightCardLines).toHaveBeenCalledWith(1, undefined);
 			expect(plugin.syncYamlEditorToCard).toHaveBeenCalledWith(1);
 			expect(plugin.getCardContext('N.md')).toBe('arete_B');
 			expect(app.workspace.trigger).toHaveBeenCalledWith('arete:card-selected', 'arete_B');
@@ -76,7 +76,7 @@ describe('AretePlugin: what a click in the card gutter does', () => {
 		it('a card with no id is highlighted but not announced', () => {
 			onCardClick(2);
 
-			expect(plugin.highlightCardLines).toHaveBeenCalledWith(2);
+			expect(plugin.highlightCardLines).toHaveBeenCalledWith(2, undefined);
 			expect(plugin.getCardContext('N.md')).toBeUndefined();
 			expect(app.workspace.trigger).not.toHaveBeenCalled();
 		});
@@ -89,7 +89,7 @@ describe('AretePlugin: what a click in the card gutter does', () => {
 		it('with no active note it still highlights and focuses', () => {
 			app.workspace.getActiveFile.mockReturnValue(null);
 			onCardClick(0);
-			expect(plugin.highlightCardLines).toHaveBeenCalledWith(0);
+			expect(plugin.highlightCardLines).toHaveBeenCalledWith(0, undefined);
 			expect(plugin.syncYamlEditorToCard).toHaveBeenCalledWith(0);
 			expect(app.workspace.trigger).not.toHaveBeenCalled();
 		});

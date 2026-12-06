@@ -198,9 +198,7 @@ describe('TemplateRenderer', () => {
 			},
 		});
 		const front = await renderer.render('Typed', 'Front', { Front: 'Q', Back: 'A' }, opts);
-		expect(front?.html).toBe(
-			'Q<br><span class="arete-type-answer" style="display:inline-block;min-width:10em;padding:2px 8px;border:1px solid #999;border-radius:4px;color:#888">type answer</span>',
-		);
+		expect(front?.html).toBe('Q<br><span class="arete-type-answer">type answer</span>');
 	});
 
 	describe('field rendering cost', () => {

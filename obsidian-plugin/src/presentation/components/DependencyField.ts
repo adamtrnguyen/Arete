@@ -1,10 +1,9 @@
 import { App, ButtonComponent, ExtraButtonComponent, setIcon } from 'obsidian';
 import { DependencySelectionModal } from '@/presentation/modals/DependencySelectionModal';
 
-export interface Dependency {
+interface Dependency {
 	type: 'file' | 'card';
 	value: string; // basename or card ID
-	label?: string; // Display text
 }
 
 export class DependencyField {
@@ -29,7 +28,6 @@ export class DependencyField {
 		this.dependencies = initialValues.map((val) => ({
 			type: val.startsWith('arete_') ? 'card' : 'file',
 			value: val,
-			label: val, // We'll resolve labels later
 		}));
 
 		this.render();
@@ -71,7 +69,7 @@ export class DependencyField {
 			setIcon(iconSpan, dep.type === 'card' ? 'id-card' : 'file-text');
 
 			// Text
-			chip.createSpan({ text: dep.label || dep.value, cls: 'arete-dep-text' });
+			chip.createSpan({ text: dep.value, cls: 'arete-dep-text' });
 
 			// Remove
 			new ExtraButtonComponent(chip)
@@ -88,7 +86,7 @@ export class DependencyField {
 	private addDependency(type: 'file' | 'card', value: string) {
 		if (this.dependencies.find((d) => d.value === value)) return;
 
-		this.dependencies.push({ type, value, label: value });
+		this.dependencies.push({ type, value });
 		this.update();
 	}
 

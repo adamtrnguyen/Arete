@@ -45,7 +45,7 @@ describe('plugin load', () => {
 
 	test('initializes statsCache on fresh install and persists it after stats refresh', async () => {
 		await load({});
-		expect(plugin.statsCache).toEqual({ concepts: {}, lastFetched: 0 });
+		expect(plugin.statsCache).toEqual({ concepts: {} });
 		expect(plugin.statsService.getCache()).toBe(plugin.statsCache);
 
 		const saveData = jest.fn().mockResolvedValue(undefined);
@@ -53,7 +53,6 @@ describe('plugin load', () => {
 		const refreshedConcept = { filePath: 'A.md', totalCards: 1 } as any;
 		jest.spyOn(plugin.statsService, 'refreshStats').mockImplementation(async () => {
 			plugin.statsService.getCache().concepts['A.md'] = refreshedConcept;
-			plugin.statsService.getCache().lastFetched = 12345;
 			return [refreshedConcept];
 		});
 
@@ -62,7 +61,7 @@ describe('plugin load', () => {
 
 		expect(saveData).toHaveBeenCalledWith(
 			expect.objectContaining({
-				statsCache: { concepts: { 'A.md': refreshedConcept }, lastFetched: 12345 },
+				statsCache: { concepts: { 'A.md': refreshedConcept } },
 			}),
 		);
 	});

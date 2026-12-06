@@ -11,16 +11,15 @@ describe('AreteSettingTab: what each control writes and triggers', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		app = new App();
-		let clearedCache: { concepts: Record<string, unknown>; lastFetched: number } = {
+		let clearedCache: { concepts: Record<string, unknown> } = {
 			concepts: { 'A.md': {} },
-			lastFetched: 5,
 		};
 		plugin = {
 			settings: { ...DEFAULT_SETTINGS },
 			statsCache: clearedCache,
 			statsService: {
 				clearCache: jest.fn(() => {
-					clearedCache = { concepts: {}, lastFetched: 0 };
+					clearedCache = { concepts: {} };
 				}),
 				getCache: jest.fn(() => clearedCache),
 				recomputeProblematicCards: jest.fn(),
@@ -28,7 +27,6 @@ describe('AreteSettingTab: what each control writes and triggers', () => {
 			saveSettings: jest.fn().mockResolvedValue(undefined),
 			testConfig: jest.fn().mockResolvedValue(undefined),
 			testAnkiConnect: jest.fn().mockResolvedValue(undefined),
-			templateRenderer: { setMode: jest.fn() },
 			graphService: { clearAllTags: jest.fn().mockResolvedValue(undefined) },
 		};
 		tab = new AreteSettingTab(app, plugin);
@@ -107,12 +105,11 @@ describe('AreteSettingTab: what each control writes and triggers', () => {
 	});
 
 	describe('values written to settings', () => {
-		it('preview renderer: saves, then switches the template renderer mode', async () => {
+		it('preview renderer: updates renderer_mode and saves settings', async () => {
 			render();
 			await byName('Preview renderer').mockDropdown._onChange('anki');
 			expect(plugin.settings.renderer_mode).toBe('anki');
 			expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
-			expect(plugin.templateRenderer.setMode).toHaveBeenCalledWith('anki');
 		});
 
 		it('sync on save toggles re-render and updates its delay', async () => {
@@ -213,7 +210,7 @@ describe('AreteSettingTab: what each control writes and triggers', () => {
 
 			expect(plugin.settings.stats_algorithm).toBe('fsrs');
 			expect(plugin.statsService.clearCache).toHaveBeenCalledTimes(1);
-			expect(plugin.statsCache).toEqual({ concepts: {}, lastFetched: 0 });
+			expect(plugin.statsCache).toEqual({ concepts: {} });
 			expect(plugin.saveSettings).toHaveBeenCalled();
 			expect(app.workspace.trigger).toHaveBeenCalledWith('arete:stats-updated');
 			expect(names()).toContain('Difficulty threshold (FSRS)');

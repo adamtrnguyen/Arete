@@ -16,6 +16,7 @@ const FRAME_BASE_CSS = [
 	'html { height: auto; min-height: 0; }',
 	':where(body.card) { margin: 8px; }',
 	'body.nightMode { color-scheme: dark; color: #f0f0f0; background-color: transparent; }',
+	'.arete-type-answer { display: inline-block; min-width: 10em; padding: 2px 8px; border: 1px solid #999; border-radius: 4px; color: #888; }',
 ].join('\n');
 
 /** Give model CSS its own document; no selector rewriting or Obsidian theme CSS. */

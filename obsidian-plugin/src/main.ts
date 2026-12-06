@@ -2,7 +2,6 @@ import {
 	MarkdownView,
 	Notice,
 	Plugin,
-	FileSystemAdapter,
 	TFile,
 	setIcon,
 	setTooltip,
@@ -38,6 +37,7 @@ import { GraphService } from '@application/services/GraphService';
 import { LinkCheckerService } from '@application/services/LinkCheckerService';
 import { LeechService } from '@application/services/LeechService';
 import { AreteClient } from '@infrastructure/arete/AreteClient';
+import { vaultBasePath } from '@infrastructure/arete/PythonProcess';
 
 import { LocalGraphView, LOCAL_GRAPH_VIEW_TYPE } from '@presentation/views/LocalGraphView';
 import { GlobalGraphView, GLOBAL_GRAPH_VIEW_TYPE } from '@presentation/views/GlobalGraphView';
@@ -110,8 +110,7 @@ export default class AretePlugin extends Plugin {
 			debugLog('[Arete] Settings loaded:', this.settings);
 
 			// Initialize Services
-			const vaultAdapter = this.app.vault.adapter as FileSystemAdapter;
-			const vaultRoot = vaultAdapter.getBasePath ? vaultAdapter.getBasePath() : '';
+			const vaultRoot = vaultBasePath(this.app);
 			this.areteClient = new AreteClient(this.settings, vaultRoot);
 			this.templateRenderer = new TemplateRenderer(this.app, this.areteClient);
 			this.templateRenderer.setMode(this.settings.renderer_mode);
@@ -179,11 +178,7 @@ export default class AretePlugin extends Plugin {
 		this.registerEditorExtension(
 			createCardGutter(
 				(cardIndex, view) => {
-					if (view) {
-						this.highlightCardLines(cardIndex, view);
-					} else {
-						this.highlightCardLines(cardIndex);
-					}
+					this.highlightCardLines(cardIndex, view);
 					// Move the Card Editor to this card only if it is open; do not force focus.
 					this.syncYamlEditorToCard(cardIndex);
 
@@ -334,8 +329,7 @@ export default class AretePlugin extends Plugin {
 
 				const timer = window.setTimeout(() => {
 					this.syncOnSaveTimers.delete(file.path);
-					const vaultAdapter = this.app.vault.adapter as FileSystemAdapter;
-					const basePath = vaultAdapter.getBasePath ? vaultAdapter.getBasePath() : null;
+					const basePath = vaultBasePath(this.app);
 					if (basePath) {
 						const fullPath = path.join(basePath, file.path);
 						debugLog('[Arete] Sync on save triggered for:', file.path);
@@ -589,7 +583,7 @@ export default class AretePlugin extends Plugin {
 		await this.checkService.runFix(filePath);
 	}
 
-	/** The "Debug: Vault Integrity Check" command: notes whose YAML Obsidian cannot parse. */
+	/** The "Debug: Vault integrity check" command: notes whose YAML Obsidian cannot parse. */
 	async checkVaultIntegrity() {
 		new Notice('Running integrity check...');
 		const files = this.app.vault.getMarkdownFiles();

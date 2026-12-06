@@ -341,10 +341,9 @@ describe('normalizeSettings', () => {
 
 describe('normalizeStatsCache and serializeStatsCache', () => {
 	it('handles corrupt or missing statsCache shapes without throwing', () => {
-		expect(normalizeStatsCache(null)).toEqual({ concepts: {}, lastFetched: 0 });
+		expect(normalizeStatsCache(null)).toEqual({ concepts: {} });
 		expect(normalizeStatsCache({ concepts: 'bad', lastFetched: NaN })).toEqual({
 			concepts: {},
-			lastFetched: 0,
 		});
 		const partial = normalizeStatsCache({
 			lastFetched: 100,
@@ -359,7 +358,7 @@ describe('normalizeStatsCache and serializeStatsCache', () => {
 		expect(partial.concepts['Good.md'].problematicCards).toEqual([]);
 	});
 
-	it('deduplicates noteId aliases on save, strips dropped FSRS fields, and rebuilds noteId lookup on load', () => {
+	it('deduplicates noteId aliases on save, strips dropped legacy fields, and rebuilds noteId lookup on load', () => {
 		const c1 = ankiCardStats({ cardId: 101, noteId: 900, difficulty: 0.4, lapses: 1 });
 		const c2 = ankiCardStats({ cardId: 102, noteId: 900, difficulty: 0.85, lapses: 3 });
 		const rawCache: any = {
@@ -371,9 +370,27 @@ describe('normalizeStatsCache and serializeStatsCache', () => {
 					primaryDeck: 'Math',
 					totalCards: 2,
 					problematicCardsCount: 1,
-					problematicCards: [],
+					problematicCards: [
+						{
+							front: 'Q',
+							back: 'legacy-back',
+							cardId: 102,
+							noteId: 900,
+							lapses: 3,
+							ease: 2500,
+							difficulty: 0.85,
+							deckName: 'Math',
+							issue: 'legacy-issue',
+						},
+					],
 					cardStats: {
-						101: { ...c1, weights: [1, 2], volatility: 0.1, retAtReview: 0.9 },
+						101: {
+							...c1,
+							weights: [1, 2],
+							volatility: 0.1,
+							retAtReview: 0.9,
+							interval: 7,
+						},
 						102: { ...c2, fsrsHistoryMissing: true },
 						900: c2,
 					},
@@ -389,14 +406,22 @@ describe('normalizeStatsCache and serializeStatsCache', () => {
 		const serialized = serializeStatsCache(rawCache);
 		const savedStats = serialized.concepts['Multi.md'].cardStats;
 		// Only cardId keys are serialized (no duplicate noteId key 900) and dropped fields are gone.
+		expect(serialized).not.toHaveProperty('lastFetched');
 		expect(Object.keys(savedStats).map(Number).sort()).toEqual([101, 102]);
 		expect(savedStats[101]).not.toHaveProperty('weights');
 		expect(savedStats[101]).not.toHaveProperty('volatility');
 		expect(savedStats[101]).not.toHaveProperty('retAtReview');
+		expect(savedStats[101]).not.toHaveProperty('interval');
 		expect(savedStats[102]).not.toHaveProperty('fsrsHistoryMissing');
 
-		// Loading rebuilds the noteId fallback entry using the worst card (c2, difficulty 0.85).
+		// Loading strips legacy concept/problematic fields and rebuilds noteId fallback using worst card.
 		const hydrated = normalizeStatsCache(serialized, 'fsrs');
+		expect(hydrated.concepts['Multi.md']).not.toHaveProperty('averageEase');
+		expect(hydrated.concepts['Multi.md']).not.toHaveProperty('averageDifficulty');
+		expect(hydrated.concepts['Multi.md']).not.toHaveProperty('lastUpdated');
+		expect(hydrated.concepts['Multi.md'].problematicCards).toEqual([
+			{ front: 'Q', cardId: 102, noteId: 900, lapses: 3, ease: 2500, difficulty: 0.85 },
+		]);
 		expect(hydrated.concepts['Multi.md'].cardStats[101].cardId).toBe(101);
 		expect(hydrated.concepts['Multi.md'].cardStats[102].cardId).toBe(102);
 		expect(hydrated.concepts['Multi.md'].cardStats[900].cardId).toBe(102);

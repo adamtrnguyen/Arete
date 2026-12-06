@@ -97,7 +97,7 @@ describe('StatsService.refreshStats: which cards count and when they are flagged
 			);
 		});
 
-		it('flags lapses at the threshold and ease below it, and says why', async () => {
+		it('flags lapses at the threshold and ease below it', async () => {
 			reply([
 				{ noteId: 1, cardId: 1, lapses: 2, ease: 2500 }, // fine
 				{ noteId: 2, cardId: 2, lapses: 3, ease: 2500 }, // lapses == threshold
@@ -107,11 +107,7 @@ describe('StatsService.refreshStats: which cards count and when they are flagged
 
 			const [c] = await service.refreshStats();
 
-			expect(c.problematicCards.map((p) => [p.noteId, p.issue])).toEqual([
-				[2, 'Lapses: 3'],
-				[3, 'Ease: 200%'],
-				[4, 'Lapses: 5, Ease: 130%'],
-			]);
+			expect(c.problematicCards.map((p) => p.noteId)).toEqual([2, 3, 4]);
 			expect(c.problematicCardsCount).toBe(3);
 			expect(c.score).toBe(3 / 4);
 		});
@@ -125,18 +121,18 @@ describe('StatsService.refreshStats: which cards count and when they are flagged
 			expect(c.problematicCardsCount).toBe(0);
 		});
 
-		it('carries the card front and back into the problem entry', async () => {
+		it('carries the card front into the problem entry', async () => {
 			reply([{ noteId: 3, cardId: 3, lapses: 9 }]);
 			const [c] = await service.refreshStats();
 			expect(c.problematicCards[0]).toMatchObject({
 				front: 'q3',
-				back: 'a3',
 				cardId: 3,
-				deckName: 'D',
+				noteId: 3,
+				lapses: 9,
 			});
 		});
 
-		it('sums lapses and rounds the mean ease', async () => {
+		it('sums lapses across all cards of a concept', async () => {
 			reply([
 				{ noteId: 1, cardId: 1, lapses: 1, ease: 2500 },
 				{ noteId: 2, cardId: 2, lapses: 2, ease: 2301 },
@@ -144,8 +140,7 @@ describe('StatsService.refreshStats: which cards count and when they are flagged
 			]);
 			const [c] = await service.refreshStats();
 			expect(c.totalLapses).toBe(3);
-			expect(c.averageEase).toBe(Math.round((2500 + 2301 + 2300) / 3));
-			expect(c.averageDifficulty).toBeNull();
+			expect(c.countDifficulty).toBe(0);
 		});
 	});
 
@@ -165,31 +160,32 @@ describe('StatsService.refreshStats: which cards count and when they are flagged
 				{ noteId: 3, cardId: 3, difficulty: 0.91, ease: 100 },
 			]);
 			const [c] = await service.refreshStats();
-			expect(c.problematicCards.map((p) => [p.noteId, p.issue])).toEqual([
-				[2, 'Diff: 9.0/10'],
-				[3, 'Diff: 9.1/10'],
+			expect(c.problematicCards.map((p) => [p.noteId, p.difficulty])).toEqual([
+				[2, 0.9],
+				[3, 0.91],
 			]);
 		});
 
-		it('averages difficulty to two decimals over the cards that have one', async () => {
+		it('accumulates FSRS sums and counts over the cards that have them', async () => {
 			reply([
 				{ noteId: 1, cardId: 1, difficulty: 0.5, stability: 10, retrievability: 0.9 },
 				{ noteId: 2, cardId: 2, difficulty: 0.3333, stability: 20, retrievability: 0.7 },
 			]);
 			const [c] = await service.refreshStats();
-			expect(c.averageDifficulty).toBe(0.42);
+			expect(c.sumDifficulty).toBeCloseTo(0.8333);
+			expect(c.countDifficulty).toBe(2);
 			expect(c.sumStability).toBe(30);
 			expect(c.countStability).toBe(2);
 			expect(c.sumRetrievability).toBeCloseTo(1.6);
 		});
 
-		it('a card without difficulty is not counted in the difficulty mean', async () => {
+		it('a card without difficulty is not counted in difficulty aggregation', async () => {
 			reply([
 				{ noteId: 1, cardId: 1, difficulty: 0.6 },
 				{ noteId: 2, cardId: 2 },
 			]);
 			const [c] = await service.refreshStats();
-			expect(c.averageDifficulty).toBe(0.6);
+			expect(c.sumDifficulty).toBeCloseTo(0.6);
 			expect(c.countDifficulty).toBe(1);
 			expect(c.totalCards).toBe(2);
 		});
@@ -313,13 +309,10 @@ describe('StatsService.refreshStats: which cards count and when they are flagged
 				{ noteId: 1, cardId: 1, lapses: 0 },
 				{ noteId: 2, cardId: 2, lapses: 8 },
 			]);
-			jest.spyOn(Date, 'now').mockReturnValue(1234);
-
 			const results = await service.refreshStats();
 
 			expect(results.map((r) => r.filePath)).toEqual(['bad.md', 'ok.md']);
 			expect(Object.keys(service.getCache().concepts).sort()).toEqual(['bad.md', 'ok.md']);
-			expect(service.getCache().lastFetched).toBe(1234);
 		});
 	});
 
