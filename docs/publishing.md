@@ -63,7 +63,7 @@ Before tagging a release (e.g., `4.1.0`):
 
 1.  Add the release section to `CHANGELOG.md`.
 2.  Bump `version` in `pyproject.toml` only.
-3.  Run `just sync-versions` to write the version into `manifest.json`, `versions.json`, `obsidian-plugin/manifest.json`, `obsidian-plugin/package.json`, `obsidian-plugin/versions.json`, `arete_ankiconnect/manifest.json`, and refresh `uv.lock`.
+3.  Run `just sync-versions` to write the version into `manifest.json`, `versions.json`, `obsidian-plugin/manifest.json`, `obsidian-plugin/package.json`, `obsidian-plugin/versions.json`, and `arete_ankiconnect/manifest.json`, then run `uv lock` to refresh `uv.lock`.
 4.  Sync `obsidian-plugin/package-lock.json`:
     ```bash
     npm --prefix obsidian-plugin install --package-lock-only --legacy-peer-deps

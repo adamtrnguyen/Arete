@@ -21,7 +21,6 @@ classifiers = [
 ]
 dependencies = [
     "pyyaml>=6.0.3",
-    "tqdm>=4.67.1",
     # Pinned: this library decides the HTML a card gets. Another version can render the same
     # text differently, and every environment (the CLI, the plugin's `uv run`) must agree.
     "markdown==3.11.3",
@@ -56,7 +55,6 @@ dev = [
     "mkdocs-material>=9.5.0",
     "import-linter>=2.1.0",
     "pyright==1.1.411",
-    "build>=1.4.0",
     "docker>=7.1.0",
     "hypothesis>=6.151.9",
     "vulture>=2.16",
@@ -90,13 +88,13 @@ allow_indirect_imports = true
 name = "Application level isolation"
 type = "forbidden"
 source_modules = ["arete.application"]
-forbidden_modules = ["arete.infrastructure.adapters"]
+forbidden_modules = ["arete.infrastructure"]
 
 [[tool.importlinter.contracts]]
 name = "Domain isolation"
 type = "forbidden"
 source_modules = ["arete.domain"]
-forbidden_modules = ["arete.infrastructure", "arete.application", "arete.interface"]
+forbidden_modules = ["arete.infrastructure", "arete.application", "arete.interface", "arete.composition"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/arete"]
@@ -134,12 +132,6 @@ convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["E501"]
-
-# C901 debt, pinned file by file so a complex function in any other file still fails the
-# gate. Each entry is a promise to split that file, not permission to grow it; remove an
-# entry as soon as its file is under the limit. The debt: `uv run ruff check --select C901
-# --isolated src`. History: docs/history/qa-gate.md.
-"src/arete/application/sync/converter.py" = ["C901"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10

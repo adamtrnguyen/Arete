@@ -147,7 +147,7 @@ coverage-obsidian:
 # Build Python package (sdist + wheel)
 @build-python:
     rm -rf dist/
-    {{PY}} -m build
+    uv build
 
 # Zip Anki plugin for distribution
 @build-anki:
@@ -229,8 +229,8 @@ qa:
     {{PY}} scripts/install_ankiconnect.py
 
 # Start Dockerized Anki
-@docker-up: setup-anki-data
-    docker compose -f docker/docker-compose.yml up -d
+@docker-up compose="docker/docker-compose.yml": setup-anki-data
+    docker compose -f {{compose}} up -d
 
 # Stop Dockerized Anki
 @docker-down compose="docker/docker-compose.yml":

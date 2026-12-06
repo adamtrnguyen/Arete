@@ -12,4 +12,4 @@ Arete AnkiConnect is an AnkiConnect-compatible add-on with custom Arete sync, qu
 - `ignoreOriginList`: Browser origins whose `requestPermission` prompts are silently denied.
 - `vault_root`: Absolute path to your Obsidian vault (default `""`). Used by **Copy Obsidian Source** (`Ctrl+Shift+C` / `Cmd+Shift+C` during review) to copy full file paths.
 
-For standard AnkiConnect action documentation, see the [AnkiConnect](https://foosoft.net/projects/anki-connect/) project page.
+For standard AnkiConnect action documentation, see the [AnkiConnect](https://git.sr.ht/~foosoft/anki-connect) project page.

@@ -1,12 +1,14 @@
 import asyncio
 import json
 import logging
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tqdm import tqdm
+from rich.console import Console
+from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn
 
 from arete.application.config import AppConfig
 from arete.application.sync.converter import markdown_to_anki_html
@@ -395,18 +397,25 @@ def _attach_outdated_abort(
 
 
 async def _await_producers(producer_tasks: list[asyncio.Task[None]], recorder: RunRecorder) -> None:
-    """Await all producer tasks while updating the progress bar."""
-    with tqdm(total=len(producer_tasks), desc="Processing", unit="file", disable=None) as pbar:
+    """Await all producer tasks while updating the progress bar on stderr."""
+    with Progress(
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        TextColumn("{task.fields[status]}"),
+        console=Console(stderr=True),
+        disable=not sys.stderr.isatty(),
+        transient=True,
+    ) as progress:
+        task_id = progress.add_task("Processing", total=len(producer_tasks), status="")
         for coro in asyncio.as_completed(producer_tasks):
             await coro
-            pbar.update(1)
-            pbar.set_postfix(
-                {
-                    "gen": recorder.cards_generated,
-                    "ok": recorder.cards_synced,
-                    "err": recorder.cards_failed,
-                }
+            status = (
+                f"gen={recorder.cards_generated} "
+                f"ok={recorder.cards_synced} "
+                f"err={recorder.cards_failed}"
             )
+            progress.update(task_id, advance=1, status=status)
 
 
 async def _feed_queue(

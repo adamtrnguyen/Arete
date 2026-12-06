@@ -40,7 +40,7 @@ interface → composition → application → infrastructure → domain
 
 Import rules:
 - Domain imports nothing from other layers
-- Application cannot import from `infrastructure.adapters` (uses interfaces)
+- Application cannot import from `infrastructure` (uses domain ports)
 - Interface reaches adapters only through `composition/`
 - Verified by `just layers` (`lint-imports`)
 
@@ -59,7 +59,7 @@ primitives of each adapter's `NoteStorePort` session.
 
 ### Arete AnkiConnect Plugin
 
-Location: `~/Library/Application Support/Anki2/addons21/arete_ankiconnect/`
+Source: `arete_ankiconnect/` (installed at `~/Library/Application Support/Anki2/addons21/arete_ankiconnect/` on macOS).
 
 Fork of AnkiConnect with custom actions:
 - `createFilteredDeck(name, cids, reschedule)` — Creates a filtered (dynamic) deck with cards in specified CID order
@@ -69,7 +69,7 @@ Fork of AnkiConnect with custom actions:
 - `setHomeDeck(cards, deck)` — Files cards under a deck; a queued card stays queued
 - `changeNoteType(notes, modelName, newFields)` — Converts notes to another note type in place, keeping cards and scheduling
 
-The sync needs `getModelInfo`, `getHomeDecks`, `setHomeDeck`, and `changeNoteType`. An add-on without one stops the sync with `AddonOutdated`,
+The sync needs `getModelInfo`, `getHomeDecks`, `setHomeDeck`, and `changeNoteType` (and queue building needs `createFilteredDeck`). An add-on without one stops with `AddonOutdated`,
 whose message says to update the add-on and restart Anki.
 
 Plugin must be reloaded (restart Anki) after code changes.

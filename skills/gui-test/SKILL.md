@@ -71,8 +71,9 @@ reload resets view-local state (editor mode, 2D/3D toggle).
 - **Open a note:** `obsidian open path="<rel>"` opens in the ACTIVE leaf. After a split the
   new leaf is not active: focus it first.
 - **Selectors:** take class names and `title` attributes from the plugin source at the
-  commit under test. Dashboard deck headers have no class, and graph nodes are `g.node`
-  identified through d3's `__data__`.
+  commit under test. Dashboard deck headers use `.arete-deck-header`, local graph nodes use
+  `g.arete-graph-node`, and global graph nodes use `.arete-global-graph-node` (identified
+  through d3's `__data__`).
 - **Clicks** need exactly one visible match. Scope with `.workspace-leaf.mod-active`, or
   call `el.click()` inside an eval.
 

@@ -15,8 +15,9 @@ RUN python3 -m venv "$VIRTUAL_ENV"
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 
 # Keep this pin equal to the Anki version tested on desktop and in pyproject.toml.
+# `aqt[qt6]` pins the tested PyQt6 / PyQt6-WebEngine range for this Anki release.
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir anki==26.8.1 aqt==26.8.1 PyQt6 PyQt6-WebEngine
+    pip install --no-cache-dir anki==26.8.1 'aqt[qt6]==26.8.1'
 
 # Replace the base launcher (which checks for updates and waits for Enter) with a
 # direct headless-safe launch of the pre-installed Anki binary.

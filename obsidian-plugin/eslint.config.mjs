@@ -151,7 +151,7 @@ export default defineConfig([
 				'error',
 				{
 					presets: ['native', 'microutilities', 'preferred'],
-					allowed: ['builtin-modules', 'js-yaml'],
+					allowed: ['js-yaml'],
 				},
 			],
 		},

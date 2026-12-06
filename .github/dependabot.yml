@@ -29,3 +29,9 @@ updates:
        npm-dependencies:
          patterns:
            - "*"
+
+  # Maintain Docker base image for Anki integration container
+  - package-ecosystem: "docker"
+    directory: "/docker"
+    schedule:
+      interval: "weekly"

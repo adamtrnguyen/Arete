@@ -1,5 +1,8 @@
 {
     "name": "Arete AnkiConnect",
     "package": "arete_ankiconnect",
-    "version": "4.1.0"
+    "version": "4.1.0",
+    "human_version": "4.1.0",
+    "min_point_version": 260801,
+    "conflicts": ["2055492159"]
 }

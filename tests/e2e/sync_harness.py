@@ -93,7 +93,7 @@ class FakeAnkiPlus(FakeAnki):
     A field added to a note type is added, empty, to that type's notes, as Anki does.
 
     It still has no duplicate check and matches field names case-sensitively; the add-on
-    does both (`arete_ankiconnect/__init__.py:createNote`). The `addon` backend has them.
+    does both (`arete_ankiconnect/actions_notes.py:createNote`). The `addon` backend has them.
     """
 
     def __init__(self):
