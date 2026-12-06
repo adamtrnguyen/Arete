@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App, TFile, Notice } from 'obsidian';
 import { GraphService } from '@application/services/GraphService';
 

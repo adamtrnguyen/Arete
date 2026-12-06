@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { LeechService } from '@application/services/LeechService';
 import { AreteClient } from '@infrastructure/arete/AreteClient';
 import { DEFAULT_SETTINGS } from '@domain/settings';

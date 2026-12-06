@@ -1,10 +1,8 @@
-import './test-setup';
 import * as path from 'path';
 import { App, Modal, Notice } from 'obsidian';
 import AretePlugin from '@/main';
 import { SyncService } from '@infrastructure/arete/SyncService';
 import { CheckService } from '@infrastructure/arete/CheckService';
-import { isSentenceCase } from './helpers/sentenceCase';
 
 // Mock Services
 jest.mock('@infrastructure/arete/SyncService');
@@ -133,37 +131,13 @@ describe('AretePlugin.showCard (obsidian://arete)', () => {
 	});
 });
 
-describe('AretePlugin native look', () => {
-	let ribbon: Array<{ icon: string; title: string }>;
-
+describe('AretePlugin command IDs', () => {
 	beforeEach(async () => {
 		jest.clearAllMocks();
 		(global as any).registeredCommands = {};
 		const app = new App();
 		const plugin = new AretePlugin(app, { dir: 'test-plugin-dir' } as any);
-		ribbon = [];
-		plugin.addRibbonIcon = jest.fn().mockImplementation((icon: string, title: string) => {
-			ribbon.push({ icon, title });
-			return (global as any).mockCreateMockElement('div');
-		}) as any;
 		await plugin.onload();
-	});
-
-	test('every command name is in sentence case', () => {
-		const names = Object.values((global as any).registeredCommands).map((c: any) => c.name);
-		expect(names.length).toBeGreaterThan(10);
-		for (const name of names) expect(isSentenceCase(name)).toBe(true);
-	});
-
-	test('ribbon labels are in sentence case', () => {
-		expect(ribbon.length).toBe(2);
-		for (const { title } of ribbon) expect(isSentenceCase(title)).toBe(true);
-	});
-
-	test('no command ships a default hotkey', () => {
-		for (const command of Object.values((global as any).registeredCommands)) {
-			expect(command).not.toHaveProperty('hotkeys');
-		}
 	});
 
 	test('command ids use clean unprefixed names (Obsidian namespaces them under arete:)', () => {

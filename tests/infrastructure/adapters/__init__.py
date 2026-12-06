@@ -1,1 +1,1 @@
-# Tests for infrastructure adapters (anki_apy, anki_connect, fs)
+# Tests for infrastructure adapters (anki_connect, anki_direct, stats).

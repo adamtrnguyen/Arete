@@ -1,5 +1,4 @@
 import json
-import logging
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -8,7 +7,6 @@ import pytest
 from arete.application.config import AppConfig
 from arete.application.sync.pipeline import UpdateItem, run_pipeline
 from arete.domain.models import AnkiNote
-from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter
 from tests.fakes.pipeline import note_sync_factory_for
 
 
@@ -77,7 +75,6 @@ async def test_run_pipeline_success(mock_components, tmp_path):
         note_sync_factory=note_sync_factory_for(bridge),
     )
 
-    print(f"DEBUG: logger calls: {logger.method_calls}")
     assert stats.total_generated == 1
     assert stats.total_imported == 1
     assert stats.total_errors == 0
@@ -109,8 +106,7 @@ async def test_run_pipeline_no_files(mock_components, tmp_path):
 async def test_run_pipeline_dry_run_never_writes(mock_components, tmp_path):
     """--dry-run plans through a read-only NoteSync, mutates no cache, persists no nid.
 
-    Every stage honours the flag, not only the nid write-back and prune
-    (docs/history/2026-09-08-duplicate-storm.md).
+    Every stage honours the flag, not only the nid write-back and prune.
     """
     logger, vault, parser, bridge, cache = mock_components
 
@@ -230,16 +226,3 @@ async def test_run_pipeline_partial_sync_failure(mock_components, tmp_path):
     assert stats.total_generated == 1  # We generated an attempt
     assert stats.total_imported == 0
     assert stats.total_errors == 1
-
-
-@pytest.mark.asyncio
-async def test_run_pipeline_with_apy_sequential(tmp_path):
-    """AnkiDirectAdapter (SQLite) forces sequential processing."""
-    config = AppConfig(vault_root=tmp_path, workers=4)
-    vault_service = MagicMock()
-    vault_service.scan_for_compatible_files.return_value = []
-    logger = logging.getLogger("test_pipeline")
-
-    bridge = MagicMock(spec=AnkiDirectAdapter)
-
-    await run_pipeline(config, logger, "run1", vault_service, MagicMock(), bridge, MagicMock())

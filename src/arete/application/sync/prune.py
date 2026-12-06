@@ -10,16 +10,14 @@ Four rules keep this from touching anything else:
    orphan, and every subdeck is deletable by the same rule. An empty deck is left alone:
    Anki records no creator for a deck, so there is no way to tell that Arete made it.
    It is listed in the report as "empty, not deleted".
-3. Confirmation. Nothing is deleted unless the caller confirmed (`--yes`,
-   `confirm_prune=true`) or a person typed "yes" at a terminal prompt. Off a terminal
-   (an agent, a script) the prompt is never shown: the run returns the preview.
+3. Confirmation. Nothing is deleted unless the caller confirmed (`--yes`) or a person
+   typed "yes" at a terminal prompt. Off a terminal (an agent, a script) the prompt is
+   never shown: the run returns the preview.
 4. Claims. A note is an orphan only if the vault claims it neither by its note id nor by
    its Arete id: a note carrying an id some vault card declares is kept, ids compared
    ignoring case as the sync compares them. A run in which any card or file failed
    deletes nothing, confirmed or not: a failed card may be the only claim on its note, so
    the claims are incomplete. Prune then lists what it would delete and says why not.
-
-Background: docs/history/prune-and-path-containment.md.
 """
 
 from __future__ import annotations

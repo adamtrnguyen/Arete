@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { createArrowMarkerId, observeElementResize } from '@/presentation/graph/GraphHelpers';
 
 describe('GraphHelpers', () => {

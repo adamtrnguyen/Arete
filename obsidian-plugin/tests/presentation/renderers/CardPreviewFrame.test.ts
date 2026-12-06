@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { Component, Platform } from 'obsidian';
 import { renderCardPreviewFrame } from '@/presentation/renderers/CardPreviewFrame';
 

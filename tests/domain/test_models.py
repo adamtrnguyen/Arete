@@ -190,3 +190,11 @@ def test_card_stats_aggregate_omits_removed_dead_fields():
 
     names = {f.name for f in dataclass_fields(CardStatsAggregate)}
     assert not (names & {"days_overdue", "volatility", "lapse_rate"})
+
+
+def test_deck_parents():
+    from arete.domain.models import deck_parents
+
+    assert deck_parents("Math") == []
+    assert deck_parents("Math::Algebra") == ["Math"]
+    assert deck_parents("A::B::C::D") == ["A", "A::B", "A::B::C"]

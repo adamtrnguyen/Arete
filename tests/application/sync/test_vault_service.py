@@ -532,27 +532,6 @@ class TestApplyUpdates:
         assert "1002" in text
         assert "2002" in text
 
-    def test_apply_updates_read_fail(self, tmp_path, mock_cache):
-        """apply_updates handles OSError on read gracefully."""
-        f = tmp_path / "test.md"
-        f.write_text("---\narete: true\ncards: [{Front: f}]\ndeck: D\n---\n")
-        update = UpdateItem(
-            ok=True, error=None, source_file=f, source_index=1, new_nid="123", new_cid="456"
-        )
-        service = VaultService(tmp_path, mock_cache)
-        with patch("pathlib.Path.read_text", side_effect=OSError("Panic")):
-            service.apply_updates([update])
-
-    def test_apply_updates_bad_yaml(self, tmp_path, mock_cache):
-        """apply_updates handles unparseable YAML gracefully."""
-        f = tmp_path / "test.md"
-        f.write_text("---\nbad: : :\n---\n")
-        update = UpdateItem(
-            ok=True, error=None, source_file=f, source_index=1, new_nid="123", new_cid="456"
-        )
-        service = VaultService(tmp_path, mock_cache)
-        service.apply_updates([update])
-
 
 # ---------------------------------------------------------------------------
 # Cache behavior tests

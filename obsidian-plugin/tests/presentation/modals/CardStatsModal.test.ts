@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { createMockElement } from '../../test-setup';
 import { App } from 'obsidian';
 import { CardStatsModal } from '@/presentation/modals/CardStatsModal';

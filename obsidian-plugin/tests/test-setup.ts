@@ -4,7 +4,6 @@ import { EventEmitter } from 'events';
 
 jest.mock('child_process', () => ({
 	spawn: jest.fn(),
-	exec: jest.fn(),
 }));
 
 jest.mock('fs', () => ({
@@ -12,6 +11,12 @@ jest.mock('fs', () => ({
 	readFileSync: jest.fn(),
 	writeFileSync: jest.fn(),
 	existsSync: jest.fn(),
+	promises: {
+		stat: jest.fn().mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
+		readFile: jest.fn().mockResolvedValue(Buffer.alloc(0)),
+		writeFile: jest.fn().mockResolvedValue(undefined),
+		appendFile: jest.fn().mockResolvedValue(undefined),
+	},
 }));
 
 // Mock CodeMirror packages to avoid DOM-dependency crashes
@@ -294,13 +299,6 @@ jest.mock('obsidian', () => {
 				getFirstLinkpathDest: jest.fn(),
 				on: jest.fn(),
 			},
-			commands: {
-				findCommand: jest.fn(),
-				listCommands: jest.fn().mockReturnValue([]),
-			},
-			setting: {
-				openTabById: jest.fn(),
-			},
 			fileManager: {
 				processFrontMatter: jest.fn(),
 			},
@@ -440,27 +438,6 @@ jest.mock('obsidian', () => {
 		},
 		MarkdownRenderer: {
 			render: jest.fn(),
-		},
-		FuzzySuggestModal: class {
-			app: any;
-			constructor(app: any) {
-				this.app = app;
-			}
-			open() {
-				/* no-op */
-			}
-			close() {
-				/* no-op */
-			}
-			getItems(): any[] {
-				return [];
-			}
-			getItemText(_item: any): string {
-				return '';
-			}
-			onChooseItem(_item: any, _evt: any) {
-				/* no-op */
-			}
 		},
 		WorkspaceLeaf: class {},
 		requestUrl: jest.fn(),

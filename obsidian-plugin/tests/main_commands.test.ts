@@ -1,4 +1,3 @@
-import './test-setup';
 import * as os from 'os';
 import * as path from 'path';
 import { App, Notice, TFile, setIcon, setTooltip } from 'obsidian';

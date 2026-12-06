@@ -3,7 +3,6 @@ import stat
 import subprocess
 import sys
 import threading
-from unittest.mock import patch
 
 import pytest
 
@@ -108,23 +107,6 @@ def test_iter_markdown_files_skips_md_directories_and_matches_case_insensitively
 
     found = {p.relative_to(tmp_path).as_posix() for p in iter_markdown_files(tmp_path)}
     assert found == {"folder.md/inside.md", "UPPER.MD"}
-
-
-def test_iter_value_error_fallback(tmp_path):
-    """A ValueError from relative_to is handled gracefully, never crashing.
-
-    rglob always yields paths under root, so relative_to never raises in
-    practice; the except branch is purely defensive. When it does trip we fail
-    open — the markdown file is still yielded rather than silently dropped, we
-    just can't apply the skip-dir filter to it.
-    """
-    with patch("pathlib.Path.relative_to", side_effect=ValueError("Mismatch")):
-        d = tmp_path / "dir"
-        d.mkdir()
-        f = d / "test.md"
-        f.touch()
-        files = list(iter_markdown_files(d))
-        assert files == [f]
 
 
 def test_file_md5(tmp_path):

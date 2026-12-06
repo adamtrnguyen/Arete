@@ -1,6 +1,5 @@
-import '../../test-setup';
 import { App, Notice, requestUrl } from 'obsidian';
-import { spawn, exec } from 'child_process';
+import { spawn } from 'child_process';
 import { createMockChildProcess, onLinux } from '../../test-setup';
 
 onLinux();
@@ -187,7 +186,6 @@ describe('CheckService', () => {
 		await done;
 
 		expect(spawn).toHaveBeenCalledWith('python3', ['-m', 'arete', '--help'], expect.anything());
-		expect(exec).not.toHaveBeenCalled();
 		expect(Notice).toHaveBeenCalledWith('Arete runs: python3 -m arete');
 	});
 

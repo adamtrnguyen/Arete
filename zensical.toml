@@ -19,7 +19,6 @@ exclude_docs = """
 ARCHITECTURE.md
 CONTRIBUTING.md
 publishing.md
-history/
 """
 
 [project.theme]

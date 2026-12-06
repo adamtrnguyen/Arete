@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { existsSync } from 'fs';
 import { spawn } from 'child_process';
 import {

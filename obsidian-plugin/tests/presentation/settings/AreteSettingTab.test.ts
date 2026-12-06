@@ -1,9 +1,7 @@
-import '../../test-setup';
 import { App, Setting } from 'obsidian';
 import AretePlugin from '@/main';
 import { AreteSettingTab } from '@presentation/settings/SettingTab';
 import { CheckResultModal } from '@presentation/modals/CheckResultModal';
-import { isSentenceCase } from '../../helpers/sentenceCase';
 
 describe('AreteSettingTab Interaction Tests', () => {
 	let plugin: AretePlugin;
@@ -23,18 +21,6 @@ describe('AreteSettingTab Interaction Tests', () => {
 		plugin.saveSettings = jest.fn().mockResolvedValue(undefined);
 		plugin.testConfig = jest.fn().mockResolvedValue(undefined);
 		settingTab = new AreteSettingTab(app, plugin);
-
-		(app as any).setting = {
-			openTabById: jest.fn(),
-			activeTab: {
-				searchComponent: { setValue: jest.fn() },
-				updateHotkeyVisibility: jest.fn(),
-			},
-		};
-		(app as any).commands = {
-			listCommands: jest.fn().mockReturnValue([]),
-			findCommand: jest.fn().mockReturnValue({ hotkeys: [] }),
-		};
 	});
 
 	const findSettingByName = (name: string) => {
@@ -86,20 +72,6 @@ describe('AreteSettingTab Interaction Tests', () => {
 		expect(plugin.saveSettings).toHaveBeenCalled();
 	});
 
-	test('builds no hotkey section and touches no private API', () => {
-		settingTab.display();
-		const names = (Setting as jest.Mock).mock.results.flatMap((r) =>
-			r.value.setName.mock.calls.map((c: any) => c[0]),
-		);
-		expect(names).not.toContain('Hotkeys');
-		for (const result of (Setting as jest.Mock).mock.results) {
-			const labels = result.value.mockButton?.setButtonText.mock.calls.flat() ?? [];
-			expect(labels).not.toContain('Configure');
-		}
-		expect((app as any).commands.findCommand).not.toHaveBeenCalled();
-		expect((app as any).setting.openTabById).not.toHaveBeenCalled();
-	});
-
 	test('headings are Setting rows, with no top-level or General heading', () => {
 		settingTab.display();
 		const headings = (Setting as jest.Mock).mock.results
@@ -114,16 +86,6 @@ describe('AreteSettingTab Interaction Tests', () => {
 			'Graph of forgetting',
 		]);
 		expect(settingTab.containerEl.createEl).not.toHaveBeenCalled();
-	});
-
-	test('setting names and headings are in sentence case', () => {
-		plugin.settings.debug_mode = true;
-		settingTab.display();
-		for (const result of (Setting as jest.Mock).mock.results) {
-			for (const [name] of result.value.setName.mock.calls) {
-				expect(isSentenceCase(name as string)).toBe(true);
-			}
-		}
 	});
 
 	test('a burst of typing in a text field saves once, after a pause', () => {

@@ -1,4 +1,3 @@
-import '../../test-setup';
 import * as path from 'path';
 import { App, Notice } from 'obsidian';
 import { spawn } from 'child_process';

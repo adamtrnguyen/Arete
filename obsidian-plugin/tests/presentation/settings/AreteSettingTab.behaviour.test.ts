@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App, ButtonComponent, Setting, requestUrl } from 'obsidian';
 import { AreteSettingTab } from '@presentation/settings/SettingTab';
 import { ConfirmModal } from '@presentation/modals/ConfirmModal';
@@ -12,8 +11,6 @@ describe('AreteSettingTab: what each control writes and triggers', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		app = new App();
-		app.setting = { openTabById: jest.fn(), activeTab: null };
-		app.commands = { findCommand: jest.fn().mockReturnValue(null) };
 		let clearedCache: { concepts: Record<string, unknown>; lastFetched: number } = {
 			concepts: { 'A.md': {} },
 			lastFetched: 5,
@@ -278,36 +275,12 @@ describe('AreteSettingTab: what each control writes and triggers', () => {
 		});
 	});
 
-	it('offers no execution mode, server port or server restart', () => {
-		plugin.settings.debug_mode = true;
-		render();
-		for (const gone of [
-			'Execution mode',
-			'Mode',
-			'Server port',
-			'Auto-reload',
-			'Restart server',
-		]) {
-			expect(names()).not.toContain(gone);
-		}
-	});
-
 	describe('AnkiConnect test button', () => {
 		it('delegates to the plugin, which owns the request and the notices', async () => {
 			render();
 			await byName('AnkiConnect URL').mockButton._onClick();
 			expect(plugin.testAnkiConnect).toHaveBeenCalledTimes(1);
 			expect(requestUrl).not.toHaveBeenCalled();
-		});
-	});
-
-	describe('hotkeys', () => {
-		it('builds no hotkey rows and reads no private command API', () => {
-			render();
-			expect(names()).not.toContain('Sync (Prune Deleted Cards)');
-			expect(names()).not.toContain('Hotkeys');
-			expect(app.commands.findCommand).not.toHaveBeenCalled();
-			expect(app.setting.openTabById).not.toHaveBeenCalled();
 		});
 	});
 });

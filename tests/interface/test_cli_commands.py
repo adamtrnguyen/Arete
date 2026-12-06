@@ -1,4 +1,4 @@
-"""Tests for CLI commands: help, init, config, serve, anki subcommands, queue, graph, and humanize_error."""
+"""Tests for CLI commands: help, init, config, anki subcommands, queue, graph, and humanize_error."""
 
 import json
 from pathlib import Path
@@ -26,11 +26,12 @@ def test_cli_help():
 
 
 def test_cli_help_shows_new_subgroups():
-    """New subgroups (vault, queue) appear in --help."""
+    """Subgroups (vault, anki, graph, queue) appear in --help."""
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "vault" in result.stdout
-    assert "serve" not in result.stdout
+    assert "anki" in result.stdout
+    assert "graph" in result.stdout
     assert "queue" in result.stdout
 
 
@@ -182,7 +183,6 @@ def test_suspend_cards():
     with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
         mock_instance = mock_cls.return_value
         mock_instance.suspend_cards = AsyncMock(return_value=True)
-        mock_instance.is_responsive = AsyncMock(return_value=True)
         mock_instance.close = AsyncMock()
 
         result = runner.invoke(
@@ -206,7 +206,6 @@ def test_unsuspend_cards():
     with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
         mock_instance = mock_cls.return_value
         mock_instance.unsuspend_cards = AsyncMock(return_value=True)
-        mock_instance.is_responsive = AsyncMock(return_value=True)
         mock_instance.close = AsyncMock()
 
         result = runner.invoke(
@@ -230,7 +229,6 @@ def test_model_styling():
     with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
         mock_instance = mock_cls.return_value
         mock_instance.get_model_styling = AsyncMock(return_value="css")
-        mock_instance.is_responsive = AsyncMock(return_value=True)
         mock_instance.close = AsyncMock()
 
         result = runner.invoke(
@@ -253,7 +251,6 @@ def test_model_templates():
     with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
         mock_instance = mock_cls.return_value
         mock_instance.get_model_templates = AsyncMock(return_value={"Front": "Q"})
-        mock_instance.is_responsive = AsyncMock(return_value=True)
         mock_instance.close = AsyncMock()
 
         result = runner.invoke(
@@ -276,7 +273,6 @@ def test_anki_browse():
     with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
         mock_instance = mock_cls.return_value
         mock_instance.gui_browse = AsyncMock(return_value=True)
-        mock_instance.is_responsive = AsyncMock(return_value=True)
         mock_instance.close = AsyncMock()
 
         result = runner.invoke(

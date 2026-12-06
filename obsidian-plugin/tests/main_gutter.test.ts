@@ -1,4 +1,3 @@
-import './test-setup';
 import { App, MarkdownView } from 'obsidian';
 import AretePlugin from '@/main';
 import {

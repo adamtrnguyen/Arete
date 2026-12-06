@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { spawn } from 'child_process';
 import { AreteClient } from '@infrastructure/arete/AreteClient';
 import { DEFAULT_PROCESS_TIMEOUT_MS } from '@infrastructure/arete/PythonProcess';

@@ -4,7 +4,6 @@ import functools
 import os
 import socket
 from pathlib import Path
-from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import pytest
@@ -12,7 +11,7 @@ from hypothesis import settings as hypothesis_settings
 
 # --- Hypothesis: no wall-clock deadline ---
 # A deadline fails a correct property when the machine is busy (pytest-xdist workers, the
-# twelve concurrent `just qa` checks). Correctness is what a property asserts; the number of
+# concurrent `just qa` checks). Correctness is what a property asserts; the number of
 # examples bounds the run time. A test that needs a deadline sets its own with @settings.
 
 hypothesis_settings.register_profile("arete", deadline=None)
@@ -20,7 +19,7 @@ hypothesis_settings.load_profile("arete")
 
 # --- Isolation: no test may touch the user's real ~/.config/arete ---
 # arete's defaults (cache.db, logs/, config.toml) all hang off Path.home(), so a test that
-# escapes the redirect writes into the real ones (docs/history/test-isolation.md).
+# escapes the redirect writes into the real ones.
 
 _REAL_ARETE_CONFIG = Path.home() / ".config" / "arete"
 
@@ -28,8 +27,7 @@ _REAL_ARETE_CONFIG = Path.home() / ".config" / "arete"
 # detect_anki_paths() in application/utils/common.py builds the collection path from
 # Path.home(), so the _isolated_home fixture below already redirects it. This is the
 # belt to that fixture's braces: if a test ever resolves the real path anyway, the
-# session fails loudly instead of writing notes into a live deck
-# (docs/history/test-isolation.md).
+# session fails loudly instead of writing notes into a live deck.
 
 _REAL_ANKI_BASE = Path.home() / "Library/Application Support/Anki2"  # macOS
 if not _REAL_ANKI_BASE.exists():  # pragma: no cover - platform dependent
@@ -237,25 +235,6 @@ def pytest_collection_modifyitems(items):
 # the only place that needs them; it reads the port off a throwaway container on a
 # random free port. Do not define them here: a session-scoped default that points at
 # a real port is how a test run reaches a live collection.
-
-
-# --- Mocking Fixtures ---
-
-
-@pytest.fixture
-def mock_home(tmp_path):
-    """Mock Path.home() to a temporary directory."""
-    with patch("pathlib.Path.home", return_value=tmp_path):
-        yield tmp_path
-
-
-@pytest.fixture
-def mock_vault(tmp_path):
-    """Create a basic mock vault for unit tests."""
-    vault = tmp_path / "MockVault"
-    vault.mkdir()
-    (vault / "test.md").write_text("# Test Note\n\n- card :: back", encoding="utf-8")
-    return vault
 
 
 @pytest.hookimpl(optionalhook=True)

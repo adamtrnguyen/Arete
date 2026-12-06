@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App, TFile } from 'obsidian';
 import { StatsService } from '@application/services/StatsService';
 import { AnkiCardStats } from '@domain/stats';

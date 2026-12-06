@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App, Component, MarkdownRenderer } from 'obsidian';
 import { CardRenderer } from '@/presentation/renderers/CardRenderer';
 

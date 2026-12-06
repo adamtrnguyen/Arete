@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { createMockElement } from '../../test-setup';
 import { DashboardView } from '@/presentation/views/DashboardView';
 import { renderCardListView, renderDeckNodeView } from '@/presentation/views/dashboard/OverviewTab';

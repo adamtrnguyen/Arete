@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { DependencyResolver } from '@application/services/DependencyResolver';
 import { GraphExport, GraphSource } from '@/domain/graph/types';
 

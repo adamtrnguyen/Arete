@@ -148,12 +148,6 @@ class _Window:
     def __init__(self, col: Collection):
         self.col = col
 
-    def requireReset(self) -> None:
-        """Anki redraws its UI here; there is no UI."""
-
-    def maybeReset(self) -> None:
-        """Anki redraws its UI here; there is no UI."""
-
     def reset(self) -> None:
         """Anki redraws its UI here; there is no UI."""
 

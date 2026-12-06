@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from arete.application.sync import pipeline, vault_service
+from arete.application.sync import vault_service
 from arete.application.sync.vault_service import VaultService
 from arete.application.utils.text import parse_frontmatter
 from arete.infrastructure.persistence.cache import ContentCache
@@ -25,7 +25,6 @@ def parses(monkeypatch):
         return parse_frontmatter(text)
 
     monkeypatch.setattr(vault_service, "parse_frontmatter", counting)
-    monkeypatch.setattr(pipeline, "parse_frontmatter", counting, raising=False)
     return seen
 
 

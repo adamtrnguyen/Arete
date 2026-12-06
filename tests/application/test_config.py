@@ -5,30 +5,30 @@ import pytest
 from arete.application.config import VaultRootUnknown, require_vault_root, resolve_config
 
 
-def test_config_defaults(mock_home, mock_vault):
-    # Setup args
+def test_config_defaults(tmp_path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
     overrides = {
-        "root_input": str(mock_vault),
+        "root_input": str(vault),
         "verbose": 0,
     }
 
     cfg = resolve_config(overrides)
 
-    assert cfg.root_input == mock_vault.resolve()
+    assert cfg.root_input == vault.resolve()
     assert cfg.verbose == 0
     assert cfg.backend == "auto"
 
 
-def test_config_file_override(mock_home, mock_vault):
-    # Write a config file
-    config_dir = mock_home / ".config/arete"
+def test_config_file_override(tmp_path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    config_dir = tmp_path / ".config/arete"
     config_dir.mkdir(parents=True)
     (config_dir / "config.toml").write_text("verbose = 2\nkeep_going = true", encoding="utf-8")
 
     overrides = {
-        "root_input": str(mock_vault),
-        # Note: Pydantic doesn't treat False as an override for booleans
-        # So we test that config file values are loaded
+        "root_input": str(vault),
     }
 
     cfg = resolve_config(overrides, config_file=config_dir / "config.toml")
@@ -36,11 +36,8 @@ def test_config_file_override(mock_home, mock_vault):
     assert cfg.keep_going is True  # From config file
 
 
-def test_config_default_cwd_when_no_path(mock_home):
-    # Setup args with no path
-    overrides = {}
-
-    cfg = resolve_config(overrides)
+def test_config_default_cwd_when_no_path():
+    cfg = resolve_config({})
     assert cfg.root_input == Path.cwd().resolve()
 
 

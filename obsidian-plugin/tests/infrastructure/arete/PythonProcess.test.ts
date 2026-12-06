@@ -1,4 +1,3 @@
-import '../../test-setup';
 import * as os from 'os';
 import { AreteProcesses, resolvePythonCommand } from '@infrastructure/arete/PythonProcess';
 import { spawn } from 'child_process';

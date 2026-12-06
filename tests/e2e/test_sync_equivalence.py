@@ -1,19 +1,16 @@
-"""What each backend leaves in Anki after a sync, and every way the backends differ.
+"""What each backend leaves in Anki after a sync, and backend equivalence.
 
-A case is a vault plus the steps between its syncs: the three fixture vaults (synced twice,
-fresh then warm) and four small scenarios built here, each aimed at one row of the census of
-differences in the shared-sync design (`/tmp/arete-audit/design-shared-sync.md`, section 1a).
-`sync_harness.snapshot` reads each case's end state on each backend.
+A case is a vault plus the steps between its syncs: three fixture vaults (synced twice,
+fresh then warm) and four edge-case scenarios built here. `sync_harness.snapshot` reads
+each case's end state on every backend.
 
-1. Golden: each snapshot equals the JSON under `tests/fixtures/sync_golden/`, so a change to
-   what a backend writes, or to the ids it reports, fails here. Regenerate after a change you
-   meant, then read the JSON diff before committing it:
+1. Golden: every backend's snapshot equals the single canonical JSON under
+   `tests/fixtures/sync_golden/<case>.json`, so any unintended change to what a backend
+   writes or reports fails here. Regenerate after an intentional change, then review the
+   diff before committing:
    `REGEN_SYNC_GOLDEN=1 uv run pytest tests/e2e/test_sync_equivalence.py -k golden`
-2. Named differences: two backends' snapshots differ only at paths claimed by the named,
-   expected differences of that case, and each named difference is still there. When the
-   shared sync logic removes one, its test fails until the name is deleted from `EXPECTED`.
-3. Invariant 3 (both backends behave the same): every case ends in the same state on the
-   direct backend and on each AnkiConnect side.
+2. Invariant 3 (both backends behave the same): every case ends in the exact same state on
+   the direct backend and on each AnkiConnect side.
 """
 
 from __future__ import annotations
@@ -23,7 +20,6 @@ import os
 import re
 import shutil
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -163,8 +159,8 @@ async def case_snapshot(case: str, backend: str, tmp_path_factory) -> dict[str, 
 @pytest.mark.parametrize("case", CASES)
 async def test_golden_state_after_sync(case: str, backend: str, tmp_path_factory):
     got = await case_snapshot(case, backend, tmp_path_factory)
-    path = GOLDEN / f"{case}.{backend}.json"
-    if REGENERATE:
+    path = GOLDEN / f"{case}.json"
+    if REGENERATE and backend == BACKENDS[0]:
         GOLDEN.mkdir(exist_ok=True)
         text = json.dumps(got, indent=2, ensure_ascii=False, sort_keys=True)
         path.write_text(text + "\n", encoding="utf-8")
@@ -172,7 +168,7 @@ async def test_golden_state_after_sync(case: str, backend: str, tmp_path_factory
 
 
 # ---------------------------------------------------------------------------
-# Named differences
+# Backend equivalence
 # ---------------------------------------------------------------------------
 
 
@@ -198,45 +194,6 @@ def differing_paths(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     fa, fb = flatten(a), flatten(b)
     missing = object()
     return sorted(p for p in fa.keys() | fb.keys() if fa.get(p, missing) != fb.get(p, missing))
-
-
-@dataclass(frozen=True)
-class Difference:
-    """A known way two backends differ: what it is, its census row, the paths it explains."""
-
-    name: str
-    census: str
-    paths: str  # a regex over `flatten` paths
-
-    def claims(self, path: str) -> bool:
-        return re.search(self.paths, path) is not None
-
-
-# Every named difference between the backends, per pair and case. Empty: since both
-# backends sync through NoteSync, each case ends in the same state on each. A difference
-# found later is named here, with its census row, until it is removed.
-EXPECTED: dict[tuple[str, str], dict[str, list[Difference]]] = {
-    pair: {case: [] for case in CASES}
-    for pair in (("direct", "fake"), ("direct", "addon"), ("fake", "addon"))
-}
-PAIRS = sorted(EXPECTED)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("pair", PAIRS, ids="-vs-".join)
-@pytest.mark.parametrize("case", CASES)
-async def test_backends_differ_only_in_the_named_ways(
-    case: str, pair: tuple[str, str], tmp_path_factory
-):
-    a = await case_snapshot(case, pair[0], tmp_path_factory)
-    b = await case_snapshot(case, pair[1], tmp_path_factory)
-    paths = differing_paths(a, b)
-    expected = EXPECTED[pair][case]
-
-    unnamed = [p for p in paths if not any(d.claims(p) for d in expected)]
-    gone = [d.name for d in expected if not any(d.claims(p) for p in paths)]
-    assert not unnamed, f"{pair} differ where no named difference explains it: {unnamed}"
-    assert not gone, f"no longer different, delete from EXPECTED[{pair}][{case!r}]: {gone}"
 
 
 @pytest.mark.asyncio

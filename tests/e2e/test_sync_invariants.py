@@ -123,14 +123,9 @@ def world(request, tmp_path: Path):
     w.backend.close()
 
 
-def on(*names: str, xfail: dict[str, str] | None = None):
-    """Parametrize `world` over backends; a backend named in `xfail` gets a strict xfail."""
-    marks = xfail or {}
-    params = [
-        pytest.param(n, marks=pytest.mark.xfail(strict=True, reason=marks[n])) if n in marks else n
-        for n in names
-    ]
-    return pytest.mark.parametrize("world", params, indirect=True)
+def on(*names: str):
+    """Parametrize `world` over the given backends."""
+    return pytest.mark.parametrize("world", list(names), indirect=True)
 
 
 ALL = BACKENDS
@@ -414,7 +409,6 @@ async def test_inv4_a_field_change_of_a_queued_card_keeps_scheduling(world: Worl
 #   tests/infrastructure/adapters/anki_connect/test_adapter.py::
 #     test_sync_refuses_a_conversion_that_would_delete_cards (mocked transport)
 #   tests/interface/test_cli_sync.py::test_only_yes_confirms_a_prune
-#   tests/interface/test_path_containment.py: HTTP passes the confirmation through
 # ---------------------------------------------------------------------------
 
 

@@ -8,7 +8,6 @@ on:
       - "!docs/ARCHITECTURE.md"
       - "!docs/CONTRIBUTING.md"
       - "!docs/publishing.md"
-      - "!docs/history/**"
       - "zensical.toml"
       - "skills/arete/references/**"
   workflow_dispatch:

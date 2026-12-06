@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App, setIcon } from 'obsidian';
 import { createMockElement } from '../../test-setup';
 import { DependencyField } from '@/presentation/components/DependencyField';

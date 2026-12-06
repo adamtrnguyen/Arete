@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { createMockElement } from '../../test-setup';
 import { App, MarkdownRenderer, Notice } from 'obsidian';
 import { DependencySelectionModal } from '@/presentation/modals/DependencySelectionModal';

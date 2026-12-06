@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App } from 'obsidian';
 import { PRUNE_LIST_LIMIT, PruneConfirmModal } from '@presentation/modals/PruneConfirmModal';
 import { PruneReport } from '@/domain/syncReport';

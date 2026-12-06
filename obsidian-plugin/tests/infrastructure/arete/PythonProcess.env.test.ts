@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { spawn } from 'child_process';
 import { AreteProcesses, resolvePythonCommand } from '@infrastructure/arete/PythonProcess';
 import { createMockChildProcess, onLinux } from '../../test-setup';

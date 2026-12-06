@@ -2,8 +2,7 @@
  * One place that knows the shape of a card, a note and a stats row.
  *
  * Arete writes ids nested (`anki: {nid: ...}`) and the backend sends FSRS difficulty on
- * a 0..1 scale. A hand-written fixture can disagree with both and still pass
- * (docs/history/test-factories.md).
+ * a 0..1 scale. A hand-written fixture can disagree with both and still pass.
  *
  * Build fixtures here so a format change is one edit, and so the types are checked.
  */

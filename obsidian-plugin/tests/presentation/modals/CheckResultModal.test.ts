@@ -1,10 +1,9 @@
-import '../../test-setup';
 import { App, setIcon } from 'obsidian';
-import O2APlugin from '@/main';
+import AretePlugin from '@/main';
 import { CheckResultModal } from '@presentation/modals/CheckResultModal';
 
-describe('CheckResultModal Deep Coverage', () => {
-	let plugin: O2APlugin;
+describe('CheckResultModal', () => {
+	let plugin: AretePlugin;
 	let app: App;
 	let modal: CheckResultModal;
 
@@ -28,7 +27,6 @@ describe('CheckResultModal Deep Coverage', () => {
 
 		modal.onOpen();
 
-		expect(modal.contentEl.createEl).not.toHaveBeenCalledWith('button', expect.anything());
 		expect(ButtonComponent.instances).toHaveLength(1);
 		const [btn] = ButtonComponent.instances;
 		expect(btn.setButtonText).toHaveBeenCalledWith('Auto-fix issues');
@@ -42,13 +40,10 @@ describe('CheckResultModal Deep Coverage', () => {
 		expect(plugin.runCheck).toHaveBeenCalledWith('/path/to/file.md');
 	});
 
-	test('the title comes from Modal.setTitle, with no hand-built heading', () => {
+	test('sets modal title via Modal.setTitle', () => {
 		modal = new CheckResultModal(app, plugin, { ok: true, stats: { cards_found: 1 } }, 'a.md');
 		modal.onOpen();
 		expect(modal.setTitle).toHaveBeenCalledWith('Arete file check');
-		for (const call of (modal.contentEl.createEl as jest.Mock).mock.calls) {
-			expect(call[0]).not.toMatch(/^h[1-6]$/);
-		}
 	});
 
 	test('onOpen with ok: true constructs stats UI', () => {

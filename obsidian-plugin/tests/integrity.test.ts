@@ -1,4 +1,3 @@
-import './test-setup';
 import { App, Notice, TFile } from 'obsidian';
 import AretePlugin from '@/main';
 import { LinkCheckerService } from '@application/services/LinkCheckerService';

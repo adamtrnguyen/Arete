@@ -1,7 +1,7 @@
 """One place that knows the shape of a card, a note and a config.
 
 A hand-written card can agree with other tests and disagree with what Arete writes, and
-pass while testing nothing (docs/history/test-factories.md). A factory only helps if it
+pass while testing nothing. A factory only helps if it
 stays true, so `tests/test_factories.py` feeds this
 module's output through Arete's own parser and fails when the two disagree.
 """

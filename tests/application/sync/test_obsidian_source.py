@@ -77,34 +77,31 @@ def test_parser_extracts_correct_line_number(tmp_path):
 
 
 def test_parser_ignores_cache_when_forced(tmp_path):
+    """ignore_cache=True renders fresh HTML instead of reusing a cached render."""
     vault_root = tmp_path / "Vault"
     vault_root.mkdir()
     media_dir = tmp_path / "Media"
     media_dir.mkdir()
 
-    # 1. Setup parser with ignore_cache=True
     parser = MarkdownParser(vault_root, media_dir, ignore_cache=True)
     md_file = vault_root / "test.md"
     content = (
         "---\narete: true\ndeck: Default\ncards:\n  - model: Basic\n    Front: Q\n    Back: A\n---"
     )
-    md_file.write_text(content)
+    md_file.write_text(content, encoding="utf-8")
 
     from arete.application.utils.text import parse_frontmatter
 
     meta, _ = parse_frontmatter(content)
 
-    # 2. Setup mock cache that returns a matching hash (simulating a cache hit)
     mock_cache = MagicMock()
-    # Any hash will do, as long as it normally would cause a skip
-    mock_cache.get_hash.return_value = "dummy_hash"
+    mock_cache.get_note.return_value = ("any_hash", '{"fields": {"Front": "<p>STALE</p>"}}')
 
-    # 3. Parse and verify that notes are NOT skipped
     notes, _, _ = parser.parse_file(md_file, meta, mock_cache)
 
-    # Should be 1 note despite cache "hit" because ignore_cache=True
     assert len(notes) == 1
     assert "<p>Q</p>" in notes[0].fields["Front"]
+    mock_cache.get_note.assert_not_called()
 
 
 def test_hashing_includes_obsidian_source():

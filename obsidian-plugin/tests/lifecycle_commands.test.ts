@@ -1,4 +1,3 @@
-import './test-setup';
 import { App, setIcon, setTooltip } from 'obsidian';
 import AretePlugin from '@/main';
 

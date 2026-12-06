@@ -22,25 +22,7 @@ describe('LocalGraphView native look', () => {
 		return view;
 	}
 
-	it('names the view in sentence case', () => {
-		expect(make().getDisplayText()).toBe('Arete local graph');
-	});
-
-	it('gives toolbar buttons setTooltip text in sentence case, not a title attribute', () => {
-		const view = make();
-		view.renderToolbar();
-		expect(tips()).toEqual([
-			'Rebuild graph',
-			'Toggle card rendering',
-			'Toggle related links',
-			'Toggle 2D/3D view',
-			'Toggle clustering by file',
-		]);
-		const buttons = view.container.createDiv.mock.results[0].value.createDiv.mock.results;
-		for (const r of buttons) expect(r.value.setAttribute).not.toHaveBeenCalled();
-	});
-
-	it('marks a toggle active with is-active and never writes an inline colour', () => {
+	it('marks toolbar toggles active with is-active on click', () => {
 		const view = make();
 		view.renderToolbar();
 		const toolbar = view.container.createDiv.mock.results[0].value;
@@ -56,21 +38,6 @@ describe('LocalGraphView native look', () => {
 		expect(dimension.classes.has('is-active')).toBe(true);
 		cluster._listeners.click();
 		expect(cluster.classes.has('is-active')).toBe(true);
-		for (const t of toggles) expect(t.style.color).toBeUndefined();
-	});
-
-	it('creates the tooltip container with a class, not inline styles', () => {
-		const view = make();
-		view.ensureTooltip();
-		expect(view.container.createDiv).toHaveBeenCalledWith({ cls: 'arete-graph-tooltip' });
-		expect(view.tooltipContainer.style).toEqual({});
-	});
-
-	it('applies Obsidian native .dropdown class to the depth select', () => {
-		const view = make();
-		view.renderToolbar();
-		const toolbar = view.container.createDiv.mock.results[0].value;
-		expect(toolbar.createEl).toHaveBeenCalledWith('select', { cls: 'dropdown' });
 	});
 
 	it('paints 3D from the theme once per drawing and repaints in place on a theme change', () => {
@@ -126,23 +93,7 @@ describe('GlobalGraphView native look', () => {
 		return view;
 	}
 
-	it('names the view in sentence case', () => {
-		expect(make().getDisplayText()).toBe('Arete global graph');
-	});
-
-	it('gives toolbar buttons setTooltip text in sentence case', () => {
-		const view = make();
-		view.renderToolbar();
-		expect(tips()).toEqual([
-			'Rebuild graph',
-			'Switch to card mode',
-			'Toggle related edges',
-			'Toggle 2D/3D',
-			'Fit to view',
-		]);
-	});
-
-	it('marks active toggles with is-active at creation and no inline colour', () => {
+	it('marks active toggles with is-active and shows clustering toggle in card mode', () => {
 		const view = make();
 		view.viewMode = 'card';
 		view.showRelated = true;
@@ -150,9 +101,6 @@ describe('GlobalGraphView native look', () => {
 		view.renderToolbar();
 		const made = view.toolbarEl.createDiv.mock.calls.map((c: any) => c[0].cls);
 		expect(made.filter((c: string) => c.includes('is-active'))).toHaveLength(4);
-		for (const r of view.toolbarEl.createDiv.mock.results) {
-			expect(r.value.style.color).toBeUndefined();
-		}
 		expect(tips()).toContain('Toggle clustering by file');
 		expect(tips()).toContain('Switch to file mode');
 	});

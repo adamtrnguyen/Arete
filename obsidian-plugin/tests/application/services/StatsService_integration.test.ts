@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App } from 'obsidian';
 import { StatsService } from '@application/services/StatsService';
 import { AretePluginSettings } from '@domain/settings';

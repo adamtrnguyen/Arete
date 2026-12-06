@@ -16,7 +16,6 @@ BACKEND = ["--backend", "ankiconnect", "--anki-connect-url", "http://fake"]
 
 def _bridge(mock_cls, **methods):
     inst = mock_cls.return_value
-    inst.is_responsive = AsyncMock(return_value=True)
     inst.close = AsyncMock()
     for name, value in methods.items():
         setattr(inst, name, AsyncMock(return_value=value))

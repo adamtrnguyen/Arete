@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App, MarkdownView, Notice, TFile } from 'obsidian';
 import { DashboardView } from '@/presentation/views/DashboardView';
 import { DEFAULT_SETTINGS } from '@/domain/settings';

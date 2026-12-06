@@ -1,4 +1,3 @@
-import '../test-setup';
 import { App } from 'obsidian';
 import AretePlugin from '@/main';
 import { debugLog, setDebugLogSwitch } from '@domain/debugLog';

@@ -2,7 +2,6 @@
 // options that command declares (rule B3). The commands are read from the Typer sources;
 // the command lines come from the real client and services, with every optional flag on.
 // tests/test-setup.ts mocks fs, so the real module is taken explicitly (rule Q3).
-import '../test-setup';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import { App } from 'obsidian';

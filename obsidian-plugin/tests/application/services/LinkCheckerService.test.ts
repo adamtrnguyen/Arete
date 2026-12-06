@@ -1,4 +1,3 @@
-import '../../test-setup';
 import { App, TFile } from 'obsidian';
 import { LinkCheckerService } from '@application/services/LinkCheckerService';
 
