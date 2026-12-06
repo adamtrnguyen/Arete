@@ -803,6 +803,7 @@ describe('DashboardView queue builder', () => {
 		expect(texts(el)).toEqual(expect.arrayContaining(['Queue builder']));
 		expect(rec.settings.map((s) => s.name)).toEqual([
 			'Deck filter',
+			'Cross-deck prerequisites',
 			'Prerequisite depth',
 			'Max cards',
 		]);
@@ -823,7 +824,7 @@ describe('DashboardView queue builder', () => {
 		const pending = rec.buttons[0].onClick!();
 		expect(rec.buttons[0]).toMatchObject({ text: 'Building...', disabled: true });
 		await pending;
-		expect(build).toHaveBeenCalledWith(null, 2, 50);
+		expect(build).toHaveBeenCalledWith(null, 2, 50, false);
 		expect(rec.buttons[0]).toMatchObject({ text: 'Build queue', disabled: false });
 	});
 

@@ -26,6 +26,7 @@ BROWSE_POLL_INTERVAL = 0.5  # seconds
 BROWSE_INITIAL_DELAY = 1.0  # seconds
 
 # ---------- Queue Builder ----------
+DEFAULT_QUEUE_DECK = "Arete::Queue"
 DEFAULT_PREREQ_DEPTH = 2
 DEFAULT_MAX_QUEUE_SIZE = 50
 

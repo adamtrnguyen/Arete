@@ -615,5 +615,16 @@ describe('AretePlugin commands, views and status bar', () => {
 			// In-memory noteId alias stays intact for gutter lookup.
 			expect(cache.concepts['A.md'].cardStats[99]).toBe(stat);
 		});
+
+		test('saveSettings propagates updated settings to areteClient and templateRenderer', async () => {
+			const updateClient = jest.spyOn(plugin.areteClient, 'updateSettings');
+			const setMode = jest.spyOn(plugin.templateRenderer, 'setMode');
+			plugin.settings = { ...plugin.settings, renderer_mode: 'anki', backend: 'direct' };
+
+			await plugin.saveSettings();
+
+			expect(updateClient).toHaveBeenCalledWith(plugin.settings);
+			expect(setMode).toHaveBeenCalledWith('anki');
+		});
 	});
 });

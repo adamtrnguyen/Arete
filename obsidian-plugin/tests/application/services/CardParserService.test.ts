@@ -88,6 +88,38 @@ cards:
 		expect(result.ranges[0]).toMatchObject({ startLine: 5, endLine: 8, nid: 111 });
 		expect(result.ranges[1]).toMatchObject({ startLine: 9, endLine: 12, nid: 222 });
 	});
+
+	it('terminates indentless PyYAML cards lists cleanly before sibling frontmatter keys', () => {
+		const indentlessYaml = [
+			'---',
+			'arete: true',
+			'cards:',
+			'- Front: Q1',
+			'  Back: A1',
+			'  anki:',
+			'    nid: 123',
+			'    cid: 456',
+			'tags:',
+			'- foo',
+			'- bar',
+			'---',
+		].join('\n');
+		const result = CardParserService.parseCards(indentlessYaml);
+		expect(result.ranges).toHaveLength(1);
+		expect(result.ranges[0]).toMatchObject({
+			startLine: 3,
+			endLine: 7,
+			nid: 123,
+			cid: 456,
+		});
+	});
+
+	it('does not treat a later list as cards when cards: [] is empty', () => {
+		const emptyCardsYaml = ['---', 'cards: []', 'tags:', '- foo', '---'].join('\n');
+		const result = CardParserService.parseCards(emptyCardsYaml);
+		expect(result.ranges).toHaveLength(0);
+		expect(result.hasCards).toBe(false);
+	});
 });
 
 describe('CardParserService.noCardsResult', () => {

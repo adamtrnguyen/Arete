@@ -517,6 +517,33 @@ def test_arete_report_current_card_suspends_captured_card_even_if_reviewer_chang
     )
 
 
+def test_arete_open_obsidian_uri_uses_native_arete_protocol(monkeypatch):
+    opened: list[str] = []
+
+    class FakeNote(dict):
+        def __init__(self, src: str):
+            super().__init__(_obsidian_source=src)
+
+    card_a = types.SimpleNamespace(
+        id=101, note=lambda: FakeNote("My Vault|folder/note & card.md|12|arete_01JXYZ")
+    )
+    fake_mw = types.SimpleNamespace(reviewer=types.SimpleNamespace(card=card_a), col=None)
+    warnings: list[str] = []
+    tooltips: list[str] = []
+    mod = _load_arete_module(fake_mw, {"vault_root": ""}, warnings, tooltips)
+    monkeypatch.setattr(mod.webbrowser, "open", lambda uri: opened.append(uri) or True)
+
+    mod.open_current_card_in_obsidian()
+    assert warnings == []
+    assert opened == [
+        "obsidian://arete?vault=My%20Vault&file=folder%2Fnote%20%26%20card.md&card=arete_01JXYZ"
+    ]
+
+    opened.clear()
+    assert mod.open_obsidian_uri("My Vault", "plain.md") is True
+    assert opened == ["obsidian://arete?vault=My%20Vault&file=plain.md"]
+
+
 # ---------------------------------------------------------------------------
 # AddonHost action unit tests (real Anki 26.8.1 collection)
 # ---------------------------------------------------------------------------

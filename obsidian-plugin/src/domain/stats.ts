@@ -21,6 +21,7 @@ export interface AnkiCardStats {
 
 	// FSRS Enriched Metrics
 	stability?: number;
+	decay?: number;
 	retrievability?: number;
 	daysOverdue?: number;
 	lapseRate?: number;
@@ -92,6 +93,38 @@ export interface StatsNode {
 export interface StatsCache {
 	concepts: Record<string, ConceptStats>; // Keyed by filePath
 	lastFetched: number;
+}
+
+export const DEFAULT_FSRS6_DECAY = 0.1542;
+
+/**
+ * FSRS-6 power-law retrievability: `R(t, S) = (1 + factor * t / S)^(-d)`,
+ * where `factor = 0.9^(-1/d) - 1`. Mirrors `metrics_calculator._forgetting_curve`.
+ */
+export function fsrsRetrievability(
+	daysElapsed: number,
+	stability: number,
+	decay: number = DEFAULT_FSRS6_DECAY,
+): number {
+	if (stability <= 0) return 0;
+	const d = decay > 0 ? decay : DEFAULT_FSRS6_DECAY;
+	const factor = Math.pow(0.9, -1 / d) - 1;
+	return Math.pow(1 + (factor * Math.max(0, daysElapsed)) / stability, -d);
+}
+
+/**
+ * Inverse FSRS-6 forgetting curve: elapsed days where `R(t, S) == retention`.
+ * At `retention === 0.9`, returns `stability`. Mirrors `metrics_calculator._predicted_interval`.
+ */
+export function fsrsIntervalForRetention(
+	stability: number,
+	retention: number,
+	decay: number = DEFAULT_FSRS6_DECAY,
+): number {
+	if (stability <= 0 || retention <= 0 || retention >= 1) return 0;
+	const d = decay > 0 ? decay : DEFAULT_FSRS6_DECAY;
+	const factor = Math.pow(0.9, -1 / d) - 1;
+	return (stability / factor) * (Math.pow(retention, -1 / d) - 1);
 }
 
 /**

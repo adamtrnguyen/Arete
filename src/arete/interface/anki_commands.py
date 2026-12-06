@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 import typer
 
+from arete.domain.constants import DEFAULT_QUEUE_DECK
 from arete.interface._common import (
     _resolve_with_overrides,
     get_verbose_override,
@@ -309,9 +310,7 @@ def anki_queue_deck(
     ids: Annotated[
         str, typer.Option(help="Arete ids in queue order: a JSON list or comma-separated.")
     ],
-    deck_name: Annotated[
-        str, typer.Option(help="The filtered deck to fill.")
-    ] = "Arete Study Queue",
+    deck_name: Annotated[str, typer.Option(help="The filtered deck to fill.")] = DEFAULT_QUEUE_DECK,
     reschedule: Annotated[
         bool,
         typer.Option(

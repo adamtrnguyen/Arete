@@ -176,6 +176,36 @@ describe('AreteClient: one `arete` process per call, JSON on stdout', () => {
 				queue: [],
 			});
 			expect(areteArgs()).not.toContain('--deck');
+			expect(areteArgs()).not.toContain('--cross-deck');
+		});
+
+		it('buildStudyQueue passes --cross-deck when requested with a deck filter', async () => {
+			const child = cli();
+			const promise = client.buildStudyQueue('Math', 3, 25, true);
+			reply(child, '{}');
+			await promise;
+			expect(areteArgs()).toContain('--deck');
+			expect(areteArgs()).toContain('--cross-deck');
+		});
+
+		it('updateSettings propagates new backend settings to subsequent CLI calls', async () => {
+			client.updateSettings({
+				...settings,
+				backend: 'ankiconnect',
+				anki_connect_url: 'http://127.0.0.1:9999',
+			});
+			const child = cli();
+			const promise = client.getDeckNames();
+			reply(child, '{"decks": ["Default"]}');
+			await expect(promise).resolves.toEqual(['Default']);
+			expect(areteArgs()).toEqual([
+				'anki',
+				'decks',
+				'--backend',
+				'ankiconnect',
+				'--anki-connect-url',
+				'http://127.0.0.1:9999',
+			]);
 		});
 
 		it('buildStudyQueue rejects when the CLI fails', async () => {

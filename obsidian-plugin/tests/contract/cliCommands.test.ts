@@ -172,7 +172,7 @@ async function pluginCommandLines(): Promise<{
 		modelTemplates: () => client.modelTemplates('Basic'),
 		fetchGraph: () => client.fetchGraph('/vault'),
 		getDeckNames: () => client.getDeckNames(),
-		buildStudyQueue: () => client.buildStudyQueue('Math', 2, 50),
+		buildStudyQueue: () => client.buildStudyQueue('Math', 2, 50, true),
 		createQueueDeck: () => client.createQueueDeck(['arete_A']),
 	};
 	const app = new App();
@@ -212,7 +212,14 @@ describe('plugin command lines against the registered CLI', () => {
 
 	test('every client method that spawns is covered here', async () => {
 		const { clientMethods } = await pluginCommandLines();
-		const helpers = ['constructor', 'dispose', 'runAnki', 'backendArgs', 'runCLI'];
+		const helpers = [
+			'constructor',
+			'dispose',
+			'updateSettings',
+			'runAnki',
+			'backendArgs',
+			'runCLI',
+		];
 		const methods = Object.getOwnPropertyNames(AreteClient.prototype).filter(
 			(m) => !helpers.includes(m),
 		);

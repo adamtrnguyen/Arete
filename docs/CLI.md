@@ -51,7 +51,7 @@ uv sync
 | `arete anki stats` | Fetch card statistics for given Note IDs. |
 | `arete anki browse` | Open Anki browser with a query. |
 | `arete anki decks` | Print every deck name as JSON: `{"decks": [...]}`. |
-| `arete anki queue-deck --ids JSON` | Fill a filtered deck with the cards of the given Arete ids, in order. Prints `{"ok", "message"}`. `--deck-name` picks the deck (default `Arete Study Queue`); `--no-reschedule` stops reviews in it from counting. |
+| `arete anki queue-deck --ids JSON` | Fill a filtered deck with the cards of the given Arete ids, in order. Prints `{"ok", "message"}`. `--deck-name` picks the deck (default `Arete::Queue`); `--no-reschedule` stops reviews in it from counting. |
 | `arete anki suspend` | Suspend cards by CID. |
 | `arete anki unsuspend` | Unsuspend cards by CID. |
 | `arete anki model-css MODEL` | Get CSS styling for a model. |

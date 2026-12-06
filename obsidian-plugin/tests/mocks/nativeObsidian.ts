@@ -23,6 +23,7 @@ interface RecordedSetting {
 	heading: boolean;
 	dropdown?: any;
 	text?: any;
+	toggle?: any;
 }
 
 export interface NativeRecord {
@@ -79,6 +80,7 @@ export function installNativeObsidian(): NativeRecord {
 					heading: s.setHeading.mock.calls.length > 0,
 					dropdown: s.mockDropdown,
 					text: s.mockText,
+					toggle: s.mockToggle,
 				};
 			});
 		},

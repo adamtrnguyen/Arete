@@ -105,12 +105,8 @@ export class CardParserService {
 							continue;
 						}
 						const ni = nl.search(/\S/);
-						// New card item or decreased indent means block ended
-						if (ni === cardsBaseIndent && isListItemStart(nt)) {
-							endLine = j - 1;
-							break;
-						}
-						if (ni < cardsBaseIndent) {
+						// Next card item, sibling key at the same indent (indentless YAML), or decreased indent
+						if (ni <= cardsBaseIndent) {
 							endLine = j - 1;
 							break;
 						}
@@ -129,7 +125,10 @@ export class CardParserService {
 					});
 					i = endLine;
 				}
-			} else if (indent < cardsBaseIndent && trimmed.length > 0) {
+			} else if (
+				trimmed.length > 0 &&
+				(cardsBaseIndent === -1 ? indent === 0 : indent <= cardsBaseIndent)
+			) {
 				inCards = false;
 			}
 		}

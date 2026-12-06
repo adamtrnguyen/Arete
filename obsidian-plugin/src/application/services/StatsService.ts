@@ -485,6 +485,7 @@ export class StatsService {
 			front: d.front,
 			// Enriched fields mapping (only for FSRS)
 			stability: d.stability,
+			decay: d.decay,
 			retrievability: d.current_retrievability,
 			daysOverdue: d.days_overdue,
 			lapseRate: d.lapse_rate,

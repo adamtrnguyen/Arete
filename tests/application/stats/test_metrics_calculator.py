@@ -283,6 +283,11 @@ def test_retrievability_resolves_decay_from_deck_weights(weights, expected_decay
     e = enrich(card(stability=10.0, last_review=days_ago(50)), {"weights": weights})
     expected = (1.0 + (0.9 ** (-1.0 / expected_decay) - 1.0) * 5.0) ** (-expected_decay)
     assert e.current_retrievability == pytest.approx(expected, abs=1e-3)
+    assert e.decay == pytest.approx(expected_decay)
+
+
+def test_decay_is_none_without_fsrs_state():
+    assert enrich(card(stability=None)).decay is None
 
 
 def test_schedule_adherence_uses_deck_desired_retention():

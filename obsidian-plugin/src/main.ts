@@ -464,6 +464,7 @@ export default class AretePlugin extends Plugin {
 			this.statusBarItem.empty();
 		}
 		// No `arete` process outlives the plugin; a call in flight rejects.
+		setDebugLogSwitch(() => false);
 		this.syncScheduler.dispose();
 		this.areteClient?.dispose();
 		this.checkService?.dispose();
@@ -676,8 +677,18 @@ export default class AretePlugin extends Plugin {
 		this.savedUiState = this.uiStateKey();
 		await this.saveData(this.dataToSave());
 		// Update services with new settings
-		this.syncService.settings = this.settings;
-		this.checkService.settings = this.settings;
+		if (this.areteClient) {
+			this.areteClient.updateSettings(this.settings);
+		}
+		if (this.templateRenderer) {
+			this.templateRenderer.setMode(this.settings.renderer_mode);
+		}
+		if (this.syncService) {
+			this.syncService.settings = this.settings;
+		}
+		if (this.checkService) {
+			this.checkService.settings = this.settings;
+		}
 		if (this.statsService) {
 			this.statsService.settings = this.settings;
 		}

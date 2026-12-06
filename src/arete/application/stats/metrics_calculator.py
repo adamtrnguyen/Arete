@@ -99,6 +99,7 @@ class EnrichedStats:
     answer_distribution: dict[int, int] = field(default_factory=dict)
     # Deck level
     desired_retention: float | None = None
+    decay: float | None = None
     weights: list[float] = field(default_factory=list)
 
     # Metadata
@@ -135,6 +136,7 @@ class MetricsCalculator:
             if card.fsrs and card.fsrs.desired_retention is not None
             else d_params.get("desired_retention")
         )
+        decay = _resolve_decay(card, d_params) if card.fsrs else None
 
         return EnrichedStats(
             card_id=card.card_id,
@@ -150,6 +152,7 @@ class MetricsCalculator:
             difficulty=(
                 card.fsrs.difficulty if card.fsrs and card.fsrs.difficulty is not None else None
             ),
+            decay=decay,
             current_retrievability=retrievability,
             lapse_rate=lapse_rate,
             volatility=volatility,

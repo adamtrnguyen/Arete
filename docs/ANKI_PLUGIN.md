@@ -11,7 +11,7 @@ When Anki is closed, Arete reads and writes `collection.anki2` directly (`AnkiDi
 
 - **Live Sync, Previews & Stats While Anki Is Open**: Sync cards, fetch model templates/CSS, and read FSRS stats without closing Anki.
 - **GUI Integration**: Open the Anki Browser to a specific note from Obsidian (`arete anki browse`).
-- **In-Review Obsidian Shortcuts**: Open the source note (`Ctrl+Shift+O` / `Cmd+Shift+O`), copy its path (`Ctrl+Shift+C` / `Cmd+Shift+C`), or report and suspend a broken card (`Ctrl+Shift+R` / `Cmd+Shift+R`).
+- **In-Review Obsidian Shortcuts**: Open the source card directly in Obsidian via `obsidian://arete` (`Ctrl+Shift+O` / `Cmd+Shift+O`, requires the Arete Obsidian plugin), copy its path (`Ctrl+Shift+C` / `Cmd+Shift+C`), or report and suspend a broken card (`Ctrl+Shift+R` / `Cmd+Shift+R`).
 
 ## Installation
 

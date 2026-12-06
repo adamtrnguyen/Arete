@@ -20,6 +20,7 @@ from arete.application.queue.builder import (
     build_simple_queue,
 )
 from arete.application.queue.graph_resolver import build_graph, topological_sort, vault_relative
+from arete.domain.constants import DEFAULT_QUEUE_DECK
 from arete.domain.graph import DependencyGraph
 from arete.domain.interfaces import QueuePort
 
@@ -130,7 +131,7 @@ async def build_study_queue(
     cross_deck: bool = False,
     algo: QueueAlgo = "static",
     dry_run: bool = False,
-    deck_name: str = "Arete::Queue",
+    deck_name: str = DEFAULT_QUEUE_DECK,
     reschedule: bool = True,
     enrich: bool = True,
 ) -> QueueOrchestratorResult:

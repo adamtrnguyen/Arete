@@ -189,10 +189,10 @@ def test_queue_deck_sends_the_cards_in_the_given_order():
     assert result.exit_code == 0
     assert json.loads(result.stdout) == {
         "ok": True,
-        "message": "Created deck 'Arete Study Queue' with 2 cards.",
+        "message": "Created deck 'Arete::Queue' with 2 cards.",
     }
     inst.get_card_ids_for_arete_ids.assert_awaited_once_with(["arete_B", "arete_X", "arete_A"])
-    inst.create_topo_deck.assert_awaited_once_with("Arete Study Queue", [7, 9], reschedule=True)
+    inst.create_topo_deck.assert_awaited_once_with("Arete::Queue", [7, 9], reschedule=True)
     inst.close.assert_awaited_once()
 
 

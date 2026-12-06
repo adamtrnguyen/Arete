@@ -27,9 +27,9 @@ The thresholds are in the settings under `Card health analysis`.
 ### Queue builder
 Build a filtered deck that puts prerequisites first:
 1.  Run `Open dashboard` (or click the dashboard ribbon icon) and pick the **Queue builder** tab.
-2.  Choose a deck filter (default `All decks`), a prerequisite depth and a max card count.
+2.  Choose a deck filter (default `All decks`), whether to include cross-deck prerequisites, a prerequisite depth and a max card count.
 3.  Click **Build queue** to see the cards in prerequisite order.
-4.  Click **Send to Anki** to create the filtered deck `Arete Study Queue`.
+4.  Click **Send to Anki** to create the filtered deck `Arete::Queue`.
 
 ### Dependencies
 - **Graphs**: `Open local graph` and `Open global graph` draw `deps.requires` edges; hovering a node previews its card.

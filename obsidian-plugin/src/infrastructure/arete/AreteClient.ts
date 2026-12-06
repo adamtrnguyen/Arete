@@ -40,6 +40,10 @@ export class AreteClient
 		this.processes = new AreteProcesses(vaultRoot);
 	}
 
+	updateSettings(settings: AretePluginSettings): void {
+		this.settings = settings;
+	}
+
 	/** Kill the calls in flight (they reject) and refuse new ones. For plugin unload. */
 	dispose(): void {
 		this.processes.killAll();
@@ -100,11 +104,15 @@ export class AreteClient
 		deck: string | null,
 		depth: number,
 		maxCards: number,
+		crossDeck = false,
 	): Promise<StudyQueue> {
 		if (!this.vaultRoot) throw new Error('Cannot determine the vault path.');
 		const args = ['queue', this.vaultRoot, '--dry-run', '--json'];
 		args.push('--depth', String(depth), '--max-cards', String(maxCards));
-		if (deck) args.push('--deck', deck);
+		if (deck) {
+			args.push('--deck', deck);
+			if (crossDeck) args.push('--cross-deck');
+		}
 		const res = await this.runCLI([...args, ...this.backendArgs()]);
 		return {
 			deck: res.deck || 'All Decks',

@@ -6,7 +6,12 @@
 
 import { App, ButtonComponent, Modal, Setting, setIcon } from 'obsidian';
 import type { AnkiCardStats, CardStateSettings, MetricState } from '@/domain/stats';
-import { difficultyOutOfTen, metricStates } from '@/domain/stats';
+import {
+	difficultyOutOfTen,
+	fsrsIntervalForRetention,
+	fsrsRetrievability,
+	metricStates,
+} from '@/domain/stats';
 import { DEFAULT_SETTINGS } from '@/domain/settings';
 import { flagClass } from '@/presentation/cardStateClass';
 
@@ -82,6 +87,7 @@ export class CardStatsModal extends Modal {
 				c.stability,
 				c.retrievability ?? 1,
 				c.desiredRetention ?? 0.9,
+				c.decay,
 			);
 		} else {
 			// No meaningful stability yet - show placeholder
@@ -205,14 +211,15 @@ export class CardStatsModal extends Modal {
 	}
 
 	/**
-	 * Render a forgetting curve visualization using SVG
-	 * Formula: R(t) = (1 + t/(9*S))^(-1) where S is stability in days
+	 * Render a forgetting curve visualization using SVG.
+	 * Uses the FSRS-6 power-law formula: `R(t, S) = (1 + factor * t / S)^(-d)`.
 	 */
 	private renderForgettingCurve(
 		container: HTMLElement,
 		stability: number,
 		currentR: number,
 		targetR: number,
+		decay?: number,
 	) {
 		const wrapper = container.createDiv({ cls: 'arete-forgetting-curve' });
 
@@ -228,21 +235,18 @@ export class CardStatsModal extends Modal {
 		// Time scale: show 3x stability or minimum 7 days
 		const maxDays = Math.max(stability * 3, 7);
 
-		// FSRS retrievability formula
-		const getR = (t: number, s: number) => Math.pow(1 + t / (9 * s), -1);
-
-		// Generate curve points
+		// Generate curve points using FSRS-6 power-law decay
 		const points: string[] = [];
 		for (let i = 0; i <= 50; i++) {
 			const t = (i / 50) * maxDays;
-			const r = getR(t, stability);
+			const r = fsrsRetrievability(t, stability, decay);
 			const x = padding.left + (t / maxDays) * graphWidth;
 			const y = padding.top + (1 - r) * graphHeight;
 			points.push(`${x},${y}`);
 		}
 
 		// Find where R drops to target retention
-		const optimalInterval = 9 * stability * (Math.pow(targetR, -1) - 1);
+		const optimalInterval = fsrsIntervalForRetention(stability, targetR, decay);
 		const optimalX = padding.left + (optimalInterval / maxDays) * graphWidth;
 
 		// Create SVG
@@ -290,10 +294,9 @@ export class CardStatsModal extends Modal {
 		// Forgetting curve
 		svg.appendChild(svgEl(doc, 'polyline', 'arete-curve-line', { points: points.join(' ') }));
 
-		// Current retrievability point - calculate elapsed days from R
-		// Inverse of R(t) = (1 + t/(9*S))^(-1) -> t = 9*S * (R^(-1) - 1)
+		// Current retrievability point - calculate elapsed days from R via inverse FSRS-6 curve
 		const elapsedDays =
-			currentR > 0 && currentR < 1 ? 9 * stability * (Math.pow(currentR, -1) - 1) : 0;
+			currentR > 0 && currentR < 1 ? fsrsIntervalForRetention(stability, currentR, decay) : 0;
 		const currentX = padding.left + Math.min(elapsedDays / maxDays, 1) * graphWidth;
 		const currentY = padding.top + (1 - currentR) * graphHeight;
 		svg.appendChild(

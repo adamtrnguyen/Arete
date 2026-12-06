@@ -188,7 +188,7 @@ describe('CardStatsModal', () => {
 			}
 		});
 
-		it('draws a 51-point curve that falls from 100% as R(t) = 1 / (1 + t / 9S)', () => {
+		it('draws a 51-point FSRS-6 power-law curve falling from 100%', () => {
 			open({ ...fullCard, stability: 10 });
 			expect(svgs).toHaveLength(1);
 			expect(svgs[0].attrs.viewBox).toBe('0 0 320 220');
@@ -201,8 +201,10 @@ describe('CardStatsModal', () => {
 			// plot area: left 45, top 15, width 250, height 170; time axis 0..max(3S, 7) = 30 days
 			expect(points[0]).toEqual([45, 15]);
 			const [x50, y50] = points[50];
+			const factor = Math.pow(0.9, -1 / 0.1542) - 1;
+			const expectedR = Math.pow(1 + (factor * 30) / 10, -0.1542);
 			expect(x50).toBeCloseTo(295, 6);
-			expect(y50).toBeCloseTo(15 + (1 - 1 / (1 + 30 / 90)) * 170, 6);
+			expect(y50).toBeCloseTo(15 + (1 - expectedR) * 170, 6);
 		});
 
 		it('uses a 7-day axis for a short-lived memory', () => {
@@ -213,12 +215,28 @@ describe('CardStatsModal', () => {
 			expect(labels).toEqual(['0d', '4d', '7d', '100%', '50%', '0%']);
 		});
 
-		it('marks the target retention and the optimal interval in the legend', () => {
+		it('marks the target retention and the FSRS-6 optimal interval in the legend', () => {
 			const modal = open({ ...fullCard, stability: 10, desiredRetention: 0.8 });
-			// interval = 9 * S * (1 / target - 1) = 90 * 0.25
+			const factor = Math.pow(0.9, -1 / 0.1542) - 1;
+			const expectedOptimal = (10 / factor) * (Math.pow(0.8, -1 / 0.1542) - 1);
 			expect(texts(modal.contentEl)).toEqual(
-				expect.arrayContaining(['Optimal: 22.5d', 'Target: 80%']),
+				expect.arrayContaining([`Optimal: ${expectedOptimal.toFixed(1)}d`, 'Target: 80%']),
 			);
+		});
+
+		it('honors per-card decay (e.g. FSRS-5 decay=0.5) for optimal interval and dot position', () => {
+			const modal = open({
+				...fullCard,
+				stability: 10,
+				decay: 0.5,
+				desiredRetention: 0.8,
+				retrievability: 0.8,
+			});
+			const factor = Math.pow(0.9, -2) - 1;
+			const expectedDays = (10 / factor) * (Math.pow(0.8, -2) - 1);
+			expect(texts(modal.contentEl)).toContain(`Optimal: ${expectedDays.toFixed(1)}d`);
+			const dot = svgs[0].children.find((c: any) => c.tag === 'circle');
+			expect(Number(dot.attrs.cx)).toBeCloseTo(45 + (expectedDays / 30) * 250, 4);
 		});
 
 		it('defaults to 90% target and 100% retrievability when the card has neither', () => {
@@ -233,7 +251,7 @@ describe('CardStatsModal', () => {
 			open({ ...fullCard, stability: 10, retrievability: 0.5, desiredRetention: 0.9 });
 			const dot = svgs[0].children.find((c: any) => c.tag === 'circle');
 			expect(dot.attrs.class).toBe('arete-curve-point mod-warning');
-			// elapsed = 9 * 10 * (1 / 0.5 - 1) = 90 days, clamped to the right edge (axis is 30 days)
+			// At R = 0.5 with FSRS-6 decay, elapsedDays exceeds the 30-day axis and clamps to the right edge
 			expect(Number(dot.attrs.cx)).toBe(295);
 		});
 	});

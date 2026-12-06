@@ -5,7 +5,7 @@ import re
 import tempfile
 import webbrowser
 from datetime import UTC, datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from aqt import gui_hooks, mw
 from aqt.browser import Browser
@@ -59,16 +59,16 @@ def _require_obsidian_source(
     return source
 
 
-def open_obsidian_uri(vault: str, file_path: str, card_idx: int = 1) -> bool:
-    """Open Obsidian via URI scheme.
+def open_obsidian_uri(vault: str, file_path: str, card_idx: int = 1, arete_id: str = "") -> bool:
+    """Open the note (and card when `arete_id` is known) via Arete's `obsidian://arete` handler.
 
     Returns True on success, False on failure.
     """
-    encoded_vault = quote(vault)
-    encoded_path = quote(file_path)
-
-    # Use Advanced URI for line-level navigation (requires Advanced URI plugin in Obsidian)
-    uri = f"obsidian://advanced-uri?vault={encoded_vault}&filepath={encoded_path}&line={card_idx}"
+    _ = card_idx
+    params = {"vault": vault, "file": file_path}
+    if arete_id:
+        params["card"] = arete_id
+    uri = f"obsidian://arete?{urlencode(params, quote_via=quote)}"
 
     try:
         webbrowser.open(uri)
@@ -89,8 +89,8 @@ def open_current_card_in_obsidian():
     if not source:
         return
 
-    vault, file_path, card_idx, _arete_id = source
-    if open_obsidian_uri(vault, file_path, card_idx):
+    vault, file_path, card_idx, arete_id = source
+    if open_obsidian_uri(vault, file_path, card_idx, arete_id):
         tooltip(f"Opening in Obsidian: {file_path}")
 
 
@@ -287,8 +287,8 @@ def open_selected_notes_in_obsidian(browser: Browser):
     if not source:
         return
 
-    vault, file_path, card_idx, _arete_id = source
-    if open_obsidian_uri(vault, file_path, card_idx):
+    vault, file_path, card_idx, arete_id = source
+    if open_obsidian_uri(vault, file_path, card_idx, arete_id):
         tooltip(f"Opening in Obsidian: {file_path}")
 
     # If multiple selected, notify user

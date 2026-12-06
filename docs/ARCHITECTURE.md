@@ -83,11 +83,11 @@ src/arete/
 
 | Layer | Modules | Lines | May import |
 |---|---|---|---|
-| `interface` | 5 | 1469 | application, composition |
+| `interface` | 5 | 1468 | application, composition |
 | `composition` | 2 | 300 | application, infrastructure, domain |
-| `application` | 20 | 6707 | domain (ports only) |
+| `application` | 20 | 6711 | domain (ports only) |
 | `infrastructure` | 11 | 2447 | domain |
-| `domain` | 9 | 907 | nothing in arete |
+| `domain` | 9 | 908 | nothing in arete |
 
 The import rules in the last column are enforced by `just check-architecture`
 (import-linter), not by convention.

@@ -19,6 +19,7 @@ export function renderQueueBuilderTab(ctx: QueueBuilderTabContext, container: HT
 	const controls = container.createDiv({ cls: 'arete-queue-controls' });
 
 	let selectedDeck = '';
+	let crossDeck = false;
 	let depthValue = '2';
 	let maxCardsValue = '50';
 	let deckDropdown: DropdownComponent | null = null;
@@ -46,6 +47,15 @@ export function renderQueueBuilderTab(ctx: QueueBuilderTabContext, container: HT
 		})
 		.catch((e) => {
 			console.error('[Arete] Failed to load deck names:', e);
+		});
+
+	new Setting(controls)
+		.setName('Cross-deck prerequisites')
+		.setDesc('Include prerequisites from other decks when filtering by a single deck.')
+		.addToggle((toggle) => {
+			toggle.setValue(crossDeck).onChange((value) => {
+				crossDeck = value;
+			});
 		});
 
 	new Setting(controls).setName('Prerequisite depth').addText((text) => {
@@ -87,7 +97,12 @@ export function renderQueueBuilderTab(ctx: QueueBuilderTabContext, container: HT
 			const depth = Number.isNaN(parsedDepth) ? 2 : Math.min(5, Math.max(1, parsedDepth));
 			const parsedMax = parseInt(maxCardsValue, 10);
 			const maxCards = Number.isNaN(parsedMax) ? 50 : Math.min(200, Math.max(10, parsedMax));
-			const result = await ctx.client.buildStudyQueue(selectedDeck || null, depth, maxCards);
+			const result = await ctx.client.buildStudyQueue(
+				selectedDeck || null,
+				depth,
+				maxCards,
+				crossDeck,
+			);
 			if (!ctx.isCurrentRevision()) return;
 
 			resultsArea.empty();

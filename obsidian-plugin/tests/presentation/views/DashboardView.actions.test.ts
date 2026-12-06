@@ -215,10 +215,12 @@ describe('DashboardView actions', () => {
 		const build = async (root: El) => {
 			view.renderQueueBuilder(root);
 			await flush();
-			const [deckSetting, depthSetting, maxSetting] = rec.settings.slice(-3);
+			const [deckSetting, crossDeckSetting, depthSetting, maxSetting] =
+				rec.settings.slice(-4);
 			const btnIndex = rec.buttons.length - 1;
 			return {
 				dropdown: deckSetting.dropdown,
+				crossDeck: crossDeckSetting.toggle,
 				depth: depthSetting.text,
 				max: maxSetting.text,
 				get btn() {
@@ -254,7 +256,7 @@ describe('DashboardView actions', () => {
 
 			await ui.btn.onClick!();
 
-			expect(plugin.areteClient.buildStudyQueue).toHaveBeenCalledWith('Math', 3, 25);
+			expect(plugin.areteClient.buildStudyQueue).toHaveBeenCalledWith('Math', 3, 25, false);
 			const results = all(root, (n) => n.opts?.cls === 'arete-queue-results')[0];
 			expect(all(results, (n) => n.textContent === 'Math')).toHaveLength(1);
 			expect(all(results, (n) => n.textContent === ' — 2 due, 3 total')).toHaveLength(1);
@@ -277,7 +279,18 @@ describe('DashboardView actions', () => {
 
 			await ui.btn.onClick!();
 
-			expect(plugin.areteClient.buildStudyQueue).toHaveBeenCalledWith(null, 2, 50);
+			expect(plugin.areteClient.buildStudyQueue).toHaveBeenCalledWith(null, 2, 50, false);
+		});
+
+		it('passes crossDeck when the Cross-deck prerequisites toggle is enabled', async () => {
+			plugin.areteClient.buildStudyQueue.mockResolvedValue(result);
+			const ui = await build(el('div'));
+			ui.dropdown._onChange('Math');
+			ui.crossDeck._onChange(true);
+
+			await ui.btn.onClick!();
+
+			expect(plugin.areteClient.buildStudyQueue).toHaveBeenCalledWith('Math', 2, 50, true);
 		});
 
 		it('clamps out-of-range depth and maxCards values in JS before calling the backend', async () => {
@@ -286,12 +299,17 @@ describe('DashboardView actions', () => {
 			ui.depth._onChange('99');
 			ui.max._onChange('500');
 			await ui.btn.onClick!();
-			expect(plugin.areteClient.buildStudyQueue).toHaveBeenLastCalledWith(null, 5, 200);
+			expect(plugin.areteClient.buildStudyQueue).toHaveBeenLastCalledWith(
+				null,
+				5,
+				200,
+				false,
+			);
 
 			ui.depth._onChange('0');
 			ui.max._onChange('3');
 			await ui.btn.onClick!();
-			expect(plugin.areteClient.buildStudyQueue).toHaveBeenLastCalledWith(null, 1, 10);
+			expect(plugin.areteClient.buildStudyQueue).toHaveBeenLastCalledWith(null, 1, 10, false);
 		});
 
 		it('shows the button as busy while the queue is being built', async () => {

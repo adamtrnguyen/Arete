@@ -44,6 +44,11 @@ export interface AnkiBrowser {
 
 export interface StudyQueueClient {
 	getDeckNames(): Promise<string[]>;
-	buildStudyQueue(deck: string | null, depth: number, maxCards: number): Promise<StudyQueue>;
+	buildStudyQueue(
+		deck: string | null,
+		depth: number,
+		maxCards: number,
+		crossDeck?: boolean,
+	): Promise<StudyQueue>;
 	createQueueDeck(cardIds: string[]): Promise<boolean>;
 }
