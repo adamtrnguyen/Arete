@@ -15,7 +15,7 @@
 
 ## Checklist
 <!-- Go over all the following points, and put an `x` in all the boxes that apply. -->
-- [ ] I have read the [CONTRIBUTING](../docs/CONTRIBUTING.md) doc
+- [ ] I have read the [CONTRIBUTING](docs/CONTRIBUTING.md) doc
 - [ ] My code follows the code style of this project (`just qa` passes)
 - [ ] I have included tests to cover my changes
 - [ ] All new and existing tests passed

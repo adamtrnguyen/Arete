@@ -15,7 +15,6 @@ pip-log.txt
 coverage.xml
 *.log
 .pytest_cache/
-.mypy_cache/
 .ruff_cache/
 .import_linter_cache/
 .hypothesis/
@@ -59,16 +58,7 @@ site/
 *.diff
 *.patch
 *.txt
-!README.md
-!LICENSE
-!pyproject.toml
-!uv.lock
-!mkdocs.yml
-!justfile
 
-# tool caches
-.complexipy_cache/
-.grimp_cache/
 CLAUDE.local.md
 
 # Obsidian plugin: per-user settings and local build output

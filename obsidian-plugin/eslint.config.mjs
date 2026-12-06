@@ -168,8 +168,6 @@ export default defineConfig([
 		},
 		plugins: { arete: aretePlugin },
 		rules: {
-			// T3: shipped arete-* command ids stay fixed so user hotkeys and gui-test never break.
-			'obsidianmd/commands/no-plugin-id-in-command-id': 'off',
 			// T4: keep imperative display() until minAppVersion is raised to 1.13.
 			'obsidianmd/settings-tab/prefer-setting-definitions': 'off',
 			// N1: sentence case for UI strings with Arete's domain proper nouns/acronyms.

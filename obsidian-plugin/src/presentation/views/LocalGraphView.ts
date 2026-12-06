@@ -81,6 +81,7 @@ export class LocalGraphView extends ItemView {
 	private static readonly REFRESH_DEBOUNCE_MS = 100;
 	private readonly arrowId = createArrowMarkerId('arete-local-arrow');
 	private refreshTimer: number | null = null;
+	private closed = false;
 	/** Bumped by each refresh(); a refresh that is no longer the latest does not draw. */
 	private refreshSeq = 0;
 	/**
@@ -121,7 +122,8 @@ export class LocalGraphView extends ItemView {
 	}
 
 	async onOpen(): Promise<void> {
-		this.container = this.contentEl; // Safer than children[1]
+		this.closed = false;
+		this.container = this.contentEl;
 		this.container.empty();
 		this.container.addClass('arete-local-graph-d3');
 
@@ -133,22 +135,12 @@ export class LocalGraphView extends ItemView {
 		const observer = observeElementResize(graphDiv, () => this.scheduleRefresh());
 		this.register(() => observer.disconnect());
 
-		// Initial graph build
-		// Ensure we capture initial file if no explicit context was set first
-		if (!this.currentFilePath) {
-			const activeFile = this.app.workspace.getActiveFile();
-			if (activeFile && activeFile.extension === 'md') {
-				this.currentFilePath = activeFile.path;
-			}
-		}
-		await this.refresh();
-
-		// Register events
+		// Register events before awaiting the initial refresh so a close during load
+		// never leaks listeners registered after unmount.
 		this.registerEvent(
 			(this.app.workspace as any).on('arete:card-selected', (cardId: string) => {
 				debugLog('[Arete] Received selection event:', cardId);
 				this.centeredCardId = cardId;
-				// If we receive a selection, we assume the file context is still valid or will handle in refresh
 				this.scheduleRefresh();
 			}),
 		);
@@ -192,14 +184,24 @@ export class LocalGraphView extends ItemView {
 		this.registerEvent(this.app.workspace.on('css-change', () => this.repaint3D?.()));
 		// No workspace 'resize' listener: the ResizeObserver above sees every size change
 		// of the canvas, including those a workspace resize causes.
+
+		// Capture initial file if no explicit context was set first.
+		if (!this.currentFilePath) {
+			const activeFile = this.app.workspace.getActiveFile();
+			if (activeFile && activeFile.extension === 'md') {
+				this.currentFilePath = activeFile.path;
+			}
+		}
+		await this.refresh();
 	}
 
 	/** Refresh after events settle; refresh() itself skips a picture that is unchanged. */
 	private scheduleRefresh(): void {
+		if (this.closed) return;
 		if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
 		this.refreshTimer = window.setTimeout(() => {
 			this.refreshTimer = null;
-			void this.refresh();
+			if (!this.closed) void this.refresh();
 		}, LocalGraphView.REFRESH_DEBOUNCE_MS);
 	}
 
@@ -821,8 +823,12 @@ export class LocalGraphView extends ItemView {
 	}
 
 	async onClose() {
+		this.closed = true;
 		this.refreshSeq++;
-		if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
+		if (this.refreshTimer) {
+			window.clearTimeout(this.refreshTimer);
+			this.refreshTimer = null;
+		}
 		this.releaseDrawing();
 	}
 

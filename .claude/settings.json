@@ -5,7 +5,8 @@
       "Bash(just *)",
       "Bash(uv run pytest *)",
       "Bash(uv run ruff *)",
-      "Bash(uv run pyright *)",
+      "Bash(uv run ty *)",
+      "Bash(uv run vulture *)",
       "Bash(uv run lint-imports *)",
       "Bash(uv run arete *)",
       "Bash(uv sync *)",
@@ -44,7 +45,6 @@
     ]
   },
   "enabledPlugins": {
-    "pyright-lsp@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true,
     "astral@astral-sh": true
   }

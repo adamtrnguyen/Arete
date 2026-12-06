@@ -34,8 +34,8 @@ view holds its own cut-off. A bar or dot shows the worst state of its card.
 | #   | Rule                                                                                            | Why                                          | Enforced by                                              |
 | --- | ----------------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------- |
 | L1  | `src/domain` imports only `src/domain`: no `obsidian`, no npm package, no Node builtin.         | The core runs in tests without mocks.        | depcruise `domain-imports-only-domain`                   |
-| L2  | `src/application` depends on the ports in `src/domain/ports.ts`, never on `src/infrastructure`. | PL3.                                         | depcruise `application-no-infrastructure`                |
-| L3  | Nothing imports `main.ts`. A view, modal or setting tab declares the `XxxHost` type it needs.   | PL2: no import cycles.                       | depcruise `nothing-imports-main`, `no-circular` at error |
+| L2  | `src/application` depends on the ports in `src/domain/ports.ts`, never on `src/infrastructure`. | Decouples services from processes/disk/HTTP. | depcruise `application-no-infrastructure`                |
+| L3  | Nothing imports `main.ts`. A view, modal or setting tab declares the `XxxHost` type it needs.   | Avoids import cycles.                        | depcruise `nothing-imports-main`, `no-circular` at error |
 | L4  | `child_process`, `fs` and `requestUrl` appear only in `src/infrastructure/arete`.               | One layer talks to processes, disk and HTTP. | ESLint `no-restricted-imports`                           |
 | L5  | Import through a path alias (`@/<layer>/…` or `@domain/…`): no relative paths.                  | One form.                                    | ESLint `no-restricted-imports` (relative paths only)     |
 
@@ -43,7 +43,7 @@ view holds its own cut-off. A bar or dot shows the worst state of its card.
 
 | #   | Rule                                                                                                                                                                                                                                                          | Why                                                     | Enforced by        |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------ |
-| B1  | Keep logic in Python; the plugin draws what Python resolved.                                                                                                                                                                                                  | `CONTRIBUTING.md`; PL1.                                 | review             |
+| B1  | Keep logic in Python; the plugin draws what Python resolved.                                                                                                                                                                                                  | `CONTRIBUTING.md`.                                      | review             |
 | B2  | Python is reached only through the `arete` CLI, by the classes in `infrastructure/arete` (`AreteClient`, `SyncService`, `CheckService`), each spawning through `resolvePythonCommand`. One process per call; no server.                                       | One place decides interpreter, cwd and env.             | review             |
 | B3  | Every `arete` command line the plugin spawns names a command and options registered in `src/arete/interface/`. Change a command on both sides in one commit. A command the plugin parses prints one JSON value on stdout and nothing else; logs go to stderr. | The command lines are a contract.                       | jest `cliCommands` |
 | B4  | A failure logs `console.error('[Arete] …', err)` with the error object and shows a notice the user can act on (N6).                                                                                                                                           | The console keeps the stack; the notice tells the user. | review             |
@@ -80,8 +80,8 @@ view holds its own cut-off. A bar or dot shows the worst state of its card.
 | S1  | Put constant styles in a CSS class in `src/styles/*.css`. Set inline only runtime-computed geometry (left, top, width, height). | Obsidian: "No hardcoded styling".                  | ESLint (`obsidianmd/no-static-styles-assignment`)                                      |
 | S2  | Do visual hover with `:hover`; mouse handlers only when a hover changes other elements or loads content.                        | See N9.                                            | review                                                                                 |
 | S3  | Prefix every class the plugin defines with `arete-`, named `arete-<area>-<part>`. State classes follow N8.                      | No clashes with Obsidian, themes or other plugins. | review                                                                                 |
-| S5  | Edit `src/styles/*.css` only. Rebuild with `npm run build` and commit `styles.css` in the same commit.                          | `styles.css` is tracked build output.              | jest `stylesCss`                                                                       |
-| S6  | Build DOM with `createEl`/`createDiv`/`createSpan`/`setText`. `innerHTML` only for card HTML in the sandboxed preview iframe.   | Obsidian's security guideline.                     | ESLint (`@microsoft/sdl/no-inner-html`, `no-unsanitized/property`, `prefer-create-el`) |
+| S4  | Edit `src/styles/*.css` only. Rebuild with `npm run build` and commit `styles.css` in the same commit.                          | `styles.css` is tracked build output.              | jest `stylesCss`                                                                       |
+| S5  | Build DOM with `createEl`/`createDiv`/`createSpan`/`setText`. `innerHTML` only for card HTML in the sandboxed preview iframe.   | Obsidian's security guideline.                     | ESLint (`@microsoft/sdl/no-inner-html`, `no-unsanitized/property`, `prefer-create-el`) |
 
 ### Logging
 
@@ -101,10 +101,10 @@ view holds its own cut-off. A bar or dot shows the worst state of its card.
 
 ### TypeScript and naming
 
-| #   | Rule                                                                                                                                                                                   | Why                              | Enforced by                                    |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------- |
-| X1  | Name files camelCase in `src/domain` and PascalCase elsewhere. View types: `FOO_VIEW_TYPE = 'arete-<kebab>'`. Command ids: `arete-<kebab>`. Host types: `<Thing>Host`. Delays: `*_MS`. | The code's practice.             | review                                         |
-| X2  | Use `@ts-expect-error <reason>`, never `@ts-ignore`.                                                                                                                                   | It fails once the error is gone. | `@typescript-eslint/ban-ts-comment` (existing) |
+| #   | Rule                                                                                                                                                                                                                        | Why                              | Enforced by                                    |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------- |
+| X1  | Name files camelCase in `src/domain` and PascalCase elsewhere. View types: `FOO_VIEW_TYPE = 'arete-<kebab>'`. Command ids: `<kebab>` (no `arete-` prefix; Obsidian scopes them). Host types: `<Thing>Host`. Delays: `*_MS`. | The code's practice.             | ESLint (`no-plugin-id-in-command-id`); review  |
+| X2  | Use `@ts-expect-error <reason>`, never `@ts-ignore`.                                                                                                                                                                        | It fails once the error is gone. | `@typescript-eslint/ban-ts-comment` (existing) |
 
 ### Tests
 

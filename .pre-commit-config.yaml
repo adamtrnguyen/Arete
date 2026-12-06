@@ -1,5 +1,5 @@
 # Commits run the fast fixers; the whole gate, `just qa`, runs before a push. A plain
-# `uv run prek install` (or `pre-commit install`) installs both hook types.
+# `uv run prek install` installs both hook types.
 default_install_hook_types: [pre-commit, pre-push]
 default_stages: [pre-commit]
 

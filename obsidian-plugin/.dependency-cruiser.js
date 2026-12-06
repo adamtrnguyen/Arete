@@ -1,14 +1,6 @@
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
 	forbidden: [
-		// Domain Isolation: Domain cannot import from any outer layer
-		{
-			name: 'domain-isolation',
-			comment: 'Domain layer must be pure and cannot depend on outer layers',
-			severity: 'error',
-			from: { path: '^src/domain' },
-			to: { path: '^src/(application|infrastructure|presentation)' },
-		},
 		// Infrastructure cannot import from Presentation
 		{
 			name: 'infrastructure-no-presentation',
@@ -37,7 +29,7 @@ module.exports = {
 		// L2: services depend on ports
 		{
 			name: 'application-no-infrastructure',
-			comment: 'L2 / PL3: services depend on ports in src/domain/ports.ts.',
+			comment: 'L2: services depend on ports in src/domain/ports.ts.',
 			severity: 'error',
 			from: { path: '^src/application' },
 			to: { path: '^src/infrastructure' },
@@ -53,7 +45,7 @@ module.exports = {
 		// L3: main.ts is imported by nobody
 		{
 			name: 'nothing-imports-main',
-			comment: 'L3 / PL2: hosts are declared as types; main.ts is imported by nobody.',
+			comment: 'L3: hosts are declared as types; main.ts is imported by nobody.',
 			severity: 'error',
 			from: { pathNot: '^src/main\\.ts$' },
 			to: { path: '^src/main\\.ts$' },

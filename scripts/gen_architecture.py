@@ -1,10 +1,5 @@
 """Regenerate the package tree and layer table inside docs/ARCHITECTURE.md.
 
-The hand-written tree in that file had drifted badly: it named `domain/types.py`,
-`application/pipeline.py`, `application/parser.py`, `interface/server.py` and an
-"Apy" adapter, none of which exist. A reader following it looked for files that
-were not there.
-
 Everything between the GENERATED markers is derived from the package, so it cannot
 drift. The prose outside the markers stays hand-written.
 
@@ -108,7 +103,7 @@ def render() -> str:
         "",
         *counts_table(),
         "",
-        "The import rules in the last column are enforced by `just check-architecture`",
+        "The import rules in the last column are enforced by `just layers`",
         "(import-linter), not by convention.",
         "",
         END,

@@ -337,6 +337,23 @@ describe('CardYamlEditorView toolbar', () => {
 		expect(CardStatsModal).toHaveBeenCalledWith(view.app, stats, view.plugin.settings);
 	});
 
+	it('opens card stats using the rendered toolbar activeFile even if workspace activeFile changes', () => {
+		const stats = { difficulty: 0.5, lapses: 1, due: 0 };
+		view.cards = [{ Front: 'F', anki: { nid: 7 }, id: 'arete_1' }];
+		view.plugin.statsService = {
+			getCache: () => ({ concepts: { 'N.md': { cardStats: { 7: stats } } } }),
+		};
+		view.renderToolbar();
+		// Simulate sidebar focus where workspace.getActiveFile() no longer matches 'N.md'.
+		(view.app.workspace.getActiveFile as jest.Mock).mockReturnValue(null);
+
+		buttons()
+			.find((b) => b.icon === 'bar-chart-2')
+			.clickHandler();
+
+		expect(CardStatsModal).toHaveBeenCalledWith(view.app, stats, view.plugin.settings);
+	});
+
 	describe('badge colours follow the card-state cut-offs, as the gutter does', () => {
 		const badges = (stats: object, thresholds: object = {}) => {
 			view.plugin.settings = {

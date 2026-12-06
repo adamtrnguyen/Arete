@@ -1,5 +1,4 @@
-# Files another tool owns. Prettier rewrites them, the owning tool rewrites them back,
-# and every `just qa` leaves a dirty tree that hides the real change.
+# Files another tool owns. Prettier rewrites them and the owning tool rewrites them back.
 
 # npm writes this in its own format. ~8000 lines churn on each npm install.
 package-lock.json

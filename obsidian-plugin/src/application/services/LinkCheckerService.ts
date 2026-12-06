@@ -246,8 +246,10 @@ export class LinkCheckerService {
 					const firstErr = checkRes.errors[0];
 					if (typeof firstErr.line === 'number' && firstErr.line > 0) {
 						errorLine = firstErr.line;
+						reason = `Line ${errorLine}: ${firstErr.message}`;
+					} else {
+						reason = String(firstErr.message || 'Invalid YAML frontmatter');
 					}
-					reason = `Line ${firstErr.line}: ${firstErr.message}`;
 				}
 			} catch (e: any) {
 				console.error('[Arete] Failed to run detailed check', e);

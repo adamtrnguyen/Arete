@@ -155,10 +155,9 @@ export function renderCardToolbar(container: HTMLElement, ctx: CardToolbarContex
 				return;
 			}
 			debugLog('[Arete] Opening stats modal for card:', cid ?? nid);
-			const currentFile = ctx.app.workspace.getActiveFile();
-			if (currentFile && (cid || nid)) {
+			if (activeFile && (cid || nid)) {
 				const cache = ctx.statsService.getCache();
-				const conceptStats = cache.concepts[currentFile.path];
+				const conceptStats = cache.concepts[activeFile.path];
 				if (!conceptStats) {
 					new Notice('No stats synced for this file yet.');
 					return;

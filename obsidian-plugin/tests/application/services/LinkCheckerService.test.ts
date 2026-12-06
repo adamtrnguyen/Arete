@@ -133,6 +133,20 @@ describe('LinkCheckerService', () => {
 			expect(result?.errorLine).toBe(2);
 		});
 
+		test('omits "Line undefined:" prefix when CLI error has no line number', async () => {
+			const file = { path: 'invalid.md' } as TFile;
+			(app.metadataCache.getFileCache as jest.Mock).mockReturnValue({});
+			((app.vault as any).cachedRead as jest.Mock).mockResolvedValue('---\nbad: [\n---');
+			plugin.checkService.getCheckResult.mockResolvedValue({
+				ok: false,
+				errors: [{ message: 'Missing closing delimiter' }],
+			});
+
+			const result = await service.getInvalidFrontmatter(file);
+			expect(result?.errorLine).toBeUndefined();
+			expect(result?.errorMessage).toBe('Missing closing delimiter');
+		});
+
 		test('handles CLI check failure gracefully', async () => {
 			const file = { path: 'invalid.md' } as TFile;
 			(app.metadataCache.getFileCache as jest.Mock).mockReturnValue({});

@@ -19,6 +19,10 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.12", "3.14"]
 
+    env:
+      # Override root .python-version so the 3.14 matrix leg actually runs on Python 3.14.
+      UV_PYTHON: ${{ matrix.python-version }}
+
     steps:
     - uses: actions/checkout@v7
 
@@ -61,7 +65,7 @@ jobs:
       run: uv run just fmt-check
 
     - name: Type Check
-      run: uv run just check-types
+      run: uv run just types
 
     - name: Import contracts
       run: uv run just layers

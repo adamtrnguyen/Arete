@@ -89,7 +89,7 @@ src/arete/
 | `infrastructure` | 11 | 2443 | domain |
 | `domain` | 9 | 908 | nothing in arete |
 
-The import rules in the last column are enforced by `just check-architecture`
+The import rules in the last column are enforced by `just layers`
 (import-linter), not by convention.
 
 <!-- END GENERATED -->

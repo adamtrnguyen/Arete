@@ -9,7 +9,7 @@ on:
       - "!docs/CONTRIBUTING.md"
       - "!docs/publishing.md"
       - "!docs/history/**"
-      - "mkdocs.yml"
+      - "zensical.toml"
       - "skills/arete/references/**"
   workflow_dispatch:
 
@@ -31,7 +31,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install docs dependencies
-        run: uv sync --no-dev --group docs
+        run: uv sync --no-install-project --only-group docs
 
       - name: Build site
         run: uv run --no-sync zensical build --clean

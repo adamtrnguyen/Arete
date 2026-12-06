@@ -294,4 +294,38 @@ describe('LocalGraphView logging', () => {
 
 		expect(drawSpy).not.toHaveBeenCalled();
 	});
+
+	it('registers events before initial refresh settles and suppresses scheduled refreshes after close', async () => {
+		jest.useFakeTimers();
+		try {
+			const { app, view } = setup();
+			(global as any).ResizeObserver = class {
+				observe() {}
+				disconnect() {}
+			};
+			app.vault.on = jest.fn(() => ({}));
+			app.workspace.on = jest.fn(() => ({}));
+			view.registerEvent = jest.fn();
+			view.contentEl = element('div');
+
+			let finishRefresh!: () => void;
+			const refreshSpy = jest
+				.spyOn(view, 'refresh')
+				.mockImplementationOnce(() => new Promise<void>((r) => (finishRefresh = r)));
+
+			const opening = view.onOpen();
+			// Events must already be registered before initial refresh finishes.
+			expect(view.registerEvent).toHaveBeenCalled();
+
+			await view.onClose();
+			view.scheduleRefresh();
+			jest.advanceTimersByTime(200);
+			finishRefresh();
+			await opening;
+
+			expect(refreshSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
 });

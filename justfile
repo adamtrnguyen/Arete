@@ -84,13 +84,9 @@ fmt-check:
 types:
     uv run ty check {{SRC}}
 
-alias check-types := types
-
 # Check architectural layers and isolation
 layers:
     uv run lint-imports
-
-alias check-architecture := layers
 
 # Dead code: vulture, configured in [tool.vulture]
 dead:
@@ -219,14 +215,14 @@ qa:
     @echo "🧹 Cleaning project..."
     rm -rf dist/ {{RELEASE}}/
     find {{SRC}} {{TESTS}} {{ADDON}} scripts -type d -name "__pycache__" -exec rm -rf {} +
-    rm -rf .pytest_cache/ .ruff_cache/ .import_linter_cache/ .hypothesis/
+    rm -rf .pytest_cache/ .ruff_cache/ .import_linter_cache/ .hypothesis/ .cache/ site/ coverage.xml .coverage .coverage.*
     @echo "✨ Cleaned."
 
 # --- Infrastructure ---
 
 # Seed Anki preferences and media directory for Docker
 @setup-anki-data:
-    {{PY}} scripts/install_ankiconnect.py
+    {{PY}} scripts/setup_anki_data.py
 
 # Start Dockerized Anki
 @docker-up compose="docker/docker-compose.yml": setup-anki-data

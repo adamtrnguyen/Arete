@@ -5,35 +5,36 @@ import pytest
 from arete.application.queue.service import build_study_queue
 from arete.composition.orchestrator import execute_sync
 
+PREREQ_ID = "arete_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+MAIN_ID = "arete_01ARZ3NDEKTSV4RRFFQ69G5FAW"
+
 
 @pytest.fixture
 def deps_vault(vault_factory):
     """Vault with dependency relationships between cards."""
     return vault_factory(
         {
-            "prereq.md": """\
+            "prereq.md": f"""\
 ---
 deck: IntegrationTest
 arete: true
 cards:
-  - id: arete_PREREQ0000000000000001
-    nid: null
+  - id: {PREREQ_ID}
     Front: Prerequisite Concept
     Back: Foundation knowledge
 ---
 """,
-            "main.md": """\
+            "main.md": f"""\
 ---
 deck: IntegrationTest
 arete: true
 cards:
-  - id: arete_MAIN00000000000000000001
-    nid: null
+  - id: {MAIN_ID}
     Front: Main Concept
     Back: Builds on prerequisite
     deps:
       requires:
-        - arete_PREREQ0000000000000001
+        - {PREREQ_ID}
 ---
 """,
         }
@@ -80,12 +81,13 @@ async def test_queue_with_deps(anki_bridge, deps_vault, sync_config, setup_anki)
         enrich=False,
     )
 
-    if result.total_queued >= 2 and result.build_result:
-        queue = result.build_result.prereq_queue + result.build_result.main_queue
-        prereq_idx = next((i for i, q in enumerate(queue) if "PREREQ" in q), None)
-        main_idx = next((i for i, q in enumerate(queue) if "MAIN" in q), None)
-        if prereq_idx is not None and main_idx is not None:
-            assert prereq_idx < main_idx, "Prerequisite should come before main card"
+    assert result.total_queued >= 2
+    assert result.build_result is not None
+    queue = result.build_result.prereq_queue + result.build_result.main_queue
+    assert PREREQ_ID in queue and MAIN_ID in queue
+    assert queue.index(PREREQ_ID) < queue.index(MAIN_ID), (
+        "Prerequisite should come before main card"
+    )
 
 
 @pytest.mark.asyncio
@@ -118,6 +120,6 @@ async def test_queue_creates_filtered_deck(anki_bridge, deps_vault, sync_config,
         enrich=False,
     )
 
-    if result.total_queued > 0:
-        assert result.deck_created, "Filtered deck should have been created"
-        assert result.deck_name == "Arete::Queue"
+    assert result.total_queued >= 2
+    assert result.deck_created, "Filtered deck should have been created"
+    assert result.deck_name == "Arete::Queue"

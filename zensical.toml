@@ -1,0 +1,32 @@
+[project]
+site_name = "Arete"
+site_description = "One-way sync from an Obsidian vault to Anki."
+site_url = "https://adamtrnguyen.github.io/Arete/"
+repo_url = "https://github.com/adamtrnguyen/Arete"
+
+# Only user-facing pages are published. Developer docs stay in the repo.
+nav = [
+  { "Start" = "index.md" },
+  { "Card schema" = "cards.md" },
+  { "Writing cards" = "format.md" },
+  { "CLI" = "CLI.md" },
+  { "Obsidian plugin" = "PLUGIN.md" },
+  { "Anki add-on" = "ANKI_PLUGIN.md" },
+  { "Troubleshooting" = "TROUBLESHOOTING.md" },
+]
+
+exclude_docs = """
+ARCHITECTURE.md
+CONTRIBUTING.md
+publishing.md
+history/
+"""
+
+[project.theme]
+features = ["content.code.copy"]
+
+[project.markdown_extensions.admonition]
+[project.markdown_extensions.tables]
+[project.markdown_extensions."pymdownx.superfences"]
+[project.markdown_extensions."pymdownx.snippets"]
+check_paths = true

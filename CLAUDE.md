@@ -88,8 +88,8 @@ Plugin must be reloaded (restart Anki) after code changes.
 | `just lint` | Ruff linter check (no fixes) |
 | `just fmt-check` | Ruff format check |
 | `just fix` | Opt-in fixers: ruff fix + format, prettier on the plugin |
-| `just types` | Astral `ty` type checking (alias `check-types`) |
-| `just layers` | Import-linter layer enforcement (alias `check-architecture`) |
+| `just types` | Astral `ty` type checking |
+| `just layers` | Import-linter layer enforcement |
 | `just dead` | Vulture dead-code check |
 | `just qa` | The gate: every check at once, every failure named, never rewrites a file (`docs/CONTRIBUTING.md`) |
 
