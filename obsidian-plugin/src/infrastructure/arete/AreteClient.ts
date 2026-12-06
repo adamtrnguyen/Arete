@@ -156,46 +156,23 @@ export class AreteClient
 	}
 
 	/** Run `arete <args>`; resolve with the JSON it prints, reject on any other outcome. */
-	private runCLI(args: string[]): Promise<any> {
+	private async runCLI(args: string[]): Promise<any> {
 		const command = `arete ${args.slice(0, 2).join(' ')}`;
-		return new Promise((resolve, reject) => {
-			const resolved = resolvePythonCommand(this.settings);
-			const finalArgs = [...resolved.args, ...args];
+		const resolved = resolvePythonCommand(this.settings);
+		const finalArgs = [...resolved.args, ...args];
 
-			debugLog(`[Arete] Spawning: ${resolved.cmd} ${finalArgs.join(' ')}`);
-			const child = this.processes.spawn(resolved, finalArgs);
-			child.once('error', (error) => {
-				reject(
-					new Error(
-						`Could not start Arete (${resolved.cmd}, project: ${resolved.cwd}): ${error.message}`,
-					),
-				);
-			});
-
-			let stdout = '';
-			let stderr = '';
-			child.stdout?.on('data', (d) => (stdout += d.toString()));
-			child.stderr?.on('data', (d) => (stderr += d.toString()));
-
-			child.on('close', (code, signal) => {
-				if (this.processes.didTimeOut(child)) {
-					reject(new Error(`${command} timed out.`));
-					return;
-				}
-				if (signal) {
-					reject(new Error(`${command} was stopped (${signal}).`));
-					return;
-				}
-				if (code !== 0) {
-					reject(new Error(`${command} failed (exit ${code}): ${stderr.trim()}`));
-					return;
-				}
-				try {
-					resolve(parseJsonStdout(stdout, command));
-				} catch (e) {
-					reject(e instanceof Error ? e : new Error(String(e)));
-				}
-			});
-		});
+		debugLog(`[Arete] Spawning: ${resolved.cmd} ${finalArgs.join(' ')}`);
+		const res = await this.processes.exec(resolved, finalArgs);
+		if (res.spawnError) {
+			throw new Error(
+				`Could not start Arete (${resolved.cmd}, project: ${resolved.cwd}): ${res.spawnError.message}`,
+			);
+		}
+		if (res.timedOut) throw new Error(`${command} timed out.`);
+		if (res.signal) throw new Error(`${command} was stopped (${res.signal}).`);
+		if (res.code !== 0) {
+			throw new Error(`${command} failed (exit ${res.code}): ${res.stderr.trim()}`);
+		}
+		return parseJsonStdout(res.stdout, command);
 	}
 }

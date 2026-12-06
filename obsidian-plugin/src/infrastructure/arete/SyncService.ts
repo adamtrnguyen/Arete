@@ -1,6 +1,5 @@
 import { App, Notice } from 'obsidian';
 import { promises as fsp } from 'fs';
-import { ChildProcess } from 'child_process';
 import * as path from 'path';
 import { AretePluginSettings } from '@domain/settings';
 import {
@@ -237,52 +236,44 @@ export class SyncService {
 	}
 
 	/** Start one `arete` process and resolve once it has exited or failed to start. */
-	private runProcess(
+	private async runProcess(
 		resolved: PythonCommand,
 		args: string[],
 		log: (msg: string) => void,
 	): Promise<ProcessResult> {
-		return new Promise((resolve) => {
-			let stdout = '';
-			let stderr = '';
-			let child: ChildProcess;
-			try {
-				child = this.processes.spawn(resolved, args, resolved.env);
-			} catch (e: any) {
-				log(`Exception during spawn: ${e.message}`);
-				resolve({ code: null, signal: null, stderr, report: null, spawnError: e });
-				return;
-			}
-
-			child.stdout?.on('data', (data) => {
-				if (!data) return;
-				const str = data.toString();
-				stdout += str;
+		const res = await this.processes.exec(resolved, args, {
+			env: resolved.env,
+			onStdout: (str) => {
 				for (const l of str.split('\n')) if (l) log(`STDOUT: ${l}`);
-			});
-			child.stderr?.on('data', (data) => {
-				if (!data) return;
-				const str = data.toString();
-				stderr += str;
+			},
+			onStderr: (str) => {
 				for (const l of str.split('\n')) if (l) log(`STDERR: ${l}`);
-			});
-			// A process that fails to start may emit 'close' after 'error'; the first wins.
-			child.once('error', (err) => {
-				log(`Process Error: ${err.message}`);
-				resolve({ code: null, signal: null, stderr, report: null, spawnError: err });
-			});
-			child.once('close', (code, signal) => {
-				const timedOut = this.processes.didTimeOut(child);
-				log(
-					timedOut
-						? `Process timed out (${signal ?? code})`
-						: signal
-							? `Process stopped (${signal})`
-							: `Process exited with code ${code}`,
-				);
-				resolve({ code, signal, timedOut, stderr, report: parseSyncReport(stdout) });
-			});
+			},
 		});
+		if (res.spawnError) {
+			log(`Process Error: ${res.spawnError.message}`);
+			return {
+				code: null,
+				signal: null,
+				stderr: res.stderr,
+				report: null,
+				spawnError: res.spawnError,
+			};
+		}
+		log(
+			res.timedOut
+				? `Process timed out (${res.signal ?? res.code})`
+				: res.signal
+					? `Process stopped (${res.signal})`
+					: `Process exited with code ${res.code}`,
+		);
+		return {
+			code: res.code,
+			signal: res.signal,
+			timedOut: res.timedOut,
+			stderr: res.stderr,
+			report: parseSyncReport(res.stdout),
+		};
 	}
 
 	/** Tell the user how the sync ended. */

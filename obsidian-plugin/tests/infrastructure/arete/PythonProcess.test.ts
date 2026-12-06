@@ -196,4 +196,45 @@ describe('AreteProcesses', () => {
 		expect(() => processes.spawn(command, [])).toThrow('Arete is unloading');
 		expect(spawn).toHaveBeenCalledTimes(2);
 	});
+
+	test('exec collects output, streams chunks, and settles once across error and close', async () => {
+		const child = createMockChildProcess();
+		(spawn as jest.Mock).mockReturnValueOnce(child);
+		const processes = new AreteProcesses('/vault');
+		const outChunks: string[] = [];
+		const errChunks: string[] = [];
+
+		const done = processes.exec(command, ['-m', 'arete', 'sync'], {
+			onStdout: (c) => outChunks.push(c),
+			onStderr: (c) => errChunks.push(c),
+		});
+		child.stdout.emit('data', 'hello');
+		child.stderr.emit('data', 'warn');
+		child.emit('close', 0, null);
+		child.emit('error', new Error('late error ignored'));
+
+		await expect(done).resolves.toEqual({
+			stdout: 'hello',
+			stderr: 'warn',
+			code: 0,
+			signal: null,
+			timedOut: false,
+		});
+		expect(outChunks).toEqual(['hello']);
+		expect(errChunks).toEqual(['warn']);
+
+		const failed = createMockChildProcess();
+		(spawn as jest.Mock).mockReturnValueOnce(failed);
+		const errRun = processes.exec(command, []);
+		const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
+		failed.emit('error', enoent);
+		failed.emit('close', -2, null);
+		const errRes = await errRun;
+		expect(errRes.spawnError).toBe(enoent);
+		expect(errRes.code).toBeNull();
+
+		processes.killAll();
+		const closedRes = await processes.exec(command, []);
+		expect(closedRes.spawnError?.message).toContain('Arete is unloading');
+	});
 });

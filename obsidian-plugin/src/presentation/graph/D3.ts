@@ -17,5 +17,6 @@ export {
 } from 'd3-force';
 export type { Simulation, SimulationLinkDatum, SimulationNodeDatum } from 'd3-force';
 export { zoom, zoomIdentity } from 'd3-zoom';
+export type { ZoomBehavior } from 'd3-zoom';
 export { drag } from 'd3-drag';
 export type { DragBehavior } from 'd3-drag';

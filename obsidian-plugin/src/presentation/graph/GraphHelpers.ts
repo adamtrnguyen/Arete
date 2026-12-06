@@ -93,6 +93,35 @@ export function applyFileClusteringForce3D(
 		);
 }
 
+let nextArrowMarkerId = 1;
+
+/** Generate a DOM-unique SVG `<marker>` id so multiple graph panes never collide. */
+export function createArrowMarkerId(prefix: string): string {
+	return `${prefix}-${nextArrowMarkerId++}`;
+}
+
+/**
+ * Observe an element's content-box dimensions and invoke `onResize` when its rounded
+ * WxH changes. A 0x0 size (hidden pane) resets the last-seen size so showing the pane
+ * again at its previous dimensions still triggers a refresh.
+ */
+export function observeElementResize(el: HTMLElement, onResize: () => void): ResizeObserver {
+	let lastSize = '';
+	const observer = new ResizeObserver(([entry]) => {
+		const { width, height } = entry.contentRect;
+		if (width === 0 || height === 0) {
+			lastSize = '';
+			return;
+		}
+		const size = `${Math.round(width)}x${Math.round(height)}`;
+		if (size === lastSize) return;
+		lastSize = size;
+		onResize();
+	});
+	observer.observe(el);
+	return observer;
+}
+
 export function appendArrowMarker(
 	svg: d3.Selection<SVGSVGElement, unknown, null, undefined>,
 	id: string,
@@ -110,6 +139,37 @@ export function appendArrowMarker(
 		.append('path')
 		.attr('d', 'M0,-5L10,0L0,5')
 		.attr('class', arrowClass);
+}
+
+/**
+ * Create a full-bleed SVG canvas with pan/zoom root `<g>` and directional arrow marker.
+ */
+export function createZoomableGraphSvg(
+	container: HTMLElement,
+	width: number,
+	height: number,
+	scaleExtent: [number, number],
+	arrowId: string,
+	arrowClass: string,
+): {
+	svg: d3.Selection<SVGSVGElement, unknown, null, undefined>;
+	g: d3.Selection<SVGGElement, unknown, null, undefined>;
+	zoom: d3.ZoomBehavior<SVGSVGElement, unknown>;
+} {
+	const svg = d3
+		.select(container)
+		.append('svg')
+		.attr('width', '100%')
+		.attr('height', '100%')
+		.attr('viewBox', [0, 0, width, height]);
+	const g = svg.append('g');
+	const zoom = d3
+		.zoom<SVGSVGElement, unknown>()
+		.scaleExtent(scaleExtent)
+		.on('zoom', (event) => g.attr('transform', event.transform));
+	svg.call(zoom);
+	appendArrowMarker(svg, arrowId, arrowClass);
+	return { svg, g, zoom };
 }
 
 export function createNodeDragBehavior(

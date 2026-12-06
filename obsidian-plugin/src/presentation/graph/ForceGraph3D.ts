@@ -143,3 +143,19 @@ export function resolveGraphColors(host: HTMLElement): GraphColors {
 	}
 	return out;
 }
+
+/**
+ * Colour a 3D graph from the theme immediately and return a repaint callback for
+ * Obsidian's `css-change` event (reads CSS variables once per repaint, never per frame).
+ */
+export function bindThemePaint3D(
+	container: HTMLElement,
+	graph: ForceGraph3DInstance,
+	paint: (graph: ForceGraph3DInstance, colors: GraphColors) => unknown,
+): () => void {
+	const repaint = () => {
+		paint(graph, resolveGraphColors(container));
+	};
+	repaint();
+	return repaint;
+}

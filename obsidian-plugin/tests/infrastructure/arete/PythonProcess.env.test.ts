@@ -41,6 +41,13 @@ describe('resolvePythonCommand: environment', () => {
 		expect(result.env['PYTHONPATH']).toBe('/already/there');
 	});
 
+	it('uses fallbackCwd for cwd without adding <vault>/src to PYTHONPATH', () => {
+		process.env.PYTHONPATH = '/already/there';
+		const result = resolvePythonCommand({ ...settings, project_root: '' }, '/vault');
+		expect(result.cwd).toBe('/vault');
+		expect(result.env['PYTHONPATH']).toBe('/already/there');
+	});
+
 	it('does not touch the caller process environment', () => {
 		delete process.env.PYTHONPATH;
 		resolvePythonCommand(settings);

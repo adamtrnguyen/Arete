@@ -952,125 +952,97 @@ export class CardYamlEditorView extends ItemView {
 		}
 	}
 
-	async addCard() {
+	/**
+	 * Run a structural frontmatter `cards` mutation (add, delete, reorder) with pending-edit
+	 * flush, in-flight write tracking, own-write echo recording, error notice, and refresh.
+	 */
+	private async mutateCards(
+		errorLabel: string,
+		mutate: (frontmatter: Record<string, any>) => boolean,
+		nextIndex: (cardCount: number) => number,
+	): Promise<void> {
 		const activeFile = this.app.workspace.getActiveFile();
 		if (!activeFile) return;
 
 		if (!(await this.flushPendingSync())) return;
 
-		const insertIndex = this.cards.length === 0 ? 0 : this.currentCardIndex + 1;
 		let updatedCards: CardData[] | null = null;
-
 		this.inFlightWrites++;
 		try {
 			await this.app.fileManager.processFrontMatter(activeFile, (frontmatter) => {
+				if (mutate(frontmatter) && Array.isArray(frontmatter.cards)) {
+					updatedCards = frontmatter.cards.map((c: CardData) => cloneValue(c));
+				}
+			});
+			this.recordOwnWrite(activeFile);
+		} catch (e) {
+			console.error(`[Arete] Failed to ${errorLabel}:`, e);
+			new Notice(`Failed to ${errorLabel}.`);
+			return;
+		} finally {
+			this.inFlightWrites--;
+		}
+
+		if (updatedCards) {
+			this.cards = updatedCards;
+		} else {
+			await this.loadCards();
+		}
+		this.currentCardIndex = nextIndex(this.cards.length);
+		this.renderIndex();
+		this.refreshActiveView();
+	}
+
+	async addCard() {
+		const insertIndex = this.cards.length === 0 ? 0 : this.currentCardIndex + 1;
+		await this.mutateCards(
+			'add card',
+			(frontmatter) => {
 				if (frontmatter.arete !== true) frontmatter.arete = true;
 				if (!Array.isArray(frontmatter.cards)) frontmatter.cards = [];
-
-				const newCard = {
+				frontmatter.cards.splice(insertIndex, 0, {
 					model: 'Basic',
 					Front: '',
 					Back: '',
-				};
-
-				frontmatter.cards.splice(insertIndex, 0, newCard);
-				updatedCards = frontmatter.cards.map((c: CardData) => cloneValue(c));
-			});
-			this.recordOwnWrite(activeFile);
-		} catch (e) {
-			console.error('[Arete] Failed to add card:', e);
-			new Notice('Failed to add card.');
-			return;
-		} finally {
-			this.inFlightWrites--;
-		}
-
-		if (updatedCards) {
-			this.cards = updatedCards;
-			this.currentCardIndex = Math.min(insertIndex, this.cards.length - 1);
-		} else {
-			await this.loadCards();
-			this.currentCardIndex = Math.min(insertIndex, Math.max(0, this.cards.length - 1));
-		}
-		this.renderIndex();
-		this.refreshActiveView();
+				});
+				return true;
+			},
+			(count) => Math.min(insertIndex, Math.max(0, count - 1)),
+		);
 	}
 
 	async deleteCard(index: number) {
-		const activeFile = this.app.workspace.getActiveFile();
-		if (!activeFile) return;
-
-		if (!(await this.flushPendingSync())) return;
-
-		let updatedCards: CardData[] | null = null;
-		this.inFlightWrites++;
-		try {
-			await this.app.fileManager.processFrontMatter(activeFile, (frontmatter) => {
-				if (Array.isArray(frontmatter.cards)) {
-					frontmatter.cards.splice(index, 1);
-					updatedCards = frontmatter.cards.map((c: CardData) => cloneValue(c));
-				}
-			});
-			this.recordOwnWrite(activeFile);
-		} catch (e) {
-			console.error('[Arete] Failed to delete card:', e);
-			new Notice('Failed to delete card.');
-			return;
-		} finally {
-			this.inFlightWrites--;
-		}
-
-		if (updatedCards) {
-			this.cards = updatedCards;
-		} else {
-			await this.loadCards();
-		}
-		if (this.currentCardIndex >= this.cards.length) {
-			this.currentCardIndex = Math.max(0, this.cards.length - 1);
-		}
-		this.renderIndex();
-		this.refreshActiveView();
+		await this.mutateCards(
+			'delete card',
+			(frontmatter) => {
+				if (!Array.isArray(frontmatter.cards)) return false;
+				frontmatter.cards.splice(index, 1);
+				return true;
+			},
+			(count) =>
+				this.currentCardIndex >= count ? Math.max(0, count - 1) : this.currentCardIndex,
+		);
 	}
 
 	async reorderCards(fromIndex: number, toIndex: number) {
-		const activeFile = this.app.workspace.getActiveFile();
-		if (!activeFile) return;
-
-		if (!(await this.flushPendingSync())) return;
-
-		let updatedCards: CardData[] | null = null;
-		this.inFlightWrites++;
-		try {
-			await this.app.fileManager.processFrontMatter(activeFile, (frontmatter) => {
-				if (Array.isArray(frontmatter.cards)) {
-					const [removed] = frontmatter.cards.splice(fromIndex, 1);
-					frontmatter.cards.splice(toIndex, 0, removed);
-					updatedCards = frontmatter.cards.map((c: CardData) => cloneValue(c));
+		await this.mutateCards(
+			'reorder cards',
+			(frontmatter) => {
+				if (!Array.isArray(frontmatter.cards)) return false;
+				const [removed] = frontmatter.cards.splice(fromIndex, 1);
+				frontmatter.cards.splice(toIndex, 0, removed);
+				return true;
+			},
+			() => {
+				if (this.currentCardIndex === fromIndex) return toIndex;
+				if (fromIndex < this.currentCardIndex && toIndex >= this.currentCardIndex) {
+					return this.currentCardIndex - 1;
 				}
-			});
-			this.recordOwnWrite(activeFile);
-		} catch (e) {
-			console.error('[Arete] Failed to reorder cards:', e);
-			new Notice('Failed to reorder cards.');
-			return;
-		} finally {
-			this.inFlightWrites--;
-		}
-
-		if (this.currentCardIndex === fromIndex) {
-			this.currentCardIndex = toIndex;
-		} else if (fromIndex < this.currentCardIndex && toIndex >= this.currentCardIndex) {
-			this.currentCardIndex--;
-		} else if (fromIndex > this.currentCardIndex && toIndex <= this.currentCardIndex) {
-			this.currentCardIndex++;
-		}
-
-		if (updatedCards) {
-			this.cards = updatedCards;
-		} else {
-			await this.loadCards();
-		}
-		this.renderIndex();
-		this.refreshActiveView();
+				if (fromIndex > this.currentCardIndex && toIndex <= this.currentCardIndex) {
+					return this.currentCardIndex + 1;
+				}
+				return this.currentCardIndex;
+			},
+		);
 	}
 }

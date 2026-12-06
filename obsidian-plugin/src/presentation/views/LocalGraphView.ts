@@ -13,16 +13,19 @@ import { LocalGraphResult } from '@/domain/graph/types';
 import { CardRenderer } from '@/presentation/renderers/CardRenderer';
 import { debugLog } from '@/domain/debugLog';
 import {
+	bindThemePaint3D,
 	destroyForceGraph3D,
+	ForceGraph3DInstance,
 	GraphColors,
 	loadForceGraph3D,
-	resolveGraphColors,
 } from '@/presentation/graph/ForceGraph3D';
 import {
-	appendArrowMarker,
 	applyFileClusteringForce2D,
 	applyFileClusteringForce3D,
+	createArrowMarkerId,
 	createNodeDragBehavior,
+	createZoomableGraphSvg,
+	observeElementResize,
 } from '@/presentation/graph/GraphHelpers';
 
 /** What this view needs from the plugin (main.ts satisfies it; no import of main). */
@@ -70,14 +73,13 @@ export class LocalGraphView extends ItemView {
 	private centeredCardId: string | null = null;
 	private viewMode: '2d' | '3d' = '2d';
 	private clusteringEnabled = false;
-	private graph3D: any = null; // 3d-force-graph instance
+	private graph3D: ForceGraph3DInstance | null = null; // 3d-force-graph instance
 	/** Re-reads the theme colours into the current 3D drawing; null when none is drawn. */
 	private repaint3D: (() => void) | null = null;
 
 	/** Delay that lets bursts of leaf changes, selections and resizes settle. */
 	private static readonly REFRESH_DEBOUNCE_MS = 100;
-	private static nextMarkerId = 1;
-	private readonly arrowId = `arete-local-arrow-${LocalGraphView.nextMarkerId++}`;
+	private readonly arrowId = createArrowMarkerId('arete-local-arrow');
 	private refreshTimer: number | null = null;
 	/** Bumped by each refresh(); a refresh that is no longer the latest does not draw. */
 	private refreshSeq = 0;
@@ -127,22 +129,8 @@ export class LocalGraphView extends ItemView {
 
 		const graphDiv = this.container.createDiv({ cls: 'arete-graph-canvas' });
 
-		// Refresh when the canvas gains or changes size. A hidden canvas measures 0x0 and
-		// refresh() skips it, so a zero size is forgotten: showing the view again at its
-		// old size still refreshes. A pure size change only resizes the drawing.
-		let lastSize = '';
-		const observer = new ResizeObserver(([entry]) => {
-			const { width, height } = entry.contentRect;
-			if (width === 0 || height === 0) {
-				lastSize = '';
-				return;
-			}
-			const size = `${Math.round(width)}x${Math.round(height)}`;
-			if (size === lastSize) return;
-			lastSize = size;
-			this.scheduleRefresh();
-		});
-		observer.observe(graphDiv);
+		// Refresh when the canvas gains or changes size (resets on 0x0 when hidden).
+		const observer = observeElementResize(graphDiv, () => this.scheduleRefresh());
 		this.register(() => observer.disconnect());
 
 		// Initial graph build
@@ -631,23 +619,17 @@ export class LocalGraphView extends ItemView {
 		this.drawingComponent = drawingComponent;
 		this.ensureTooltip();
 
-		const svg = d3
-			.select(container)
-			.append('svg')
-			.attr('width', '100%')
-			.attr('height', '100%')
-			.attr('viewBox', [0, 0, width, height]);
+		const { svg, g } = createZoomableGraphSvg(
+			container,
+			width,
+			height,
+			[0.1, 4],
+			this.arrowId,
+			'arete-graph-arrow',
+		);
 
 		this._svg = svg;
 		this.layoutCenter = { x: width / 2, y: height / 2 };
-		const g = svg.append('g');
-
-		// Zoom
-		const zoom = d3
-			.zoom<SVGSVGElement, unknown>()
-			.scaleExtent([0.1, 4])
-			.on('zoom', (event) => g.attr('transform', event.transform));
-		svg.call(zoom);
 
 		// Simulation
 		this.simulation = d3
@@ -670,9 +652,6 @@ export class LocalGraphView extends ItemView {
 				radius: 300,
 			});
 		}
-
-		// Arrows
-		appendArrowMarker(svg, this.arrowId, 'arete-graph-arrow');
 
 		// Links
 		const link = g
@@ -848,8 +827,7 @@ export class LocalGraphView extends ItemView {
 	}
 
 	/** Colour a 3D drawing from the theme; also the whole of what a theme change redoes. */
-	private paint3D(graph: any, colors: GraphColors): void {
-		if (!graph) return;
+	private paint3D(graph: ForceGraph3DInstance, colors: GraphColors): void {
 		graph
 			.backgroundColor(colors.background)
 			.nodeColor((node: any) => {
@@ -907,8 +885,9 @@ export class LocalGraphView extends ItemView {
 				this.handleNodeClick(node);
 			});
 		// Theme colours are read once per drawing, and again when the theme changes.
-		this.repaint3D = () => this.paint3D(this.graph3D, resolveGraphColors(container));
-		this.repaint3D();
+		this.repaint3D = bindThemePaint3D(container, this.graph3D, (graph, colors) =>
+			this.paint3D(graph, colors),
+		);
 
 		// Apply clustering force in 3D mode if enabled
 		if (this.clusteringEnabled) {

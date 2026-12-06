@@ -1,5 +1,4 @@
 import { App, Notice, requestUrl } from 'obsidian';
-import type { ChildProcess } from 'child_process';
 import { AretePluginSettings } from '@domain/settings';
 import {
 	AreteProcesses,
@@ -29,88 +28,51 @@ export class CheckService implements FileChecker {
 	async getCheckResult(filePath: string): Promise<any> {
 		const resolved = resolvePythonCommand(this.settings);
 		const args = [...resolved.args, 'vault', 'check', filePath, '--json'];
+		const res = await this.processes.exec(resolved, args);
 
-		return new Promise((resolve, reject) => {
-			const child = this.processes.spawn(resolved, args);
-			let stdout = '';
-			let stderr = '';
+		if (res.spawnError) throw res.spawnError;
+		if (res.timedOut) throw new Error('arete vault check timed out.');
+		if (res.signal) throw new Error(`arete vault check was stopped (${res.signal}).`);
 
-			child.stdout?.on('data', (d) => (stdout += d.toString()));
-			child.stderr?.on('data', (d) => (stderr += d.toString()));
-
-			// `vault check --json` prints its JSON on a failed check too, so any exit code
-			// with JSON on stdout is a result.
-			child.once('close', (_code, signal) => {
-				if (this.processes.didTimeOut(child)) {
-					reject(new Error('arete vault check timed out.'));
-					return;
-				}
-				if (signal) {
-					reject(new Error(`arete vault check was stopped (${signal}).`));
-					return;
-				}
-				try {
-					resolve(parseJsonStdout(stdout, 'arete vault check'));
-				} catch (e) {
-					console.error('[Arete] Check stderr:', stderr);
-					reject(e instanceof Error ? e : new Error(String(e)));
-				}
-			});
-
-			child.once('error', (err) => {
-				reject(err);
-			});
-		});
+		// `vault check --json` prints its JSON on a failed check too, so any exit code
+		// with JSON on stdout is a result.
+		try {
+			return parseJsonStdout(res.stdout, 'arete vault check');
+		} catch (e) {
+			console.error('[Arete] Check stderr:', res.stderr);
+			throw e instanceof Error ? e : new Error(String(e));
+		}
 	}
 
 	async runFix(filePath: string): Promise<void> {
 		const resolved = resolvePythonCommand(this.settings);
-		const args = [...resolved.args, 'vault', 'fix', filePath];
+		const res = await this.processes.exec(resolved, [
+			...resolved.args,
+			'vault',
+			'fix',
+			filePath,
+		]);
 
-		return new Promise((resolve) => {
-			let child: ChildProcess;
-			try {
-				child = this.processes.spawn(resolved, args);
-			} catch (e) {
-				console.error('[Arete] Fix failed to start:', e);
-				new Notice('Fix failed, check the developer console.');
-				resolve();
-				return;
-			}
-
-			let stdout = '';
-			let stderr = '';
-			let settled = false;
-			child.stdout?.on('data', (d) => (stdout += d.toString()));
-			child.stderr?.on('data', (d) => (stderr += d.toString()));
-
-			child.once('error', (err) => {
-				if (settled) return;
-				settled = true;
-				console.error('[Arete] Fix failed:', err);
-				new Notice('Fix failed, check the developer console.');
-				resolve();
-			});
-
-			child.once('close', (code, signal) => {
-				if (settled) return;
-				settled = true;
-				if (this.processes.didTimeOut(child)) {
-					console.error('[Arete] Fix timed out:', stderr || signal || `exit ${code}`);
-					new Notice('Fix timed out, check the developer console.');
-				} else if (code === 0 && !signal) {
-					if (/no fixable issues found/i.test(stdout)) {
-						new Notice('No fixable issues found.');
-					} else {
-						new Notice('File auto-fixed.');
-					}
-				} else {
-					console.error('[Arete] Fix failed:', stderr || signal || `exit ${code}`);
-					new Notice('Fix failed, check the developer console.');
-				}
-				resolve();
-			});
-		});
+		if (res.spawnError) {
+			console.error('[Arete] Fix failed:', res.spawnError);
+			new Notice('Fix failed, check the developer console.');
+			return;
+		}
+		if (res.timedOut) {
+			console.error('[Arete] Fix timed out:', res.stderr || res.signal || `exit ${res.code}`);
+			new Notice('Fix timed out, check the developer console.');
+			return;
+		}
+		if (res.code === 0 && !res.signal) {
+			new Notice(
+				/no fixable issues found/i.test(res.stdout)
+					? 'No fixable issues found.'
+					: 'File auto-fixed.',
+			);
+			return;
+		}
+		console.error('[Arete] Fix failed:', res.stderr || res.signal || `exit ${res.code}`);
+		new Notice('Fix failed, check the developer console.');
 	}
 
 	/**
@@ -127,48 +89,32 @@ export class CheckService implements FileChecker {
 
 		const resolved = resolvePythonCommand(this.settings);
 		const label = [resolved.cmd, ...resolved.args].join(' ');
-		await new Promise<void>((resolve) => {
-			let child: ChildProcess;
-			try {
-				child = this.processes.spawn(resolved, [...resolved.args, '--help']);
-			} catch (e: any) {
-				new Notice(`Command failed: ${e.message}`);
-				resolve();
-				return;
-			}
-			let stderr = '';
-			let settled = false;
-			child.stderr?.on('data', (d) => (stderr += d.toString()));
-			child.once('error', (err: NodeJS.ErrnoException) => {
-				if (settled) return;
-				settled = true;
-				console.error('[Arete] Test configuration failed:', err);
-				new Notice(
-					err.code === 'ENOENT'
-						? `Command failed: ${resolved.cmd} was not found.`
-						: `Command failed: ${err.message}`,
-				);
-				resolve();
-			});
-			child.once('close', (code, signal) => {
-				if (settled) return;
-				settled = true;
-				if (this.processes.didTimeOut(child)) {
-					console.error(
-						'[Arete] Test configuration timed out:',
-						stderr || signal || `exit ${code}`,
-					);
-					new Notice('Command failed: timed out');
-				} else if (code === 0 && !signal) {
-					new Notice(`Arete runs: ${label}`);
-				} else {
-					const reason = signal ? `stopped (${signal})` : `exit ${code}`;
-					console.error('[Arete] Test configuration failed:', stderr || reason);
-					new Notice(`Command failed: ${(stderr || reason).substring(0, 200)}`);
-				}
-				resolve();
-			});
-		});
+		const res = await this.processes.exec(resolved, [...resolved.args, '--help']);
+
+		if (res.spawnError) {
+			console.error('[Arete] Test configuration failed:', res.spawnError);
+			new Notice(
+				res.spawnError.code === 'ENOENT'
+					? `Command failed: ${resolved.cmd} was not found.`
+					: `Command failed: ${res.spawnError.message}`,
+			);
+			return;
+		}
+		if (res.timedOut) {
+			console.error(
+				'[Arete] Test configuration timed out:',
+				res.stderr || res.signal || `exit ${res.code}`,
+			);
+			new Notice('Command failed: timed out');
+			return;
+		}
+		if (res.code === 0 && !res.signal) {
+			new Notice(`Arete runs: ${label}`);
+			return;
+		}
+		const reason = res.signal ? `stopped (${res.signal})` : `exit ${res.code}`;
+		console.error('[Arete] Test configuration failed:', res.stderr || reason);
+		new Notice(`Command failed: ${(res.stderr || reason).substring(0, 200)}`);
 	}
 
 	/** Ask AnkiConnect for its version and tell the user whether it answered. */

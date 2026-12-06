@@ -83,10 +83,14 @@ export function resolvePythonCommand(
 		args.push('-m', 'arete');
 	}
 
-	// Auto-detect 'src' folder in project root for PYTHONPATH
+	// Auto-detect 'src' folder in project root for PYTHONPATH (only when project_root is set)
 	const cwd = projectRoot || fallbackCwd || '.';
-	if (cwd && cwd !== '.') {
-		env['PYTHONPATH'] = appendPaths(env['PYTHONPATH'], [p.join(cwd, 'src')], p.delimiter);
+	if (projectRoot && projectRoot !== '.') {
+		env['PYTHONPATH'] = appendPaths(
+			env['PYTHONPATH'],
+			[p.join(projectRoot, 'src')],
+			p.delimiter,
+		);
 	}
 
 	// GUI apps start with a short PATH: add where `uv tool install` and Homebrew put
@@ -140,6 +144,22 @@ export function vaultBasePath(app: App): string {
  */
 /** Default kill timeout for short CLI commands (60 s). Pass 0 to disable. */
 export const DEFAULT_PROCESS_TIMEOUT_MS = 60_000;
+
+export interface ProcessExecResult {
+	stdout: string;
+	stderr: string;
+	code: number | null;
+	signal: NodeJS.Signals | null;
+	timedOut: boolean;
+	spawnError?: NodeJS.ErrnoException;
+}
+
+export interface ProcessExecOptions {
+	env?: Record<string, string | undefined>;
+	timeoutMs?: number;
+	onStdout?: (chunk: string) => void;
+	onStderr?: (chunk: string) => void;
+}
 
 export class AreteProcesses {
 	private live = new Set<ChildProcess>();
@@ -206,6 +226,83 @@ export class AreteProcesses {
 	/** Whether this process was killed because its timeout elapsed. */
 	didTimeOut(child: ChildProcess): boolean {
 		return this.timedOut.has(child);
+	}
+
+	/**
+	 * Run `command` with `args` and collect stdout/stderr until it exits or fails to start.
+	 * Never rejects: synchronous spawn throws and async `'error'` events are returned in
+	 * `spawnError`, and only the first of `'error'` / `'close'` settles the result.
+	 */
+	exec(
+		command: PythonCommand,
+		args: string[],
+		options: ProcessExecOptions = {},
+	): Promise<ProcessExecResult> {
+		return new Promise((resolve) => {
+			let child: ChildProcess;
+			try {
+				child = this.spawn(
+					command,
+					args,
+					options.env ?? command.env,
+					options.timeoutMs ?? this.defaultTimeoutMs,
+				);
+			} catch (e) {
+				const err = (
+					e instanceof Error ? e : new Error(String(e))
+				) as NodeJS.ErrnoException;
+				resolve({
+					stdout: '',
+					stderr: '',
+					code: null,
+					signal: null,
+					timedOut: false,
+					spawnError: err,
+				});
+				return;
+			}
+
+			let stdout = '';
+			let stderr = '';
+			let settled = false;
+
+			child.stdout?.on('data', (d) => {
+				if (!d) return;
+				const str = d.toString();
+				stdout += str;
+				options.onStdout?.(str);
+			});
+			child.stderr?.on('data', (d) => {
+				if (!d) return;
+				const str = d.toString();
+				stderr += str;
+				options.onStderr?.(str);
+			});
+
+			child.once('error', (err: NodeJS.ErrnoException) => {
+				if (settled) return;
+				settled = true;
+				resolve({
+					stdout,
+					stderr,
+					code: null,
+					signal: null,
+					timedOut: false,
+					spawnError: err,
+				});
+			});
+			child.once('close', (code, signal) => {
+				if (settled) return;
+				settled = true;
+				resolve({
+					stdout,
+					stderr,
+					code,
+					signal,
+					timedOut: this.didTimeOut(child),
+				});
+			});
+		});
 	}
 
 	/** Processes still running. */

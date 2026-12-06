@@ -14,17 +14,19 @@ import * as d3 from '@/presentation/graph/D3';
 import { DependencyResolver } from '@/application/services/DependencyResolver';
 import { CardNode, GlobalGraphResult, DependencyEdge } from '@/domain/graph/types';
 import {
+	bindThemePaint3D,
 	destroyForceGraph3D,
-	GraphColors,
+	ForceGraph3DInstance,
 	loadForceGraph3D,
-	resolveGraphColors,
 } from '@/presentation/graph/ForceGraph3D';
 import {
-	appendArrowMarker,
 	applyFileClusteringForce2D,
 	applyFileClusteringForce3D,
+	createArrowMarkerId,
 	createNodeDragBehavior,
+	createZoomableGraphSvg,
 	hashToHue,
+	observeElementResize,
 } from '@/presentation/graph/GraphHelpers';
 import {
 	CardGraphNode,
@@ -56,7 +58,7 @@ export class GlobalGraphView extends ItemView {
 	private resolver: DependencyResolver;
 	private container!: HTMLElement;
 	private simulation: d3.Simulation<any, any> | null = null;
-	private graph3D: any = null;
+	private graph3D: ForceGraph3DInstance | null = null;
 
 	// State
 	private viewMode: 'file' | 'card' = 'file';
@@ -76,8 +78,7 @@ export class GlobalGraphView extends ItemView {
 	private static readonly ZOOM_TO_FIT_MS = 400;
 	/** Class of a file node's name label, the text the search dims. */
 	private static readonly FILE_LABEL_CLASS = 'arete-global-graph-node-label';
-	private static nextMarkerId = 1;
-	private readonly arrowId = `arete-global-arrow-${GlobalGraphView.nextMarkerId++}`;
+	private readonly arrowId = createArrowMarkerId('arete-global-arrow');
 	private searchTimer: number | null = null;
 	private resizeTimer: number | null = null;
 	private closed = false;
@@ -145,21 +146,8 @@ export class GlobalGraphView extends ItemView {
 
 		if (this.closed) return;
 
-		// Follow the canvas size. A render while hidden measures 0x0 and draws nothing, so
-		// a zero size resets lastSize so re-showing at the same size still refreshes.
-		let lastSize = '';
-		const observer = new ResizeObserver(([entry]) => {
-			const { width, height } = entry.contentRect;
-			if (width === 0 || height === 0) {
-				lastSize = '';
-				return;
-			}
-			const size = `${Math.round(width)}x${Math.round(height)}`;
-			if (size === lastSize) return;
-			lastSize = size;
-			this.onCanvasResize();
-		});
-		observer.observe(this.graphContainer);
+		// Follow the canvas size (resets on 0x0 so re-showing at the same size still refreshes).
+		const observer = observeElementResize(this.graphContainer, () => this.onCanvasResize());
 		this.register(() => observer.disconnect());
 
 		// 2D follows the theme through CSS; a 3D drawing repaints in place.
@@ -444,12 +432,14 @@ export class GlobalGraphView extends ItemView {
 			return;
 		}
 
-		const svg = d3
-			.select(container)
-			.append('svg')
-			.attr('width', '100%')
-			.attr('height', '100%')
-			.attr('viewBox', [0, 0, width, height]);
+		const { svg, g, zoom } = createZoomableGraphSvg(
+			container,
+			width,
+			height,
+			[0.05, 6],
+			this.arrowId,
+			'arete-global-graph-arrow',
+		);
 
 		this.resizeViewport = () => {
 			if (container.clientWidth === 0 || container.clientHeight === 0) return;
@@ -460,16 +450,6 @@ export class GlobalGraphView extends ItemView {
 				this.fitToView?.();
 			}
 		};
-
-		const g = svg.append('g');
-
-		const zoom = d3
-			.zoom<SVGSVGElement, unknown>()
-			.scaleExtent([0.05, 6])
-			.on('zoom', (event) => g.attr('transform', event.transform));
-		svg.call(zoom);
-
-		appendArrowMarker(svg, this.arrowId, 'arete-global-graph-arrow');
 
 		const isFileMode = this.viewMode === 'file';
 		const sim = d3
@@ -757,7 +737,7 @@ export class GlobalGraphView extends ItemView {
 				};
 				this.renderFileDetail(fileNode);
 			});
-		this.paintOnThemeChange((graph, colors) =>
+		this.repaint3D = bindThemePaint3D(this.graphContainer, this.graph3D, (graph, colors) =>
 			graph
 				.backgroundColor(colors.background)
 				.nodeColor((n: any) => `hsl(${hashToHue(n.id)}, 60%, 55%)`)
@@ -765,17 +745,6 @@ export class GlobalGraphView extends ItemView {
 		);
 		this.resizeViewport = () => this.resize3D();
 		this.fitToView = () => this.graph3D?.zoomToFit(GlobalGraphView.ZOOM_TO_FIT_MS);
-	}
-
-	/**
-	 * Colour the current 3D drawing from the theme now, and again on a theme change. The
-	 * theme is read once per call, so neither a frame nor a node resolves a variable; a
-	 * repaint swaps the colour accessors and leaves the layout alone.
-	 */
-	private paintOnThemeChange(paint: (graph: any, colors: GraphColors) => unknown): void {
-		const graph = this.graph3D;
-		this.repaint3D = () => paint(graph, resolveGraphColors(this.graphContainer));
-		this.repaint3D();
 	}
 
 	/** Resize the 3D renderer to the canvas; the layout is kept. */
@@ -848,7 +817,7 @@ export class GlobalGraphView extends ItemView {
 				};
 				this.renderCardDetail(cardNode);
 			});
-		this.paintOnThemeChange((graph, colors) =>
+		this.repaint3D = bindThemePaint3D(this.graphContainer, this.graph3D, (graph, colors) =>
 			graph
 				.backgroundColor(colors.background)
 				.nodeColor((n: any) => `hsl(${n.fileHue}, 55%, 55%)`)
