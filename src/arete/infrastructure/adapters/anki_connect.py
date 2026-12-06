@@ -50,9 +50,10 @@ class ConnectNoteSession(NoteStoreSession):
     too old for the sync and stops it with `AddonOutdated`.
     """
 
-    def __init__(self, adapter: AnkiConnectAdapter):
-        """Send through the adapter's `_invoke` and `_send_writes`."""
-        self._a = adapter
+    def __init__(self, client: AnkiConnectClient, logger: logging.Logger | None = None):
+        """Send reads and writes through the shared `AnkiConnectClient`."""
+        self._client = client
+        self._logger = logger or logging.getLogger(__name__)
         # The deck names, read along with the note types (one request for both).
         self._deck_names: set[str] | None = None
 
@@ -64,7 +65,7 @@ class ConnectNoteSession(NoteStoreSession):
         ordered = sorted(names)
         if not ordered:
             return {}
-        info, decks = await self._a._send_writes(
+        info, decks = await self._client.send_writes(
             [("getModelInfo", {"models": ordered}), ("deckNames", {})], results=True
         )
         if isinstance(decks, list):
@@ -77,12 +78,30 @@ class ConnectNoteSession(NoteStoreSession):
 
     async def deck_names(self) -> set[str]:
         if self._deck_names is None:
-            self._deck_names = set(await self._a._invoke("deckNames"))
+            self._deck_names = set(await self._client.invoke("deckNames"))
         return set(self._deck_names)
+
+    async def _read_notes(self, nids: list[int]) -> dict[int, dict | Exception]:
+        """NotesInfo for each nid, one request per chunk; a failed chunk maps to its error.
+
+        A nid Anki does not hold maps to ``{}``, as the add-on answers.
+        """
+        held: dict[int, dict | Exception] = {}
+        unique = list(dict.fromkeys(nids))
+        for i in range(0, len(unique), CHUNK_SIZE):
+            chunk = unique[i : i + CHUNK_SIZE]
+            try:
+                infos = await self._client.invoke("notesInfo", notes=chunk)
+                if not isinstance(infos, list) or len(infos) != len(chunk):
+                    raise ValueError(f"notesInfo answered {infos!r:.80} for {len(chunk)} notes")
+                held.update(zip(chunk, infos, strict=True))
+            except Exception as e:
+                held.update((nid, e) for nid in chunk)
+        return held
 
     async def read_notes(self, nids: Sequence[int]) -> dict[int, HeldNote | None | Exception]:
         unique = list(dict.fromkeys(int(n) for n in nids))
-        infos = await self._a._read_notes(unique)
+        infos = await self._read_notes(unique)
         cids = [c for i in infos.values() if isinstance(i, dict) for c in i.get("cards") or []]
         homes = await self._homes_of(cids)
         out: dict[int, HeldNote | None | Exception] = {}
@@ -102,14 +121,14 @@ class ConnectNoteSession(NoteStoreSession):
         for i in range(0, len(cids), CHUNK_SIZE):
             chunk = [int(c) for c in cids[i : i + CHUNK_SIZE]]
             try:
-                reply = await self._a._invoke("getHomeDecks", cards=chunk)
+                reply = await self._client.invoke("getHomeDecks", cards=chunk)
                 for cid, home in zip(chunk, reply, strict=True):
                     if home:
                         homes[cid] = (home.get("homeDeck"), bool(home.get("filteredDeck")))
             except Exception as e:
                 if outdated := _outdated("getHomeDecks", e):
                     raise outdated from e
-                self._a.logger.warning(f"[anki] getHomeDecks failed; decks unknown: {e}")
+                self._logger.warning(f"[anki] getHomeDecks failed; decks unknown: {e}")
         return homes
 
     async def find_by_arete_ids(
@@ -118,7 +137,7 @@ class ConnectNoteSession(NoteStoreSession):
         ids = list(dict.fromkeys(arete_ids))
         if not ids:
             return {}
-        replies = await self._a._send_writes(
+        replies = await self._client.send_writes(
             [("findNotes", {"query": search_term("tag", i)}) for i in ids], results=True
         )
         hits = {i: r for i, r in zip(ids, replies, strict=True) if isinstance(r, list)}
@@ -139,8 +158,8 @@ class ConnectNoteSession(NoteStoreSession):
         keeps note type names unique ignoring case, and the direct backend finds the type
         the same way (`models.by_name`).
         """
-        candidates = await self._a._invoke("findNotes", query=search_term("note", model))
-        infos = await self._a._read_notes([int(n) for n in candidates or []])
+        candidates = await self._client.invoke("findNotes", query=search_term("note", model))
+        infos = await self._read_notes([int(n) for n in candidates or []])
         failed = [i for i in infos.values() if isinstance(i, Exception)]
         if failed:
             raise failed[0]
@@ -156,13 +175,13 @@ class ConnectNoteSession(NoteStoreSession):
     # -- writes --------------------------------------------------------------
 
     async def add_field(self, model: str, field: str) -> None:
-        await self._a._invoke("modelFieldAdd", modelName=model, fieldName=field)
+        await self._client.invoke("modelFieldAdd", modelName=model, fieldName=field)
 
     async def create_decks(self, names: Collection[str]) -> dict[str, Exception | None]:
         ordered = sorted(names)
         if not ordered:
             return {}
-        errors = await self._a._send_writes([("createDeck", {"deck": n}) for n in ordered])
+        errors = await self._client.send_writes([("createDeck", {"deck": n}) for n in ordered])
         if self._deck_names is not None:
             self._deck_names.update(n for n, e in zip(ordered, errors, strict=True) if e is None)
         return dict(zip(ordered, errors, strict=True))
@@ -172,7 +191,7 @@ class ConnectNoteSession(NoteStoreSession):
         for start in range(0, len(notes), _WRITES_PER_REQUEST):
             group = notes[start : start + _WRITES_PER_REQUEST]
             writes = [("addNote", {"note": _add_params(n)}) for n in group]
-            results = await self._a._send_writes(writes, results=True)
+            results = await self._client.send_writes(writes, results=True)
             for result in results:
                 if isinstance(result, Exception):
                     out.append(result)
@@ -190,7 +209,7 @@ class ConnectNoteSession(NoteStoreSession):
         while due := [i for i, s in enumerate(steps) if errors[i] is None and k < len(s)]:
             for start in range(0, len(due), _WRITES_PER_REQUEST):
                 group = due[start : start + _WRITES_PER_REQUEST]
-                sent = await self._a._send_writes([steps[i][k] for i in group])
+                sent = await self._client.send_writes([steps[i][k] for i in group])
                 for i, error in zip(group, sent, strict=True):
                     errors[i] = await self._settle(changes[i], steps[i][k], error)
             k += 1
@@ -212,14 +231,24 @@ class ConnectNoteSession(NoteStoreSession):
     async def _confirm_retype(self, change: NoteChange, error: Exception) -> Exception | None:
         """A lost `changeNoteType` reply: done if the note has the new type, else the error.
 
-        It is never sent again: its field map indexes the old type's fields.
+        It is never sent again: its field map indexes the old type's fields, and on a note
+        already converted it would move them again.
         """
         if not isinstance(error, OutcomeUnknown) or change.retype is None:
             return error
+        new_model = change.retype[0]
         try:
-            await self._a._confirm_retype(change.nid, change.retype[0], error)
-        except OutcomeUnknown as still:
-            return still
+            [held] = await self._client.invoke("notesInfo", notes=[change.nid])
+        except Exception as e:
+            return OutcomeUnknown(f"{error}. Re-reading note {change.nid} failed: {e}")
+        if str(held.get("modelName", "")).casefold() != new_model.casefold():
+            return OutcomeUnknown(
+                f"{error}. Note {change.nid} is still {held.get('modelName')!r}, so it was not "
+                "sent again; the next sync converts it."
+            )
+        self._logger.warning(
+            f"[retype] {error}; note {change.nid} has type {new_model}, counted as done"
+        )
         return None
 
 
@@ -321,50 +350,15 @@ class AnkiConnectAdapter(AnkiBridge):
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[ConnectNoteSession, None]:
         """Note reads and writes over AnkiConnect (`NoteStorePort`); nothing to open."""
-        yield ConnectNoteSession(self)
+        yield ConnectNoteSession(self.client, self.logger)
 
     async def is_responsive(self) -> bool:
         """Check if AnkiConnect is reachable and has the expected API version."""
         return await self.client.is_responsive()
 
-    async def _read_notes(self, nids: list[int]) -> dict[int, dict | Exception]:
-        """NotesInfo for each nid, one request per chunk; a failed chunk maps to its error.
-
-        A nid Anki does not hold maps to ``{}``, as the add-on answers.
-        """
-        held: dict[int, dict | Exception] = {}
-        unique = list(dict.fromkeys(nids))
-        for i in range(0, len(unique), CHUNK_SIZE):
-            chunk = unique[i : i + CHUNK_SIZE]
-            try:
-                infos = await self._invoke("notesInfo", notes=chunk)
-                if not isinstance(infos, list) or len(infos) != len(chunk):
-                    raise ValueError(f"notesInfo answered {infos!r:.80} for {len(chunk)} notes")
-                held.update(zip(chunk, infos, strict=True))
-            except Exception as e:
-                held.update((nid, e) for nid in chunk)
-        return held
-
     async def _send_writes(self, writes: list[tuple[str, dict]], results: bool = False) -> list:
         """Delegate batched writes to the shared AnkiConnect client."""
         return await self.client.send_writes(writes, results=results)
-
-    async def _confirm_retype(self, nid: int, new_model: str, lost: OutcomeUnknown) -> None:
-        """Count a ``changeNoteType`` with a lost reply as done if the note has the new type.
-
-        It is never sent a second time: its field map indexes the old type's fields, and
-        on a note already converted it would move them again. Otherwise this raises.
-        """
-        try:
-            [held] = await self._invoke("notesInfo", notes=[nid])
-        except Exception as e:
-            raise OutcomeUnknown(f"{lost}. Re-reading note {nid} failed: {e}") from lost
-        if str(held.get("modelName", "")).casefold() != new_model.casefold():
-            raise OutcomeUnknown(
-                f"{lost}. Note {nid} is still {held.get('modelName')!r}, so it was not sent "
-                "again; the next sync converts it."
-            ) from lost
-        self.logger.warning(f"[retype] {lost}; note {nid} has type {new_model}, counted as done")
 
     async def _notes_info_chunked(self, nids: list[int]) -> list[dict]:
         """Fetch notesInfo in CHUNK_SIZE batches; a failed chunk is logged and skipped."""
@@ -423,10 +417,10 @@ class AnkiConnectAdapter(AnkiBridge):
                     arete_ids.append(tag)
         return arete_ids
 
-    async def get_notes_in_deck(self, deck_name: str) -> dict[str, int]:
-        """Every note in the deck, keyed by its note id as a string (as the direct backend)."""
+    async def get_notes_in_deck(self, deck_name: str) -> set[int]:
+        """Every note ID in the deck (and its subdecks)."""
         nids = await self._invoke("findNotes", query=search_term("deck", deck_name))
-        return {str(nid): nid for nid in nids or []}
+        return {int(nid) for nid in nids or []}
 
     async def get_note_tags(self, nids: list[int]) -> dict[int, list[str]]:
         """Tags per note. A note whose chunk failed is left out, so prune keeps it."""

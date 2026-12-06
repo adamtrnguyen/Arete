@@ -217,12 +217,12 @@ async def test_get_deck_names(adapter):
 @pytest.mark.asyncio
 @respx.mock
 async def test_get_notes_in_deck(adapter):
-    """Every note in the deck, keyed by its note id; no field is read."""
+    """Every note ID in the deck; no field is read."""
     respx.post("http://mock-anki:8765").mock(
         return_value=Response(200, json={"result": [10, 11], "error": None})
     )
 
-    assert await adapter.get_notes_in_deck("Math") == {"10": 10, "11": 11}
+    assert await adapter.get_notes_in_deck("Math") == {10, 11}
 
 
 @pytest.mark.asyncio
@@ -231,8 +231,8 @@ async def test_get_notes_in_deck_empty(adapter):
     respx.post("http://mock-anki:8765").mock(
         return_value=Response(200, json={"result": [], "error": None})
     )
-    mapping = await adapter.get_notes_in_deck("empty_deck")
-    assert mapping == {}
+    notes = await adapter.get_notes_in_deck("empty_deck")
+    assert notes == set()
 
 
 # ---------------------------------------------------------------------------
@@ -585,7 +585,7 @@ async def test_addon_outdated_propagates_for_change_note_type_and_create_filtere
     )
 
     adapter = AnkiConnectAdapter(url="http://mock:8765")
-    session = ConnectNoteSession(adapter)
+    session = ConnectNoteSession(adapter.client)
     change = NoteChange(nid=1, retype=("Cloze", (0,)))
     with pytest.raises(AddonOutdated, match="changeNoteType"):
         await session._settle(change, ("changeNoteType", {}), Exception("unsupported action"))
@@ -723,3 +723,22 @@ async def test_invoke_guards_non_dict_reply():
         with patch.object(adapter.client, "_http_request", AsyncMock(return_value=bad)):
             with pytest.raises(ValueError, match="unexpected number of fields"):
                 await adapter._invoke("version")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_client_probe_returns_bool_for_success_error_and_network_failure():
+    adapter = AnkiConnectAdapter(url="http://mock-anki:8765")
+    respx.post("http://mock-anki:8765").mock(
+        return_value=Response(200, json={"result": True, "error": None})
+    )
+    assert await adapter.client.probe("guiBrowse", query="nid:1") is True
+
+    respx.post("http://mock-anki:8765").mock(
+        return_value=Response(200, json={"result": None, "error": "busy"})
+    )
+    assert await adapter.client.probe("guiBrowse", query="nid:1") is False
+
+    respx.post("http://mock-anki:8765").mock(side_effect=httpx.ConnectError("closed"))
+    assert await adapter.client.probe("guiBrowse", query="nid:1") is False
+    await adapter.close()

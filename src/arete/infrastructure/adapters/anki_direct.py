@@ -14,6 +14,7 @@ from arete.domain.constants import (
 )
 from arete.domain.interfaces import AnkiBridge
 from arete.domain.ownership import is_arete_id
+from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient
 from arete.infrastructure.anki.note_session import DirectNoteSession
 from arete.infrastructure.anki.repository import AnkiRepository
 from arete.infrastructure.anki.search import search_term
@@ -92,14 +93,13 @@ class AnkiDirectAdapter(AnkiBridge):
                     arete_ids.append(tag)
         return arete_ids
 
-    async def get_notes_in_deck(self, deck_name: str) -> dict[str, int]:
-        """Every note in the deck, keyed by its note id as a string."""
+    async def get_notes_in_deck(self, deck_name: str) -> set[int]:
+        """Every note ID in the deck (and its subdecks)."""
         with AnkiRepository(self.anki_base) as repo:
             if repo.col:
-                nids = repo.find_notes(search_term("deck", deck_name))
-                return {str(nid): nid for nid in nids}
+                return {int(nid) for nid in repo.find_notes(search_term("deck", deck_name))}
 
-        return {}
+        return set()
 
     async def get_note_tags(self, nids: list[int]) -> dict[int, list[str]]:
         """Tags per note. A note that cannot be read is left out, so prune keeps it."""
@@ -195,21 +195,6 @@ class AnkiDirectAdapter(AnkiBridge):
         import sys
         import urllib.parse
 
-        import httpx
-
-        async def _try_ankiconnect():
-            try:
-                async with httpx.AsyncClient() as client:
-                    payload = {"action": "guiBrowse", "version": 6, "params": {"query": query}}
-                    # Very short timeout for polling
-                    resp = await client.post(self.anki_connect_url, json=payload, timeout=0.5)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        return not data.get("error")
-            except Exception as e:
-                self.logger.debug(f"[direct] AnkiConnect probe failed (Anki closed?): {e}")
-            return False
-
         # 1. ALWAYS launch/bring Anki to front first
         try:
             if sys.platform == "darwin":
@@ -238,15 +223,19 @@ class AnkiDirectAdapter(AnkiBridge):
 
         await asyncio.sleep(BROWSE_INITIAL_DELAY)
 
-        # 3. Poll AnkiConnect to finish the job (Type into search bar)
-        for i in range(BROWSE_POLL_ATTEMPTS):
-            if await _try_ankiconnect():
-                if i > 0:
-                    self.logger.debug(
-                        f"AnkiConnect ready after {i * BROWSE_POLL_INTERVAL}s of polling"
-                    )
-                return True
-            await asyncio.sleep(BROWSE_POLL_INTERVAL)
+        # 2. Poll AnkiConnect via the shared transport client (includes WSL curl support)
+        client = AnkiConnectClient(url=self.anki_connect_url)
+        try:
+            for i in range(BROWSE_POLL_ATTEMPTS):
+                if await client.probe("guiBrowse", timeout=0.5, query=query):
+                    if i > 0:
+                        self.logger.debug(
+                            f"AnkiConnect ready after {i * BROWSE_POLL_INTERVAL}s of polling"
+                        )
+                    return True
+                await asyncio.sleep(BROWSE_POLL_INTERVAL)
+        finally:
+            await client.close()
 
         self.logger.error("Anki launched but search query could not be applied via AnkiConnect.")
         return False

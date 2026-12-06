@@ -156,8 +156,7 @@ async def test_bridge_get_notes_in_deck(bridge_runner):
 
     notes = await bridge_runner.get_notes_in_deck(deck)
     assert len(notes) == 2
-    # Basic check for presence
-    assert any(str(nid) in [str(n) for n in notes.values()] for nid in notes.values())
+    assert all(isinstance(nid, int) for nid in notes)
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@
 
 Each test drives the real `run_pipeline` with an in-memory Anki that stands in for the
 run's NoteSync (`tests/fakes/pipeline.py`) and for the bridge prune reads. The fake
-mirrors the direct backend's prune view (`get_notes_in_deck` -> {str(nid): nid}).
+mirrors the direct backend's prune view (`get_notes_in_deck` -> set[int]).
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ class FakeAnki:
         return set()
 
     async def get_notes_in_deck(self, deck):
-        return {str(nid): nid for nid, d in self.notes.items() if d == deck}
+        return {nid for nid, d in self.notes.items() if d == deck}
 
     async def get_note_tags(self, nids):
         return {n: self.tags.get(n, []) for n in nids if n in self.notes}

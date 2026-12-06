@@ -208,7 +208,18 @@ def sync(
         verbose=get_verbose_override(ctx),
     )
 
+    _run_sync_cli(config, confirm_prune=yes, json_output=json_output)
+
+
+def _run_sync_cli(config: AppConfig, *, confirm_prune: bool, json_output: bool) -> None:
+    """Run sync with one shared exception/exit policy for plain and --json modes.
+
+    In --json mode, everything the run prints goes to stderr so stdout holds the JSON
+    report alone, and interactive prompts are disabled. Exit codes match across modes:
+    0 on success, 1 on failure, 75 when locked, 143 when stopped by SIGTERM.
+    """
     import asyncio
+    from contextlib import nullcontext
 
     from arete.composition.orchestrator import (
         EXIT_SYNC_LOCKED,
@@ -219,68 +230,31 @@ def sync(
         run_sync_logic,
     )
 
-    if json_output:
-        _sync_with_json(config, confirm_prune=yes)
-        return
-
-    try:
-        asyncio.run(run_sync_logic(config, confirm_prune=yes, prompt=_confirm_prune_at_prompt))
-    except asyncio.CancelledError as e:
-        print(SYNC_TERMINATED_MESSAGE, file=sys.stderr)
-        raise typer.Exit(EXIT_SYNC_TERMINATED) from e
-    except SyncLocked as e:
-        print(e, file=sys.stderr)
-        raise typer.Exit(EXIT_SYNC_LOCKED) from e
-    except SyncFailedError as e:
-        raise typer.Exit(1) from e
-
-
-def _sync_with_json(config, *, confirm_prune: bool) -> None:
-    """Sync, then print the report as one JSON object. Exit codes match the plain command.
-
-    Everything the run prints goes to stderr, so stdout holds the JSON alone. A run that
-    stops early (an outdated add-on, an exception) still prints the object, with its
-    reason in `message`; the traceback goes to the log on stderr. So does a sync refused
-    by the lock (exit 75) or stopped by SIGTERM (exit 143), with the line it wrote to
-    stderr as `message`.
-    """
-    import asyncio
-
-    from arete.composition.orchestrator import (
-        EXIT_SYNC_LOCKED,
-        EXIT_SYNC_TERMINATED,
-        SYNC_TERMINATED_MESSAGE,
-        SyncLocked,
-        execute_sync,
-        sigterm_cancels,
-    )
-    from arete.domain.models import AddonOutdated
-
-    async def run():
-        with sigterm_cancels():
-            return await execute_sync(config, confirm_prune=confirm_prune, prompt=None)
-
+    prompt = None if json_output else _confirm_prune_at_prompt
     stats = None
     message: str | None = None
-    exit_code = 1
-    with stdout_to_stderr():
+    exit_code = 0
+
+    with stdout_to_stderr() if json_output else nullcontext():
         try:
-            stats = asyncio.run(run())
+            stats = asyncio.run(run_sync_logic(config, confirm_prune=confirm_prune, prompt=prompt))
         except asyncio.CancelledError:
             print(SYNC_TERMINATED_MESSAGE, file=sys.stderr)
             message, exit_code = SYNC_TERMINATED_MESSAGE, EXIT_SYNC_TERMINATED
         except SyncLocked as e:
             print(e, file=sys.stderr)
             message, exit_code = str(e), EXIT_SYNC_LOCKED
-        except AddonOutdated as e:  # logged by the run, into its log file
-            message = str(e)
+        except SyncFailedError as e:
+            stats, message, exit_code = e.stats, str(e), 1
         except Exception as e:
+            if not json_output:
+                raise
             logger.exception("[sync] stopped by an error")
-            message = str(e) or type(e).__name__
-    if stats is not None and stats.total_errors and not config.keep_going:
-        message = f"{stats.total_errors} errors during sync"
-    typer.echo(json.dumps(_sync_json(stats, message)))
-    if message is not None:
+            message, exit_code = str(e) or type(e).__name__, 1
+
+    if json_output:
+        typer.echo(json.dumps(_sync_json(stats, message)))
+    if exit_code:
         raise typer.Exit(exit_code)
 
 
@@ -406,7 +380,7 @@ def queue(
     import asyncio
 
     from arete.application.queue.service import build_study_queue
-    from arete.composition.factory import get_anki_bridge
+    from arete.composition.factory import opened_anki_bridge
 
     config = _resolve_with_overrides(
         root_input=path, backend=backend, anki_connect_url=anki_connect_url, anki_base=anki_base
@@ -414,8 +388,7 @@ def queue(
     vault_root = _resolve_graph_root(config)
 
     async def run():
-        anki = await get_anki_bridge(config)
-        try:
+        async with opened_anki_bridge(config) as anki:
             return await build_study_queue(
                 anki,
                 vault_root,
@@ -428,8 +401,6 @@ def queue(
                 dry_run=dry_run,
                 enrich=json_output,
             )
-        finally:
-            await anki.close()
 
     if json_output:
         try:
@@ -520,24 +491,18 @@ def _clear_reports_cli(
 ) -> None:
     """Clear stored card reports and reconcile suspension state in Anki."""
     import asyncio
-    from contextlib import asynccontextmanager
     from dataclasses import asdict
 
     from arete.application.report_service import clear_and_reconcile_reports
-    from arete.composition.factory import get_anki_bridge
+    from arete.composition.factory import opened_anki_bridge
 
-    @asynccontextmanager
-    async def open_anki():
+    def open_anki():
         config = _resolve_with_overrides(
             backend=backend,
             anki_connect_url=anki_connect_url,
             anki_base=anki_base,
         )
-        anki = await get_anki_bridge(config)
-        try:
-            yield anki
-        finally:
-            await anki.close()
+        return opened_anki_bridge(config)
 
     indices = None if clear == 0 else [clear]
     if json_output:

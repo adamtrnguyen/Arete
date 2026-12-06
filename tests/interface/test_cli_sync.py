@@ -366,3 +366,15 @@ def test_sync_nonexistent_path_exits_1(tmp_path):
     payload = json.loads(json_res.stdout)
     assert payload["ok"] is False
     assert "Path not found" in payload["message"]
+
+
+def test_json_vault_root_unknown_exits_1_without_traceback(caplog):
+    from arete.application.config import VaultRootUnknown
+
+    err = VaultRootUnknown(Path("/tmp/lone.md"))
+    result = _json_sync(AsyncMock(side_effect=err))
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["message"] == str(err)
+    assert not any(r.exc_info for r in caplog.records)

@@ -57,7 +57,7 @@ class ContentCache(ABC):
     def clear(self) -> None: ...
 
 
-class SyncPort(ABC):
+class PrunePort(ABC):
     """What prune needs: deck and note reads, and the deletes. Used by application/sync only.
 
     Cards themselves are synced by `NoteSync` over a `NoteStorePort`.
@@ -74,10 +74,10 @@ class SyncPort(ABC):
         pass
 
     @abstractmethod
-    async def get_notes_in_deck(self, deck_name: str) -> dict[str, int]:
-        """Every note in the deck, keyed by its note id as a string.
+    async def get_notes_in_deck(self, deck_name: str) -> set[int]:
+        """Every note ID in the deck (and its subdecks).
 
-        Prune reads the values to find the notes the vault no longer claims.
+        Prune uses this to find the notes the vault no longer claims.
         """
         pass
 
@@ -181,7 +181,7 @@ class NoteStorePort(ABC):
         ...
 
 
-class SyncBackend(NoteStorePort, SyncPort):
+class SyncBackend(NoteStorePort, PrunePort):
     """What the sync pipeline needs: the note store it syncs cards in, and prune's port."""
 
 

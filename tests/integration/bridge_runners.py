@@ -19,7 +19,7 @@ class BridgeRunner(ABC):
     async def get_note_fields(self, nid: str) -> dict[str, Any]: ...
 
     @abstractmethod
-    async def get_notes_in_deck(self, deck_name: str) -> dict[str, int]: ...
+    async def get_notes_in_deck(self, deck_name: str) -> set[int]: ...
 
     @abstractmethod
     async def delete_notes(self, nids: list[int]) -> bool: ...
@@ -46,7 +46,7 @@ class ConnectBridgeRunner(BridgeRunner):
             return {}
         return resp["result"][0].get("fields", {})
 
-    async def get_notes_in_deck(self, deck_name: str) -> dict[str, int]:
+    async def get_notes_in_deck(self, deck_name: str) -> set[int]:
         return await self.adapter.get_notes_in_deck(deck_name)
 
     async def delete_notes(self, nids: list[int]) -> bool:
@@ -82,7 +82,7 @@ class DirectBridgeRunner(BridgeRunner):
             # Convert to AnkiConnect-like format for symmetry
             return {k: {"value": v} for k, v in fields.items()}
 
-    async def get_notes_in_deck(self, deck_name: str) -> dict[str, int]:
+    async def get_notes_in_deck(self, deck_name: str) -> set[int]:
         return await self.adapter.get_notes_in_deck(deck_name)
 
     async def delete_notes(self, nids: list[int]) -> bool:

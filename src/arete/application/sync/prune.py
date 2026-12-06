@@ -32,7 +32,7 @@ from typing import Literal
 
 from arete.application.config import AppConfig
 from arete.application.utils.logging import RunRecorder
-from arete.domain.interfaces import SyncPort
+from arete.domain.interfaces import PrunePort
 from arete.domain.models import deck_parents
 from arete.domain.ownership import is_arete_id
 
@@ -168,7 +168,7 @@ def _decide_decks(
 
 
 async def plan_prune(
-    bridge: SyncPort,
+    bridge: PrunePort,
     valid_nids: set[str],
     declared_ids: Collection[str],
     valid_decks: set[str],
@@ -197,10 +197,10 @@ async def plan_prune(
 
     default_nids: set[int] = set()
     if any(_is_default(d) for d in anki_decks):
-        default_nids = set((await bridge.get_notes_in_deck("Default")).values())
+        default_nids = await bridge.get_notes_in_deck("Default")
 
     # A deck search includes subdecks, so each deck's notes cover its whole subtree.
-    notes_by_deck = {d: set((await bridge.get_notes_in_deck(d)).values()) for d in candidates}
+    notes_by_deck = {d: await bridge.get_notes_in_deck(d) for d in candidates}
     all_nids = sorted(set().union(*notes_by_deck.values()))
     tags = await bridge.get_note_tags(all_nids) if all_nids else {}
     claimed = _claimed(all_nids, tags, valid_nids, {i.casefold() for i in declared_ids})
@@ -239,7 +239,7 @@ def _log_preview(report: PruneReport, valid_nids: int, valid_decks: int, log: lo
         log.info(f"Decks kept, they hold notes prune may not delete ({len(report.decks_kept)}).")
 
 
-async def _delete(report: PruneReport, bridge: SyncPort, logger: logging.Logger) -> PruneReport:
+async def _delete(report: PruneReport, bridge: PrunePort, logger: logging.Logger) -> PruneReport:
     if report.notes:
         logger.info(f"[prune] Deleting {len(report.notes)} notes...")
         try:
@@ -286,7 +286,7 @@ async def _delete(report: PruneReport, bridge: SyncPort, logger: logging.Logger)
 async def prune_orphans(
     config: AppConfig,
     recorder: RunRecorder,
-    bridge: SyncPort,
+    bridge: PrunePort,
     logger: logging.Logger,
     *,
     declared_ids: Collection[str],

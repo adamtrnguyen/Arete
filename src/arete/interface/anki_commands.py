@@ -8,6 +8,7 @@ from typing import Annotated, Any
 import typer
 
 from arete.domain.constants import DEFAULT_QUEUE_DECK
+from arete.domain.interfaces import AnkiBridge
 from arete.interface._common import (
     _resolve_with_overrides,
     get_verbose_override,
@@ -110,7 +111,7 @@ def _run_or_exit(coro):
 
 
 def _run_anki_action(
-    action_fn: Callable[[Any], Awaitable[Any]],
+    action_fn: Callable[[AnkiBridge], Awaitable[Any]],
     *,
     result_key: str | None = "ok",
     **config_kwargs,
@@ -120,15 +121,12 @@ def _run_anki_action(
     If *result_key* is given, the output is ``{result_key: value}``; when
     ``None``, the raw value is printed as JSON.
     """
-    from arete.composition.factory import get_anki_bridge
+    from arete.composition.factory import opened_anki_bridge
 
     async def _run():
         config = _resolve_with_overrides(**config_kwargs)
-        anki = await get_anki_bridge(config)
-        try:
+        async with opened_anki_bridge(config) as anki:
             return await action_fn(anki)
-        finally:
-            await anki.close()
 
     result = _run_or_exit(_run())
     typer.echo(json.dumps(result if result_key is None else {result_key: result}))
@@ -172,13 +170,10 @@ def anki_stats(
             anki_base=anki_base,
         )
 
-        from arete.composition.factory import get_stats_service
+        from arete.composition.factory import opened_stats_service
 
-        service = await get_stats_service(config)
-        try:
+        async with opened_stats_service(config) as service:
             return await service.get_enriched_stats(nids_list)
-        finally:
-            await service.close()
 
     stats = _run_or_exit(run())
     result = [asdict(s) for s in stats]

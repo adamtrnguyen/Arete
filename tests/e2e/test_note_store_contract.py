@@ -510,7 +510,7 @@ async def test_notes_in_deck_are_the_deck_and_its_subdecks_only(adapter_backend,
 
     got = await bridge.get_notes_in_deck(deck)
 
-    assert sorted(got.values()) == sorted([mine, child])
+    assert got == {mine, child}
 
 
 @pytest.mark.asyncio

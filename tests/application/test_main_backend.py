@@ -22,7 +22,7 @@ def sync_cfg(tmp_path):
 
 @pytest.mark.asyncio
 @patch(
-    "arete.infrastructure.adapters.anki_connect.AnkiConnectAdapter.is_responsive",
+    "arete.infrastructure.adapters.anki_connect_client.AnkiConnectClient.is_responsive",
     new_callable=AsyncMock,
     return_value=True,
 )
@@ -45,7 +45,7 @@ async def test_backend_selection_ankiconnect(
 
 @pytest.mark.asyncio
 @patch(
-    "arete.infrastructure.adapters.anki_connect.AnkiConnectAdapter.is_responsive",
+    "arete.infrastructure.adapters.anki_connect_client.AnkiConnectClient.is_responsive",
     new_callable=AsyncMock,
     return_value=False,
 )
@@ -67,18 +67,27 @@ async def test_backend_selection_direct_fallback(
 
 
 @pytest.mark.asyncio
+@patch("arete.composition.factory.AnkiConnectClient")
 @patch("arete.composition.factory.AnkiConnectAdapter")
 @patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
 @patch("arete.composition.orchestrator.setup_logging")
 async def test_backend_manual_ankiconnect_and_fallback(
-    mock_setup_logging, mock_run_pipeline, mock_anki_connect_adapter_cls, sync_cfg
+    mock_setup_logging,
+    mock_run_pipeline,
+    mock_anki_connect_adapter_cls,
+    mock_client_cls,
+    sync_cfg,
 ):
     """Test manual selection of AnkiConnect backend and auto fallback to direct."""
     mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
     mock_run_pipeline.return_value = RunStats(0, 0, 0)
 
+    mock_client = MagicMock()
+    mock_client.is_responsive = AsyncMock(return_value=True)
+    mock_client.close = AsyncMock()
+    mock_client_cls.return_value = mock_client
+
     mock_ac_instance = MagicMock()
-    mock_ac_instance.is_responsive = AsyncMock(return_value=True)
     mock_ac_instance.close = AsyncMock()
     mock_anki_connect_adapter_cls.return_value = mock_ac_instance
 
@@ -88,7 +97,7 @@ async def test_backend_manual_ankiconnect_and_fallback(
     assert mock_run_pipeline.call_args_list[0].args[5] is mock_ac_instance
 
     # 2. Auto fallback when AnkiConnect is unresponsive
-    mock_ac_instance.is_responsive = AsyncMock(return_value=False)
+    mock_client.is_responsive = AsyncMock(return_value=False)
     sync_cfg.backend = "auto"
     await run_sync_logic(sync_cfg)
     assert isinstance(mock_run_pipeline.call_args_list[1].args[5], AnkiDirectAdapter)

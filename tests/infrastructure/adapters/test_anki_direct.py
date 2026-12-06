@@ -138,7 +138,7 @@ async def test_get_notes_in_deck(anki_base: Path, adapter: AnkiDirectAdapter):
         _add_note(col, deck="OtherDeck", front="Q3", back="A3")
 
     res = await adapter.get_notes_in_deck("MyDeck")
-    assert res == {str(nid1): nid1, str(nid2): nid2}
+    assert res == {nid1, nid2}
 
 
 @pytest.mark.asyncio
@@ -502,14 +502,16 @@ async def test_gui_browse_timeout(adapter: AnkiDirectAdapter):
     with (
         patch("sys.platform", "linux"),
         patch("asyncio.create_subprocess_exec", AsyncMock(return_value=proc)) as mock_exec,
-        patch("httpx.AsyncClient") as mock_client,
+        patch(
+            "arete.infrastructure.adapters.anki_direct.AnkiConnectClient.probe",
+            new_callable=AsyncMock,
+            return_value=False,
+        ) as mock_probe,
         patch("asyncio.sleep", AsyncMock()),
     ):
-        mock_client.return_value.__aenter__.return_value.post.side_effect = Exception(
-            "No AnkiConnect"
-        )
         res = await adapter.gui_browse("query")
     assert res is False
+    mock_probe.assert_awaited()
     mock_exec.assert_awaited_once_with(
         "xdg-open",
         "anki://x-callback-url/search?query=query",
@@ -521,43 +523,37 @@ async def test_gui_browse_timeout(adapter: AnkiDirectAdapter):
 @pytest.mark.asyncio
 async def test_gui_browse_macos(adapter: AnkiDirectAdapter):
     proc = MagicMock(wait=AsyncMock())
-    mock_client = AsyncMock()
-    mock_resp = MagicMock(status_code=200)
-    mock_resp.json.return_value = {"result": True, "error": None}
-    mock_client.post.return_value = mock_resp
-
     with (
         patch("sys.platform", "darwin"),
         patch("asyncio.create_subprocess_exec", AsyncMock(return_value=proc)) as mock_exec,
         patch(
-            "httpx.AsyncClient",
-            return_value=MagicMock(__aenter__=AsyncMock(return_value=mock_client)),
-        ),
+            "arete.infrastructure.adapters.anki_direct.AnkiConnectClient.probe",
+            new_callable=AsyncMock,
+            return_value=True,
+        ) as mock_probe,
         patch("asyncio.sleep", AsyncMock()),
     ):
         res = await adapter.gui_browse("query")
     assert res is True
+    mock_probe.assert_awaited_once_with("guiBrowse", timeout=0.5, query="query")
     mock_exec.assert_awaited_once_with("open", "-a", "Anki", stdout=ANY, stderr=ANY)
 
 
 @pytest.mark.asyncio
 async def test_gui_browse_windows(adapter: AnkiDirectAdapter):
-    mock_client = AsyncMock()
-    mock_resp = MagicMock(status_code=200)
-    mock_resp.json.return_value = {"result": True, "error": None}
-    mock_client.post.return_value = mock_resp
-
     with (
         patch("sys.platform", "win32"),
         patch("os.startfile", create=True) as mock_start,
         patch(
-            "httpx.AsyncClient",
-            return_value=MagicMock(__aenter__=AsyncMock(return_value=mock_client)),
-        ),
+            "arete.infrastructure.adapters.anki_direct.AnkiConnectClient.probe",
+            new_callable=AsyncMock,
+            return_value=True,
+        ) as mock_probe,
         patch("asyncio.sleep", AsyncMock()),
     ):
         res = await adapter.gui_browse("query")
     assert res is True
+    mock_probe.assert_awaited_once_with("guiBrowse", timeout=0.5, query="query")
     mock_start.assert_called_once()
 
 
@@ -573,7 +569,7 @@ async def test_gui_browse_windows(adapter: AnkiDirectAdapter):
         ("get_deck_names", [], []),
         ("get_filtered_deck_names", [], set()),
         ("get_due_cards", [], []),
-        ("get_notes_in_deck", ["D"], {}),
+        ("get_notes_in_deck", ["D"], set()),
         ("get_note_tags", [[1]], {}),
         ("delete_notes", [[1]], False),
         ("delete_decks", [["D"]], False),

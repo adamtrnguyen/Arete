@@ -39,7 +39,7 @@ async def test_a_second_sync_while_one_runs_is_refused_and_creates_nothing(
         return backend.bridge()
 
     try:
-        with patch("arete.composition.orchestrator.get_anki_bridge", _bridge):
+        with patch("arete.composition.factory.get_anki_bridge", _bridge):
             first, second = await asyncio.gather(
                 execute_sync(config), execute_sync(config), return_exceptions=True
             )

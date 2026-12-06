@@ -468,7 +468,7 @@ async def run_sync(
         return results
 
     with (
-        patch("arete.composition.orchestrator.get_anki_bridge", _bridge),
+        patch("arete.composition.factory.get_anki_bridge", _bridge),
         patch.object(NoteSync, "sync_notes", _recording_shared),
     ):
         stats = await execute_sync(config, **kwargs)

@@ -7,8 +7,8 @@ Composition root: the only package allowed to import infrastructure adapters.
 from __future__ import annotations
 
 import logging
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,7 +20,10 @@ from arete.application.sync.vault_service import VaultService
 from arete.domain.interfaces import AnkiBridge, ContentCache
 from arete.domain.stats.ports import StatsRepository
 from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter
-from arete.infrastructure.adapters.anki_connect_client import DEFAULT_ANKI_CONNECT_URL
+from arete.infrastructure.adapters.anki_connect_client import (
+    DEFAULT_ANKI_CONNECT_URL,
+    AnkiConnectClient,
+)
 from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter
 from arete.infrastructure.adapters.stats import ConnectStatsRepository, DirectStatsRepository
 from arete.infrastructure.persistence.cache import ContentCache as _CacheImpl
@@ -28,8 +31,8 @@ from arete.infrastructure.persistence.cache import ContentCache as _CacheImpl
 logger = logging.getLogger(__name__)
 
 
-async def _ankiconnect_for(config: AppConfig) -> AnkiConnectAdapter | None:
-    """The AnkiConnect adapter when this run reaches Anki over AnkiConnect, else None.
+async def _ankiconnect_client_for(config: AppConfig) -> AnkiConnectClient | None:
+    """The AnkiConnect transport client when this run reaches Anki over AnkiConnect, else None.
 
     `ankiconnect` always, `direct` never, `auto` when the add-on answers: while Anki is
     open it holds the collection, so the direct backend could not open it. The sync, the
@@ -37,22 +40,34 @@ async def _ankiconnect_for(config: AppConfig) -> AnkiConnectAdapter | None:
     """
     if config.backend == "direct":
         return None
-    ac = AnkiConnectAdapter(url=config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL)
-    if config.backend == "ankiconnect" or await ac.is_responsive():
-        return ac
-    await ac.close()
+    client = AnkiConnectClient(url=config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL)
+    if config.backend == "ankiconnect" or await client.is_responsive():
+        return client
+    await client.close()
     return None
 
 
 async def get_anki_bridge(config: AppConfig) -> AnkiBridge:
     """Return the appropriate AnkiBridge implementation based on config and responsiveness."""
-    ac = await _ankiconnect_for(config)
+    client = await _ankiconnect_client_for(config)
     if config.backend == "auto":
-        logger.info("Backend: %s", "AnkiConnect" if ac else "AnkiDirect")
-    return ac or AnkiDirectAdapter(
+        logger.info("Backend: %s", "AnkiConnect" if client else "AnkiDirect")
+    if client is not None:
+        return AnkiConnectAdapter(client=client)
+    return AnkiDirectAdapter(
         anki_base=config.anki_base,
         anki_connect_url=config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL,
     )
+
+
+@asynccontextmanager
+async def opened_anki_bridge(config: AppConfig) -> AsyncGenerator[AnkiBridge, None]:
+    """An AnkiBridge for the block; its resources are closed when the block ends."""
+    bridge = await get_anki_bridge(config)
+    try:
+        yield bridge
+    finally:
+        await bridge.close()
 
 
 @contextmanager
@@ -78,10 +93,10 @@ def opened_vault_service(config: AppConfig) -> Generator[VaultService, None, Non
 
 async def get_stats_repo(config: AppConfig) -> StatsRepository:
     """The stats repository over the backend `get_anki_bridge` would choose."""
-    ac = await _ankiconnect_for(config)
-    if ac is None:
+    client = await _ankiconnect_client_for(config)
+    if client is None:
         return DirectStatsRepository(anki_base=config.anki_base)
-    return ConnectStatsRepository(client=ac.client)
+    return ConnectStatsRepository(client=client)
 
 
 async def get_stats_service(config: AppConfig) -> FsrsStatsService:
@@ -91,3 +106,13 @@ async def get_stats_service(config: AppConfig) -> FsrsStatsService:
 
     repo = await get_stats_repo(config)
     return FsrsStatsService(repo=repo, calculator=MetricsCalculator())
+
+
+@asynccontextmanager
+async def opened_stats_service(config: AppConfig) -> AsyncGenerator[FsrsStatsService, None]:
+    """An FsrsStatsService for the block; its repository is closed when the block ends."""
+    service = await get_stats_service(config)
+    try:
+        yield service
+    finally:
+        await service.close()

@@ -6,8 +6,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from arete.application.config import AppConfig
-from arete.composition.factory import get_anki_bridge, get_stats_repo, opened_vault_service
+from arete.composition.factory import (
+    get_anki_bridge,
+    get_stats_repo,
+    opened_anki_bridge,
+    opened_stats_service,
+    opened_vault_service,
+)
 from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter
+from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient
 from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter
 from arete.infrastructure.adapters.stats import ConnectStatsRepository, DirectStatsRepository
 from arete.infrastructure.persistence.cache import ContentCache
@@ -52,7 +59,7 @@ async def test_get_anki_bridge_auto_ankiconnect_responsive():
     config = _make_config(backend="auto")
 
     with patch.object(
-        AnkiConnectAdapter, "is_responsive", new_callable=AsyncMock, return_value=True
+        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=True
     ):
         bridge = await get_anki_bridge(config)
         assert isinstance(bridge, AnkiConnectAdapter)
@@ -64,7 +71,7 @@ async def test_get_anki_bridge_auto_ankiconnect_not_responsive():
     config = _make_config(backend="auto")
 
     with patch.object(
-        AnkiConnectAdapter, "is_responsive", new_callable=AsyncMock, return_value=False
+        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=False
     ):
         bridge = await get_anki_bridge(config)
         assert isinstance(bridge, AnkiDirectAdapter)
@@ -76,11 +83,11 @@ async def test_get_anki_bridge_auto_uses_configured_url():
     config = _make_config(backend="auto", anki_connect_url="http://10.0.0.1:9999")
 
     with patch.object(
-        AnkiConnectAdapter, "is_responsive", new_callable=AsyncMock, return_value=True
+        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=True
     ) as mock_resp:
         bridge = await get_anki_bridge(config)
         assert isinstance(bridge, AnkiConnectAdapter)
-        # Verify the adapter was created — is_responsive was called on the instance
+        assert bridge.url == "http://10.0.0.1:9999"
         mock_resp.assert_awaited_once()
 
 
@@ -123,7 +130,7 @@ async def test_get_stats_repo_auto_uses_ankiconnect_when_anki_answers(answers, e
     """With Anki open the collection is held, so auto must go through the add-on."""
     config = _make_config(backend="auto")
     with patch.object(
-        AnkiConnectAdapter, "is_responsive", new_callable=AsyncMock, return_value=answers
+        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=answers
     ):
         repo = await get_stats_repo(config)
     assert isinstance(repo, expected)
@@ -135,7 +142,7 @@ async def test_get_stats_repo_auto_uses_ankiconnect_when_anki_answers(answers, e
 async def test_the_stats_reach_anki_the_way_the_bridge_does(backend, answers):
     config = _make_config(backend=backend)
     with patch.object(
-        AnkiConnectAdapter, "is_responsive", new_callable=AsyncMock, return_value=answers
+        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=answers
     ):
         bridge = await get_anki_bridge(config)
         repo = await get_stats_repo(config)
@@ -210,12 +217,36 @@ async def test_get_stats_repo_reuses_probed_client_without_double_probe():
     config = _make_config(backend="auto", anki_connect_url="http://127.0.0.1:8765")
     with (
         patch.object(
-            AnkiConnectAdapter, "is_responsive", new_callable=AsyncMock, return_value=True
+            AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=True
         ) as mock_probe,
-        patch.object(AnkiConnectAdapter, "close", new_callable=AsyncMock) as mock_close,
+        patch.object(AnkiConnectClient, "close", new_callable=AsyncMock) as mock_close,
     ):
         repo = await get_stats_repo(config)
-    assert isinstance(repo, ConnectStatsRepository)
-    mock_probe.assert_awaited_once()
-    mock_close.assert_not_awaited()
+        assert isinstance(repo, ConnectStatsRepository)
+        mock_probe.assert_awaited_once()
+        mock_close.assert_not_awaited()
     await repo.close()
+
+
+@pytest.mark.asyncio
+async def test_opened_anki_bridge_closes_on_exit():
+    config = _make_config(backend="direct")
+    fake_bridge = MagicMock()
+    fake_bridge.close = AsyncMock()
+    with patch("arete.composition.factory.get_anki_bridge", AsyncMock(return_value=fake_bridge)):
+        async with opened_anki_bridge(config) as bridge:
+            assert bridge is fake_bridge
+            fake_bridge.close.assert_not_awaited()
+    fake_bridge.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_opened_stats_service_closes_on_exit():
+    config = _make_config(backend="direct")
+    fake_service = MagicMock()
+    fake_service.close = AsyncMock()
+    with patch("arete.composition.factory.get_stats_service", AsyncMock(return_value=fake_service)):
+        async with opened_stats_service(config) as service:
+            assert service is fake_service
+            fake_service.close.assert_not_awaited()
+    fake_service.close.assert_awaited_once()

@@ -34,14 +34,14 @@ async def test_run_sync_logic_failure_exit():
     with patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock) as mock_run:
         mock_run.return_value = mock_stats
 
-        # We also need to mock AnkiConnectAdapter / AnkiApyAdapter construction to avoid network calls
-        with patch("arete.composition.factory.AnkiConnectAdapter") as mock_adapter:
-            mock_instance = mock_adapter.return_value
-            mock_instance.is_responsive = AsyncMock(return_value=True)
-            mock_instance.close = AsyncMock()
-
-            with pytest.raises(SyncFailedError):
+        with patch(
+            "arete.composition.factory.AnkiConnectClient.is_responsive",
+            new_callable=AsyncMock,
+            return_value=True,
+        ):
+            with pytest.raises(SyncFailedError) as exc_info:
                 await run_sync_logic(config)
+            assert exc_info.value.stats is mock_stats
 
 
 @pytest.mark.asyncio
@@ -52,9 +52,11 @@ async def test_an_outdated_addon_stops_the_sync_with_its_message(tmp_path: Path,
     outdated = AddonOutdated("Update the arete_ankiconnect add-on and restart Anki.")
 
     with patch("arete.composition.orchestrator.run_pipeline", AsyncMock(side_effect=outdated)):
-        with patch("arete.composition.factory.AnkiConnectAdapter") as mock_adapter:
-            mock_adapter.return_value.is_responsive = AsyncMock(return_value=True)
-            mock_adapter.return_value.close = AsyncMock()
+        with patch(
+            "arete.composition.factory.AnkiConnectClient.is_responsive",
+            new_callable=AsyncMock,
+            return_value=True,
+        ):
             with pytest.raises(SyncFailedError, match="restart Anki"):
                 await run_sync_logic(config)
 

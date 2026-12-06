@@ -73,7 +73,7 @@ def test_the_walk_finds_the_interfaces() -> None:
     assert {
         "AnkiBridge",
         "NoteStorePort",
-        "SyncPort",
+        "PrunePort",
         "QueuePort",
         "AnkiAdminPort",
         "NoteStoreSession",

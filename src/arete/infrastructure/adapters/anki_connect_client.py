@@ -151,6 +151,19 @@ class AnkiConnectClient:
         except Exception:
             return False
 
+    async def probe(self, action: str, *, timeout: float = 0.5, **params: Any) -> bool:
+        """Send one short-timeout action without retries; True if AnkiConnect succeeds."""
+        payload = {"action": action, "version": 6, "params": params}
+        try:
+            data = await asyncio.wait_for(
+                self._http_request(payload, timeout=timeout),
+                timeout=timeout,
+            )
+            return isinstance(data, dict) and not data.get("error")
+        except Exception as e:
+            self.logger.debug(f"[anki] AnkiConnect probe '{action}' failed: {e}")
+            return False
+
     async def invoke(self, action: str, **params: Any) -> Any:
         """Send one action and return its result; an error reply raises.
 

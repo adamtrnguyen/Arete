@@ -16,7 +16,7 @@ from arete.application.sync.pipeline import RunStats, run_pipeline
 from arete.application.sync.prune import PruneConfirm
 from arete.application.sync.vault_service import VaultService
 from arete.application.utils.logging import close_run_log, setup_logging
-from arete.composition.factory import get_anki_bridge, opened_cache
+from arete.composition.factory import opened_anki_bridge, opened_cache
 from arete.domain.interfaces import ContentCache
 from arete.domain.models import AddonOutdated
 from arete.infrastructure.persistence.cache import cache_path
@@ -129,9 +129,8 @@ async def _run(
         logger=logger,
     )
 
-    anki_bridge = await get_anki_bridge(config)
-    try:
-        stats = await run_pipeline(
+    async with opened_anki_bridge(config) as anki_bridge:
+        return await run_pipeline(
             config,
             logger,
             run_id,
@@ -142,23 +141,25 @@ async def _run(
             confirm_prune=confirm_prune,
             prompt=prompt,
         )
-        return stats
-    finally:
-        await anki_bridge.close()
 
 
 class SyncFailedError(Exception):
-    """Raised when sync completes with errors and keep_going is False."""
+    """Raised when sync stops early or completes with errors and keep_going is False."""
+
+    def __init__(self, message: str, *, stats: RunStats | None = None):
+        """Carry optional `stats` so callers (e.g. --json) can still report partial counts."""
+        super().__init__(message)
+        self.stats = stats
 
 
 async def run_sync_logic(
     config: AppConfig, *, confirm_prune: bool = False, prompt: PruneConfirm | None = None
-):
+) -> RunStats:
     """Orchestrates the sync process using the provided config.
 
-    Raises domain/application exceptions (`SyncLocked`, `asyncio.CancelledError`,
-    `SyncFailedError`) and leaves terminal presentation and process exit codes to
-    the interface layer.
+    Returns `RunStats` on success. Raises domain/application exceptions (`SyncLocked`,
+    `asyncio.CancelledError`, `SyncFailedError`) and leaves terminal presentation and
+    process exit codes to the interface layer.
     """
     logger = logging.getLogger("arete.main")
     try:
@@ -171,7 +172,8 @@ async def run_sync_logic(
         raise SyncFailedError(str(e)) from e
 
     if stats.total_errors and not config.keep_going:
-        raise SyncFailedError(f"{stats.total_errors} errors during sync")
+        raise SyncFailedError(f"{stats.total_errors} errors during sync", stats=stats)
+    return stats
 
 
 @contextlib.contextmanager

@@ -18,7 +18,7 @@ from arete.application.config import AppConfig
 from arete.application.sync.id_writeback import generate_arete_id
 from arete.application.sync.prune import prune_orphans
 from arete.application.utils.logging import RunRecorder
-from arete.domain.interfaces import SyncPort
+from arete.domain.interfaces import PrunePort
 from arete.domain.models import deck_parents
 from arete.domain.ownership import is_arete_id
 from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter
@@ -31,7 +31,7 @@ def aid(n: int) -> str:
     return f"arete_{n:026d}"
 
 
-class FakeAnki(SyncPort):
+class FakeAnki(PrunePort):
     """An in-memory Anki for prune."""
 
     def __init__(
@@ -63,9 +63,7 @@ class FakeAnki(SyncPort):
         return set(self.filtered_decks)
 
     async def get_notes_in_deck(self, deck):
-        return {
-            str(n): n for n, (d, _) in self.notes.items() if d == deck or d.startswith(deck + "::")
-        }
+        return {n for n, (d, _) in self.notes.items() if d == deck or d.startswith(deck + "::")}
 
     async def get_note_tags(self, nids):
         return {n: list(self.notes[n][1]) for n in nids if n in self.notes}
