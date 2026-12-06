@@ -4,34 +4,68 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
-       actions:
-         patterns:
-           - "*"
+      actions:
+        patterns:
+          - "*"
 
-  # Maintain dependencies for python (uv)
+  # Maintain dependencies for Python (uv)
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
+    ignore:
+      # Must stay synced across pyproject.toml, docker/Dockerfile, and arete_ankiconnect.
+      - dependency-name: "anki"
+      # Must stay synced with rev: in .pre-commit-config.yaml.
+      - dependency-name: "ruff"
+      # Pinned so card HTML rendering is deterministic across environments.
+      - dependency-name: "markdown"
     groups:
-       python-dependencies:
-         patterns:
-           - "*"
+      python-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   # Maintain dependencies for npm (Obsidian Plugin)
   - package-ecosystem: "npm"
     directory: "/obsidian-plugin"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
+    ignore:
+      # Locked to Obsidian's runtime API and CodeMirror ABI.
+      - dependency-name: "obsidian"
+      - dependency-name: "@codemirror/*"
     groups:
-       npm-dependencies:
-         patterns:
-           - "*"
+      eslint:
+        patterns:
+          - "eslint*"
+          - "typescript-eslint"
+          - "globals"
+      npm-dependencies:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "eslint*"
+          - "typescript-eslint"
+          - "globals"
+        update-types:
+          - "minor"
+          - "patch"
 
   # Maintain Docker base image for Anki integration container
   - package-ecosystem: "docker"
     directory: "/docker"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
