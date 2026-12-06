@@ -20,8 +20,8 @@ from anki.collection import Collection
 
 from arete.application.stats.metrics_calculator import MetricsCalculator
 from arete.application.stats.service import FsrsStatsService
+from arete.domain.constants import CHUNK_SIZE
 from arete.infrastructure.adapters.stats import DirectStatsRepository
-from arete.infrastructure.adapters.stats.direct_stats import _SQL_CHUNK
 from tests.e2e.conftest import PROFILE, make_anki_base
 
 # ---------------------------------------------------------------------------
@@ -73,6 +73,11 @@ class _NullCollectionRepo:
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         return None
 
+    def require_col(self):
+        if self.col is None:
+            raise OSError("Anki collection did not open")
+        return self.col
+
 
 class _FailingRevlogRepo:
     """Typed fake whose cards query succeeds and whose revlog query raises."""
@@ -87,6 +92,9 @@ class _FailingRevlogRepo:
                 raise RuntimeError("locked")
 
         self.col = SimpleNamespace(db=_Db())
+
+    def require_col(self):
+        return self.col
 
     def __enter__(self) -> _FailingRevlogRepo:
         return self
@@ -111,6 +119,9 @@ class _FailingGetCardRepo:
             raise RuntimeError("bad card")
 
         self.col = SimpleNamespace(db=_Db(), get_card=_get_card)
+
+    def require_col(self):
+        return self.col
 
     def __enter__(self) -> _FailingGetCardRepo:
         return self
@@ -426,14 +437,14 @@ async def test_get_review_history_with_fsrs_data_column(anki_base: Path):
 @pytest.mark.asyncio
 async def test_get_review_history_chunks_over_sql_chunk_and_sorts(anki_base: Path):
     """Large CID lists are chunked under SQLite's variable limit and merged chronologically."""
-    cids = list(range(1, _SQL_CHUNK + 25))
+    cids = list(range(1, CHUNK_SIZE + 25))
     with _open_col(anki_base) as col:
         col.db.executemany(
             "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (2_000_000_000_000, 1, -1, 3, 7, 1, 2500, 2500, 1),
-                (1_000_000_000_000, _SQL_CHUNK + 1, -1, 2, 1, 0, 2500, 1500, 1),
+                (1_000_000_000_000, CHUNK_SIZE + 1, -1, 2, 1, 0, 2500, 1500, 1),
             ],
         )
 

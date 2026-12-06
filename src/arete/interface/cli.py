@@ -13,6 +13,7 @@ import typer
 
 from arete.application.config import AppConfig, VaultRootUnknown, require_vault_root, resolve_config
 from arete.application.queue.service import QueueAlgo
+from arete.domain.constants import DEFAULT_MAX_QUEUE_SIZE, DEFAULT_PREREQ_DEPTH
 from arete.interface._common import (
     _resolve_with_overrides,
     configure_cli_logging,
@@ -322,7 +323,7 @@ def queue(
         Path | None, typer.Argument(help="Path to Obsidian vault. Defaults to config.")
     ] = None,
     deck: Annotated[str | None, typer.Option(help="Filter by deck name.")] = None,
-    depth: Annotated[int, typer.Option(help="Prerequisite search depth.")] = 2,
+    depth: Annotated[int, typer.Option(help="Prerequisite search depth.")] = DEFAULT_PREREQ_DEPTH,
     include_new: Annotated[
         bool, typer.Option("--include-new", help="Include new (unreviewed) cards.")
     ] = False,
@@ -347,7 +348,9 @@ def queue(
             ),
         ),
     ] = "static",
-    max_cards: Annotated[int, typer.Option(help="Most cards in the queue.")] = 50,
+    max_cards: Annotated[
+        int, typer.Option(help="Most cards in the queue.")
+    ] = DEFAULT_MAX_QUEUE_SIZE,
     json_output: Annotated[
         bool,
         typer.Option(
@@ -369,9 +372,6 @@ def queue(
     Uses due cards by default (optionally includes new cards), resolves
     prerequisites up to --depth, and writes the ordered result to
     the filtered deck 'Arete::Queue'.
-
-    By default, discovered prerequisites are included (no user-facing
-    weakness thresholds yet).
 
     When --deck is specified without --cross-deck, only cards in that deck
     are included (isolated set). Use --cross-deck to also pull in
@@ -420,10 +420,10 @@ def queue(
     except Exception as e:
         typer.secho(f"Error: {e}", fg="red", err=True)
         raise typer.Exit(1) from e
-    _print_queue_summary(result, algo, dry_run=dry_run)
+    _print_queue_summary(result)
 
 
-def _print_queue_summary(result, algo: QueueAlgo, *, dry_run: bool) -> None:
+def _print_queue_summary(result) -> None:
     """Render human-readable queue output and exit 1 if deck creation failed."""
     if result.due_count == 0:
         typer.secho("No cards found.", fg="yellow")
@@ -438,9 +438,9 @@ def _print_queue_summary(result, algo: QueueAlgo, *, dry_run: bool) -> None:
         )
 
     typer.echo(f"Due cards: {result.due_count} ({result.unmapped_count} without Arete IDs)")
-    typer.echo(f"Algorithm: {algo}")
+    typer.echo(f"Algorithm: {result.algo}")
     if result.prereq_count:
-        typer.echo(f"Weak prerequisites: {result.prereq_count}")
+        typer.echo(f"Prerequisites: {result.prereq_count}")
     typer.echo(f"Main queue: {result.main_count}")
     if result.missing_prereqs:
         typer.secho(f"Missing prereqs: {result.missing_prereqs}", fg="yellow")
@@ -452,12 +452,12 @@ def _print_queue_summary(result, algo: QueueAlgo, *, dry_run: bool) -> None:
     if result.cycles:
         typer.secho(f"Cycles detected: {len(result.cycles)}", fg="yellow")
 
-    if not dry_run and result.deck_created:
+    if not result.dry_run and result.deck_created:
         typer.secho(
             f"Created '{result.deck_name}' with {result.deck_card_count} cards.",
             fg="green",
         )
-    elif not dry_run and result.total_queued > 0 and not result.deck_created:
+    elif not result.dry_run and result.total_queued > 0 and not result.deck_created:
         typer.secho("Failed to create filtered deck.", fg="red", err=True)
         raise typer.Exit(1)
 

@@ -10,6 +10,7 @@ from pydantic_settings import (
 )
 
 from arete.application.utils.common import detect_anki_paths
+from arete.domain.constants import DEFAULT_ANKI_CONNECT_URL
 
 
 class VaultRootUnknown(ValueError):
@@ -75,7 +76,7 @@ class AppConfig(BaseSettings):
 
     # Execution Settings
     backend: Literal["auto", "direct", "ankiconnect"] = "auto"
-    anki_connect_url: str = "http://127.0.0.1:8765"
+    anki_connect_url: str = DEFAULT_ANKI_CONNECT_URL
     default_deck: str = "Default"
 
     # Flags

@@ -133,7 +133,6 @@ async def _run(
         return await run_pipeline(
             config,
             logger,
-            run_id,
             vault_service,
             parser,
             anki_bridge,

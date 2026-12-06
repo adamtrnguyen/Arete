@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator, Collection, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
-from arete.domain.constants import CHUNK_SIZE
+from arete.domain.constants import CHUNK_SIZE, DEFAULT_ANKI_CONNECT_URL
 from arete.domain.interfaces import AnkiBridge, NoteStoreSession
 from arete.domain.models import (
     AddonOutdated,
@@ -17,10 +17,7 @@ from arete.domain.models import (
     OutcomeUnknown,
 )
 from arete.domain.ownership import is_arete_id
-from arete.infrastructure.adapters.anki_connect_client import (
-    DEFAULT_ANKI_CONNECT_URL,
-    AnkiConnectClient,
-)
+from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient
 from arete.infrastructure.anki.search import search_term
 
 # Writes sent in one multi request. Every write resets Anki's UI on its main thread, so
@@ -352,10 +349,6 @@ class AnkiConnectAdapter(AnkiBridge):
         """Note reads and writes over AnkiConnect (`NoteStorePort`); nothing to open."""
         yield ConnectNoteSession(self.client, self.logger)
 
-    async def is_responsive(self) -> bool:
-        """Check if AnkiConnect is reachable and has the expected API version."""
-        return await self.client.is_responsive()
-
     async def _send_writes(self, writes: list[tuple[str, dict]], results: bool = False) -> list:
         """Delegate batched writes to the shared AnkiConnect client."""
         return await self.client.send_writes(writes, results=results)
@@ -489,9 +482,8 @@ class AnkiConnectAdapter(AnkiBridge):
         """
         cids_ordered: list[int] = []
         seen: set[int] = set()
-        CHUNK = 50
-        for start in range(0, len(arete_ids), CHUNK):
-            chunk = arete_ids[start : start + CHUNK]
+        for start in range(0, len(arete_ids), _WRITES_PER_REQUEST):
+            chunk = arete_ids[start : start + _WRITES_PER_REQUEST]
             replies = await self._send_writes(
                 [("findCards", {"query": search_term("tag", aid)}) for aid in chunk],
                 results=True,

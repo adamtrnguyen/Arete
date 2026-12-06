@@ -14,6 +14,13 @@ from typing import Any
 DEFAULT_RETENTION = 0.9
 
 
+def optional_float(value: Any) -> float | None:
+    """Coerce a real number to float, ignoring None, booleans, and non-numeric values."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
 def default_params() -> dict[str, Any]:
     """The params of a deck whose config could not be read."""
     return {"desired_retention": DEFAULT_RETENTION, "weights": [], "sm2_retention": 0.9}

@@ -20,7 +20,7 @@ from arete.application.utils.common import sanitize
 from arete.application.utils.logging import RunRecorder
 from arete.application.utils.media import FilenameIndex, transform_wikilinks_to_uri
 from arete.application.utils.text import card_content_hash
-from arete.domain.constants import CONSUMER_BATCH_SIZE
+from arete.domain.constants import ARETE_CARD_KEYS, CONSUMER_BATCH_SIZE
 from arete.domain.identity import first_field_key
 from arete.domain.interfaces import ContentCache, SyncBackend
 from arete.domain.models import AddonOutdated, UpdateItem, WorkItem
@@ -34,9 +34,8 @@ def _first_field_value(card: dict[str, Any], model: str) -> str:
         return sanitize(card.get("Front") or "")
     if mlow == "cloze":
         return sanitize(card.get("Text") or "")
-    _exclude = {"model", "deck", "tags", "id", "deps", "anki", "__line__"}
     for k, v in card.items():
-        if k not in _exclude:
+        if k not in ARETE_CARD_KEYS:
             return sanitize(v)
     return ""
 
@@ -99,13 +98,13 @@ def _collect_moved_source_lines(
     updates: list[UpdateItem],
     vault_service: VaultService,
     parser: MarkdownParser,
-) -> list[tuple[UpdateItem, int, str, int]]:
+) -> list[tuple[UpdateItem, int, str]]:
     """Cards in rewritten files whose `_obsidian_source` line shifted after write-back."""
     by_file: dict[Path, list[UpdateItem]] = {}
     for u in updates:
         if u.ok and u.note and u.source_file in written:
             by_file.setdefault(u.source_file, []).append(u)
-    moved: list[tuple[UpdateItem, int, str, int]] = []
+    moved: list[tuple[UpdateItem, int, str]] = []
     for path, ups in by_file.items():
         lines = vault_service.card_lines(path)
         for u in ups:
@@ -117,7 +116,7 @@ def _collect_moved_source_lines(
                 continue
             new = parser.source_field(path, line, u.note.arete_id or "")
             if new is not None and new != old:
-                moved.append((u, int(nid), new, line))
+                moved.append((u, int(nid), new))
     return moved
 
 
@@ -135,18 +134,17 @@ async def true_source_lines(
     if not moved:
         return set()
     errors = await note_sync.rewrite_fields(
-        [(nid, u.note.model, {"_obsidian_source": new}) for u, nid, new, _ in moved if u.note]
+        [(nid, u.note.model, {"_obsidian_source": new}) for u, nid, new in moved if u.note]
     )
     failed: set[Path] = set()
     rows: list[tuple[Path, int, str, str]] = []
-    for u, nid, new, line in moved:
+    for u, nid, new in moved:
         assert u.note is not None
         if errors.get(nid) is not None:
             logger.warning(f"[source] {u.source_file.name} #{u.source_index}: {errors[nid]}")
             failed.add(u.source_file)
             continue
         u.note.fields["_obsidian_source"] = new
-        u.note.start_line = line
         if u.note.content_hash:
             u.note.content_hash = card_content_hash(
                 u.note.model,
@@ -332,7 +330,6 @@ async def _drain_batch(work_q: asyncio.Queue[WorkItem | None]) -> list[WorkItem]
 
 async def _consume_batches(
     work_q: asyncio.Queue[WorkItem | None],
-    sync_semaphore: asyncio.Semaphore,
     updates_lock: asyncio.Lock,
     note_sync: Any,
     updates: list[UpdateItem],
@@ -346,8 +343,7 @@ async def _consume_batches(
     """Drain batches from `work_q`, sync through `note_sync`, and record outcomes."""
     while (batch := await _drain_batch(work_q)) is not None:
         try:
-            async with sync_semaphore:
-                batch_updates = await note_sync.sync_notes(batch)
+            batch_updates = await note_sync.sync_notes(batch)
             async with updates_lock:
                 _record_batch_updates(
                     batch_updates, updates, recorder, failed_files, cache, dry_run=dry_run
@@ -448,7 +444,6 @@ async def _run_sync_workers(
     updates: list[UpdateItem] = []
     updates_lock = asyncio.Lock()
     max_sync_concurrency = max(1, config.workers)
-    sync_semaphore = asyncio.Semaphore(max_sync_concurrency)
     prod_semaphore = asyncio.Semaphore(max_sync_concurrency)
 
     async def producer_file(md_file: Path, meta: dict[str, Any], is_fresh: bool) -> None:
@@ -473,7 +468,6 @@ async def _run_sync_workers(
         asyncio.create_task(
             _consume_batches(
                 work_q,
-                sync_semaphore,
                 updates_lock,
                 note_sync,
                 updates,
@@ -581,7 +575,6 @@ async def _run_prune_stage(
 async def run_pipeline(
     config: AppConfig,
     logger: logging.Logger,
-    run_id: str,
     vault_service: VaultService,
     parser: MarkdownParser,
     anki_bridge: SyncBackend,

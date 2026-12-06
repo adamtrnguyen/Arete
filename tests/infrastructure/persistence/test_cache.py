@@ -97,17 +97,17 @@ def test_card_hash_roundtrip(tmp_path):
     md_file = Path("/tmp/note.md")
 
     # Initial: should be None
-    assert cache.get_hash(md_file, 1) is None
+    assert cache.get_note(md_file, 1) is None
 
     # Set hash
     cache.set_notes([(md_file, 1, "abc123hash", "{}")])
 
     # Verify retrieval
-    assert cache.get_hash(md_file, 1) == "abc123hash"
+    assert cache.get_note(md_file, 1) == ("abc123hash", "{}")
 
     # Verify update
     cache.set_notes([(md_file, 1, "newhash", "{}")])
-    assert cache.get_hash(md_file, 1) == "newhash"
+    assert cache.get_note(md_file, 1) == ("newhash", "{}")
 
 
 def test_persistence(tmp_path):
@@ -119,7 +119,7 @@ def test_persistence(tmp_path):
 
     # Reopen
     cache2 = ContentCache(db_path=db_path)
-    assert cache2.get_hash(Path("f1"), 1) == "h1"
+    assert cache2.get_note(Path("f1"), 1) == ("h1", "{}")
 
 
 def test_close_releases_the_database(tmp_path):
@@ -127,16 +127,16 @@ def test_close_releases_the_database(tmp_path):
     cache = ContentCache(db_path=tmp_path / "c.db")
     cache.close()
     with pytest.raises(sqlite3.ProgrammingError):
-        cache.get_hash(Path("a.md"), 1)
+        cache.get_note(Path("a.md"), 1)
     (tmp_path / "c.db").unlink()
 
 
 def test_opened_cache_closes_when_the_block_ends(tmp_path):
 
     with opened_cache(tmp_path / "c.db") as cache:
-        assert cache.get_hash(Path("a.md"), 1) is None
+        assert cache.get_note(Path("a.md"), 1) is None
     with pytest.raises(sqlite3.ProgrammingError):
-        cache.get_hash(Path("a.md"), 1)
+        cache.get_note(Path("a.md"), 1)
 
 
 def test_a_windows_path_is_keyed_with_forward_slashes(tmp_path):
@@ -168,7 +168,7 @@ def test_corrupt_cache_db_is_auto_rebuilt_with_wal_mode(tmp_path):
         (mode,) = cache._conn.execute("PRAGMA journal_mode").fetchone()
         assert mode.lower() == "wal"
         cache.set_notes([(Path("/v/a.md"), 1, "h1", "{}")])
-        assert cache.get_hash(Path("/v/a.md"), 1) == "h1"
+        assert cache.get_note(Path("/v/a.md"), 1) == ("h1", "{}")
     finally:
         cache.close()
 

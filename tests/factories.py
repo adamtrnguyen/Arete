@@ -104,7 +104,6 @@ def anki_note(
         deck=deck,
         fields={"Front": front, "Back": back},
         tags=list(tags) if tags else [],
-        start_line=1,
         source_file=source_file or Path("Concept.md"),
         source_index=source_index,
         nid=nid,

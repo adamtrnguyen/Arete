@@ -12,6 +12,7 @@ CONSUMER_BATCH_SIZE = 50
 RENDER_VERSION = 1
 
 # ---------- AnkiConnect / HTTP ----------
+DEFAULT_ANKI_CONNECT_URL = "http://127.0.0.1:8765"
 REQUEST_TIMEOUT = 30.0
 RESPONSIVENESS_TIMEOUT = 2.0
 CHUNK_SIZE = 500
@@ -34,6 +35,8 @@ DEFAULT_MAX_QUEUE_SIZE = 50
 MEDIA_DIR_NAMES = ["attachments", "attach", "assets", ".assets", "images", "img", "media"]
 
 # ---------- Card Schema ----------
+# Frontmatter keys owned by Arete rather than Anki note fields.
+ARETE_CARD_KEYS = frozenset({"model", "deck", "tags", "id", "deps", "anki", "__line__"})
 PRIMARY_FIELD_NAMES = {
     "Front",
     "Text",

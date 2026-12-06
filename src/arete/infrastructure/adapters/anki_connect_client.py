@@ -17,10 +17,13 @@ from typing import Any
 
 import httpx
 
-from arete.domain.constants import REQUEST_TIMEOUT, RESPONSIVENESS_TIMEOUT, SYNC_CONCURRENCY
+from arete.domain.constants import (
+    DEFAULT_ANKI_CONNECT_URL,
+    REQUEST_TIMEOUT,
+    RESPONSIVENESS_TIMEOUT,
+    SYNC_CONCURRENCY,
+)
 from arete.domain.models import OutcomeUnknown
-
-DEFAULT_ANKI_CONNECT_URL = "http://127.0.0.1:8765"
 
 # Whether an action may be sent again after a timeout or dropped connection (when Anki
 # may already have applied it). Anything absent defaults to False; `multi` takes

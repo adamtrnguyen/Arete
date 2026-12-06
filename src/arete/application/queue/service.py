@@ -20,7 +20,11 @@ from arete.application.queue.builder import (
     build_simple_queue,
 )
 from arete.application.queue.graph_resolver import build_graph, topological_sort, vault_relative
-from arete.domain.constants import DEFAULT_QUEUE_DECK
+from arete.domain.constants import (
+    DEFAULT_MAX_QUEUE_SIZE,
+    DEFAULT_PREREQ_DEPTH,
+    DEFAULT_QUEUE_DECK,
+)
 from arete.domain.graph import DependencyGraph
 from arete.domain.interfaces import QueuePort
 
@@ -125,8 +129,8 @@ async def build_study_queue(
     vault_root: Path,
     *,
     deck: str | None = None,
-    depth: int = 2,
-    max_cards: int = 50,
+    depth: int = DEFAULT_PREREQ_DEPTH,
+    max_cards: int = DEFAULT_MAX_QUEUE_SIZE,
     include_new: bool = False,
     cross_deck: bool = False,
     algo: QueueAlgo = "static",

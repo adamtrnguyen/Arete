@@ -60,20 +60,6 @@ def _add_note(
     return int(note.id), [int(c) for c in note.card_ids()]
 
 
-class _NullCollectionRepo:
-    """Typed fake simulating an AnkiRepository whose collection did not open."""
-
-    def __init__(self, _base: Path | None = None):
-        """Initialize with `col = None`."""
-        self.col = None
-
-    def __enter__(self) -> _NullCollectionRepo:
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        return None
-
-
 class _FailingSchedRepo:
     """Typed fake whose scheduler raises on suspend/unsuspend."""
 
@@ -88,6 +74,9 @@ class _FailingSchedRepo:
                 raise RuntimeError("Sched Error")
 
         self.col = SimpleNamespace(sched=_Sched())
+
+    def require_col(self):
+        return self.col
 
     def __enter__(self) -> _FailingSchedRepo:
         return self
@@ -366,6 +355,9 @@ async def test_get_card_ids_for_arete_ids_dedupes_without_rescanning(adapter: An
         def __init__(self, _base=None):
             self.col = SimpleNamespace(find_cards=lambda _query: [next(it)])
 
+        def require_col(self):
+            return self.col
+
         def __enter__(self):
             return self
 
@@ -382,12 +374,6 @@ async def test_get_card_ids_for_arete_ids_dedupes_without_rescanning(adapter: An
 # ---------------------------------------------------------------------------
 # create_topo_deck
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_create_topo_deck_no_collection(adapter: AnkiDirectAdapter):
-    with patch("arete.infrastructure.adapters.anki_direct.AnkiRepository", _NullCollectionRepo):
-        assert await adapter.create_topo_deck("Queue", [1, 2, 3]) is False
 
 
 @pytest.mark.asyncio
@@ -555,49 +541,3 @@ async def test_gui_browse_windows(adapter: AnkiDirectAdapter):
     assert res is True
     mock_probe.assert_awaited_once_with("guiBrowse", timeout=0.5, query="query")
     mock_start.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# no-collection defensive fallback
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "method,args,expected",
-    [
-        ("get_deck_names", [], []),
-        ("get_filtered_deck_names", [], set()),
-        ("get_due_cards", [], []),
-        ("get_notes_in_deck", ["D"], set()),
-        ("get_note_tags", [[1]], {}),
-        ("delete_notes", [[1]], False),
-        ("delete_decks", [["D"]], False),
-        ("get_model_styling", ["Basic"], ""),
-        ("get_model_templates", ["Basic"], {}),
-        ("unsuspend_cards", [[1]], False),
-        ("suspend_cards", [[1]], False),
-        ("get_card_ids_for_arete_ids", [["arete_1"]], []),
-    ],
-    ids=[
-        "get_deck_names",
-        "get_filtered_deck_names",
-        "get_due_cards",
-        "get_notes_in_deck",
-        "get_note_tags",
-        "delete_notes",
-        "delete_decks",
-        "get_model_styling",
-        "get_model_templates",
-        "unsuspend_cards",
-        "suspend_cards",
-        "get_card_ids_for_arete_ids",
-    ],
-)
-async def test_no_collection_fallback(
-    adapter: AnkiDirectAdapter, method: str, args: list, expected: object
-):
-    """Parametrized: each method returns its safe default when col is None."""
-    with patch("arete.infrastructure.adapters.anki_direct.AnkiRepository", _NullCollectionRepo):
-        result = await getattr(adapter, method)(*args)
-    assert result == expected

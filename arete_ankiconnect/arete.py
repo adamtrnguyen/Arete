@@ -59,12 +59,11 @@ def _require_obsidian_source(
     return source
 
 
-def open_obsidian_uri(vault: str, file_path: str, card_idx: int = 1, arete_id: str = "") -> bool:
+def open_obsidian_uri(vault: str, file_path: str, arete_id: str = "") -> bool:
     """Open the note (and card when `arete_id` is known) via Arete's `obsidian://arete` handler.
 
     Returns True on success, False on failure.
     """
-    _ = card_idx
     params = {"vault": vault, "file": file_path}
     if arete_id:
         params["card"] = arete_id
@@ -89,8 +88,8 @@ def open_current_card_in_obsidian():
     if not source:
         return
 
-    vault, file_path, card_idx, arete_id = source
-    if open_obsidian_uri(vault, file_path, card_idx, arete_id):
+    vault, file_path, _card_idx, arete_id = source
+    if open_obsidian_uri(vault, file_path, arete_id):
         tooltip(f"Opening in Obsidian: {file_path}")
 
 
@@ -252,7 +251,7 @@ def setup_reviewer_shortcut():
     report_action.triggered.connect(report_current_card)
     mw.form.menuTools.addAction(report_action)
 
-    def on_state_change(new_state, old_state):
+    def on_state_change(new_state, _old_state):
         copy_action.setEnabled(new_state == "review")
 
     gui_hooks.state_did_change.append(on_state_change)
@@ -287,8 +286,8 @@ def open_selected_notes_in_obsidian(browser: Browser):
     if not source:
         return
 
-    vault, file_path, card_idx, arete_id = source
-    if open_obsidian_uri(vault, file_path, card_idx, arete_id):
+    vault, file_path, _card_idx, arete_id = source
+    if open_obsidian_uri(vault, file_path, arete_id):
         tooltip(f"Opening in Obsidian: {file_path}")
 
     # If multiple selected, notify user

@@ -27,7 +27,7 @@ def test_parser_adds_obsidian_source(tmp_path):
     }
 
     mock_cache = MagicMock()
-    mock_cache.get_hash.return_value = None
+    mock_cache.get_note.return_value = None
 
     notes, skipped, inventory = parser.parse_file(md_file, meta, mock_cache)
 
@@ -65,7 +65,7 @@ def test_parser_extracts_correct_line_number(tmp_path):
     meta, _ = parse_frontmatter(content)
 
     mock_cache = MagicMock()
-    mock_cache.get_hash.return_value = None
+    mock_cache.get_note.return_value = None
 
     notes, _, _ = parser.parse_file(md_file, meta, mock_cache)
 
@@ -73,7 +73,6 @@ def test_parser_extracts_correct_line_number(tmp_path):
     # The card starts at the '- model: Basic' line, which is line 5
     expected_source = "Vault|test.md|5|"
     assert notes[0].fields["_obsidian_source"] == expected_source
-    assert notes[0].start_line == 5
 
 
 def test_parser_ignores_cache_when_forced(tmp_path):
@@ -145,7 +144,7 @@ def test_parser_uses_posix_paths_for_relative_source(tmp_path):
     meta, _ = parse_frontmatter(content)
 
     mock_cache = MagicMock()
-    mock_cache.get_hash.return_value = None
+    mock_cache.get_note.return_value = None
 
     notes, _, _ = parser.parse_file(md_file, meta, mock_cache)
 
@@ -175,7 +174,7 @@ def test_parser_handles_file_outside_vault_root(tmp_path):
     meta = {"deck": "D", "cards": [{"model": "Basic", "Front": "Q", "Back": "A", "__line__": 1}]}
 
     mock_cache = MagicMock()
-    mock_cache.get_hash.return_value = None
+    mock_cache.get_note.return_value = None
 
     notes, _, _ = parser.parse_file(outside_file, meta, mock_cache)
 

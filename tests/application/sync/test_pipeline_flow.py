@@ -30,7 +30,6 @@ def mock_components():
         deck="Default",
         fields={"Front": "Q", "Back": "A"},
         tags=[],
-        start_line=1,
         source_file=Path("/vault/test.md"),
         source_index=1,
     )
@@ -67,7 +66,6 @@ async def test_run_pipeline_success(mock_components, tmp_path):
     stats = await run_pipeline(
         config=config,
         logger=logger,
-        run_id="test_run",
         vault_service=vault,
         parser=parser,
         anki_bridge=bridge,
@@ -92,7 +90,6 @@ async def test_run_pipeline_no_files(mock_components, tmp_path):
     stats = await run_pipeline(
         config,
         logger,
-        "run",
         vault,
         parser,
         bridge,
@@ -117,7 +114,6 @@ async def test_run_pipeline_dry_run_never_writes(mock_components, tmp_path):
     stats = await run_pipeline(
         config,
         logger,
-        "run",
         vault,
         parser,
         bridge,
@@ -148,7 +144,6 @@ async def test_run_pipeline_refreshes_hot_cache_with_nid(mock_components, tmp_pa
     await run_pipeline(
         config,
         logger,
-        "run",
         vault,
         parser,
         bridge,
@@ -177,7 +172,6 @@ async def test_run_pipeline_consumer_error(mock_components, tmp_path):
     stats = await run_pipeline(
         config,
         logger,
-        "run",
         vault,
         parser,
         bridge,
@@ -215,7 +209,6 @@ async def test_run_pipeline_partial_sync_failure(mock_components, tmp_path):
     stats = await run_pipeline(
         config,
         logger,
-        "run",
         vault,
         parser,
         bridge,

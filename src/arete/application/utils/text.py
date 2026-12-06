@@ -9,7 +9,7 @@ import yaml.constructor
 import yaml.error
 import yaml.scanner
 
-from .common import sanitize
+from arete.application.utils.common import sanitize
 
 # ---------- YAML dumper that preserves multiline strings & math ----------
 

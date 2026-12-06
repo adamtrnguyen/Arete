@@ -17,7 +17,6 @@ class AnkiNote:
         deck: The destination deck name (supporting nested '::' syntax).
         fields: Mapping of Anki field names to HTML content (pre-rendered by Parser).
         tags: List of tags to associate with the note.
-        start_line: First line of the card in the source Markdown.
         source_file: Path to the original Markdown file.
         source_index: 1-based index of this card within the source file.
         nid: Existing Note ID from Obsidian frontmatter (if any).
@@ -33,7 +32,6 @@ class AnkiNote:
     deck: str
     fields: dict[str, str]
     tags: list[str]
-    start_line: int
 
     source_file: Path
     source_index: int
@@ -44,8 +42,6 @@ class AnkiNote:
     content_hash: str | None = None
     arete_id: str | None = None
     render_key: str | None = None
-    # The vault card is as it was at the last sync; for reporting only, never stored.
-    unchanged: bool = False
 
     def to_dict(self) -> dict:
         """The note as the content cache stores it."""
@@ -53,7 +49,6 @@ class AnkiNote:
 
         d = asdict(self)
         d["source_file"] = str(self.source_file)
-        d.pop("unchanged")
         return d
 
     @classmethod
@@ -61,7 +56,7 @@ class AnkiNote:
         """A cached note; keys this class does not hold (an older entry's) are ignored."""
         from dataclasses import fields
 
-        known = {f.name for f in fields(cls)} - {"unchanged"}
+        known = {f.name for f in fields(cls)}
         d = {k: v for k, v in d.items() if k in known}
         d["source_file"] = Path(d["source_file"])
         return cls(**d)

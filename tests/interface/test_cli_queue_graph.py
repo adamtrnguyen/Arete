@@ -97,7 +97,7 @@ def test_queue_builds_the_deck_with_prerequisites_first(monkeypatch, vault):
     out = result.stdout
     assert "Due cards: 1 (0 without Arete IDs)" in out
     assert "Algorithm: static" in out
-    assert "Weak prerequisites: 1" in out
+    assert "Prerequisites: 1" in out
     assert "Main queue: 1" in out
     assert "Created 'Arete::Queue' with 2 cards." in out
     assert bridge.resolved == [["arete_A", "arete_B"]]
@@ -151,12 +151,12 @@ def test_queue_deck_filter_is_isolated_unless_cross_deck(monkeypatch, vault):
     isolated = _use(monkeypatch, FakeBridge(1, ["arete_B"]))
     result = runner.invoke(app, ["queue", str(vault), "--deck", "Math"])
     assert isolated.due_args == [("Math", False)]
-    assert "Weak prerequisites" not in result.stdout
+    assert "Prerequisites" not in result.stdout
     assert "Created 'Arete::Queue' with 1 cards." in result.stdout
 
     crossing = _use(monkeypatch, FakeBridge(1, ["arete_B"]))
     result = runner.invoke(app, ["queue", str(vault), "--deck", "Math", "--cross-deck"])
-    assert "Weak prerequisites: 1" in result.stdout
+    assert "Prerequisites: 1" in result.stdout
     assert "Created 'Arete::Queue' with 2 cards." in result.stdout
     assert crossing.created[0][1] == [100, 101]
 

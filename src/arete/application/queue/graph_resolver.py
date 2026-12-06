@@ -76,7 +76,6 @@ class GraphHealthResult:
     cycles: list[list[CycleEntry]]
     isolated_nodes: list[IsolatedEntry]
     unresolved_refs: list[UnresolvedEntry]
-    deck_filter: str | None = None
     skipped_files: list[str] = field(default_factory=list)  # "path: error"
     duplicate_ids: list[DuplicateIdEntry] = field(default_factory=list)
 
@@ -84,9 +83,7 @@ class GraphHealthResult:
 logger = logging.getLogger(__name__)
 
 
-def _parse_graph_file(
-    md_path: Path, graph: DependencyGraph
-) -> tuple[dict[str, Any], list[Any]] | None:
+def _parse_graph_file(md_path: Path, graph: DependencyGraph) -> list[Any] | None:
     """Read and validate frontmatter for one markdown file; record parse failures on `graph`."""
     try:
         text = md_path.read_text(encoding="utf-8")
@@ -105,7 +102,7 @@ def _parse_graph_file(
     if not meta or meta.get("arete") is not True:
         return None
     cards = meta.get("cards", [])
-    return (meta, cards) if isinstance(cards, list) else None
+    return cards if isinstance(cards, list) else None
 
 
 def _index_card_entry(
@@ -187,17 +184,15 @@ def build_graph(vault_root: Path) -> DependencyGraph:
     first_by_key: dict[str, str] = {}
 
     for md_path in iter_markdown_files(vault_root):
-        parsed = _parse_graph_file(md_path, graph)
-        if parsed is None:
+        cards = _parse_graph_file(md_path, graph)
+        if cards is None:
             continue
-        meta, cards = parsed
         fkey = str(md_path)
         file_cards.setdefault(fkey, [])
         by_basename.setdefault(normalize_filename(md_path.stem), []).append(fkey)
         rel_path = md_path.relative_to(vault_root)
         rel = md_path.stem if rel_path == Path(".") else rel_path.with_suffix("").as_posix()
         by_relpath[normalize_filename(rel)] = fkey
-        graph.card_decks[fkey] = _card_decks(meta, cards)
         for card in cards:
             _index_card_entry(
                 card, md_path, fkey, graph, first_by_key, file_cards, card_file, pending_deps
@@ -402,66 +397,6 @@ def _component_depths(g: nx.DiGraph) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
-def _collect_deck_card_ids(graph: DependencyGraph, deck: str) -> set[str]:
-    """Card IDs belonging to `deck` or any of its subdecks."""
-    keep_ids: set[str] = set()
-    for fpath in sorted({node.file_path for node in graph.nodes.values()}):
-        try:
-            entries = graph.card_decks.get(fpath)
-            if entries is None:
-                text = Path(fpath).read_text(encoding="utf-8")
-                meta, _ = parse_frontmatter(text)
-                entries = _card_decks(meta, (meta or {}).get("cards", []))
-            for cid, effective in entries:
-                if cid in graph.nodes and _in_deck(effective, deck):
-                    keep_ids.add(cid)
-        except Exception as e:
-            logger.warning(f"[deck-filter] skipping {fpath}: {e}")
-    return keep_ids
-
-
-def filter_graph_by_deck(graph: DependencyGraph, deck: str) -> DependencyGraph:
-    """A new graph holding only the cards in `deck` or one of its subdecks.
-
-    A card's deck is its own ``deck:`` when set, else the file's -- the rule sync uses.
-    It matches when it is ``deck`` or ``deck::...``, as Anki's ``deck:`` search does.
-    Edges and unresolved refs are carried over for matching nodes.
-    """
-    keep_ids = _collect_deck_card_ids(graph, deck)
-    filtered = DependencyGraph()
-    for cid in keep_ids:
-        filtered.add_node(graph.nodes[cid])
-    for cid in keep_ids:
-        for prereq in graph.get_prerequisites(cid):
-            if prereq in keep_ids:
-                filtered.add_requires(cid, prereq)
-        for rel in graph.get_related(cid):
-            if rel in keep_ids:
-                filtered.add_related(cid, rel)
-        for ref in graph.unresolved_refs.get(cid, []):
-            filtered.add_unresolved(cid, ref)
-    return filtered
-
-
-def _card_decks(meta: Any, cards: Any, default_deck: str = "Default") -> list[tuple[Any, str]]:
-    """(card id, effective deck) for each card mapping: card deck, else file deck, else Default."""
-    file_deck = sanitize((meta or {}).get("deck") or "")
-    return [
-        (
-            sanitize(card.get("id", "")).strip() or None,
-            sanitize(card.get("deck") or file_deck) or default_deck,
-        )
-        for card in cards
-        if isinstance(card, dict)
-    ]
-
-
-def _in_deck(card_deck: str, deck: str) -> bool:
-    c_folded = card_deck.casefold()
-    d_folded = deck.casefold()
-    return c_folded == d_folded or c_folded.startswith(d_folded + "::")
-
-
 def vault_relative(path: str, vault_root: PurePath) -> str:
     """`path` as the vault-relative string, with `/`, that every output names a note by.
 
@@ -477,28 +412,16 @@ def vault_relative(path: str, vault_root: PurePath) -> str:
         return path
 
 
-def check_graph_health(
-    vault_root: Path,
-    deck_filter: str | None = None,
-) -> GraphHealthResult:
-    """Build the vault graph and report cycles, isolated cards, unresolved refs and counts.
-
-    `deck_filter` restricts the report to that deck and its subdecks.
-    """
-    full = build_graph(vault_root)
+def check_graph_health(vault_root: Path) -> GraphHealthResult:
+    """Build the vault graph and report cycles, isolated cards, unresolved refs and counts."""
+    graph = build_graph(vault_root)
 
     def rel(path: str) -> str:
         return vault_relative(path, vault_root)
 
-    skipped = [f"{rel(path)}: {err}" for path, err in full.skipped_files]
-
-    graph = filter_graph_by_deck(full, deck_filter) if deck_filter else full
-    scope = set(graph.nodes)
-
-    # Analyse the full graph and report only what touches the chosen deck: on the
-    # filtered graph a card whose prerequisite sits in another deck looks isolated.
-    cycles_raw = [c for c in detect_cycles(full) if scope & set(c)]
-    isolated_ids = [cid for cid in find_isolated_nodes(full) if cid in scope]
+    skipped = [f"{rel(path)}: {err}" for path, err in graph.skipped_files]
+    cycles_raw = detect_cycles(graph)
+    isolated_ids = find_isolated_nodes(graph)
     components = find_connected_components(graph)
 
     # Enrich cycles with titles/files
@@ -508,8 +431,8 @@ def check_graph_health(
             [
                 CycleEntry(
                     card_id=cid,
-                    title=full.nodes[cid].title if cid in full.nodes else cid,
-                    file=rel(full.nodes[cid].file_path) if cid in full.nodes else "unknown",
+                    title=graph.nodes[cid].title if cid in graph.nodes else cid,
+                    file=rel(graph.nodes[cid].file_path) if cid in graph.nodes else "unknown",
                 )
                 for cid in cycle
             ]
@@ -546,8 +469,7 @@ def check_graph_health(
 
     duplicates = [
         DuplicateIdEntry(card_id=cid, files=[rel(f) for f in files])
-        for cid, files in sorted(full.duplicate_ids.items())
-        if cid in scope or not deck_filter
+        for cid, files in sorted(graph.duplicate_ids.items())
     ]
     ok = len(cycles_raw) == 0 and len(unresolved_entries) == 0 and not skipped and not duplicates
 
@@ -560,7 +482,6 @@ def check_graph_health(
         cycles=enriched_cycles,
         isolated_nodes=isolated_entries,
         unresolved_refs=unresolved_entries,
-        deck_filter=deck_filter,
         skipped_files=skipped,
         duplicate_ids=duplicates,
     )

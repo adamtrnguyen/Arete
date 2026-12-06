@@ -289,8 +289,6 @@ class AnkiConnect(
 # Entry
 #
 
-# when run inside Anki, `__name__` would be either numeric,
-# or, if installed via `link.sh`, `AnkiConnectDev`
 if __name__ != "__main__":
     try:
         Edit.register_with_anki()

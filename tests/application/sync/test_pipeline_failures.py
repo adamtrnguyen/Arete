@@ -32,7 +32,6 @@ async def test_pipeline_producer_error(config):
     stats = await run_pipeline(
         config,
         logger,
-        "runid",
         vault,
         parser,
         bridge,
@@ -60,7 +59,6 @@ async def test_pipeline_consumer_error(config):
         deck="Default",
         fields={"Front": "F", "Back": "B"},
         tags=[],
-        start_line=1,
         source_file=Path("/v/test.md"),
         source_index=1,
         content_hash="h1",
@@ -74,7 +72,6 @@ async def test_pipeline_consumer_error(config):
     stats = await run_pipeline(
         config,
         logger,
-        "runid",
         vault,
         parser,
         bridge,
@@ -111,7 +108,7 @@ async def test_pipeline_records_unreadable_files_as_errors_and_runs_prune_at_zer
     bridge = AsyncMock()
     logger = MagicMock()
 
-    stats = await run_pipeline(cfg, logger, "r1", vs, parser, bridge, cache)
+    stats = await run_pipeline(cfg, logger, vs, parser, bridge, cache)
     assert stats.total_errors == 1
 
     # With --prune on an unreadable-only vault, prune must be refused rather than skipped (None).
@@ -121,13 +118,13 @@ async def test_pipeline_records_unreadable_files_as_errors_and_runs_prune_at_zer
         root_input=vault_dir,
         prune=True,
     )
-    stats_refused = await run_pipeline(cfg_prune, logger, "r2", vs, parser, bridge, cache)
+    stats_refused = await run_pipeline(cfg_prune, logger, vs, parser, bridge, cache)
     assert stats_refused.prune is not None and stats_refused.prune.status == "refused"
 
     # When the last Arete file is removed cleanly, 0 compatible files still plans/runs prune.
     (vault_dir / "broken.md").unlink()
     bridge.get_deck_names = AsyncMock(return_value=["Default"])
-    stats_clean = await run_pipeline(cfg_prune, logger, "r3", vs, parser, bridge, cache)
+    stats_clean = await run_pipeline(cfg_prune, logger, vs, parser, bridge, cache)
     assert stats_clean.total_errors == 0
     assert stats_clean.prune is not None and stats_clean.prune.status == "clean"
     cache.close()
@@ -153,7 +150,6 @@ async def test_pipeline_propagates_addon_outdated_from_consumer(config):
         deck="Default",
         fields={"Front": "F", "Back": "B"},
         tags=[],
-        start_line=1,
         source_file=Path("/v/test.md"),
         source_index=1,
         content_hash="h1",
@@ -165,7 +161,6 @@ async def test_pipeline_propagates_addon_outdated_from_consumer(config):
         await run_pipeline(
             config,
             logger,
-            "runid",
             vault,
             parser,
             bridge,
@@ -194,7 +189,6 @@ async def test_pipeline_cancellation_drains_workers_before_unwinding(config):
         deck="Default",
         fields={"Front": "F", "Back": "B"},
         tags=[],
-        start_line=1,
         source_file=Path("/v/test.md"),
         source_index=1,
         content_hash="h1",
@@ -219,7 +213,6 @@ async def test_pipeline_cancellation_drains_workers_before_unwinding(config):
         run_pipeline(
             config,
             logger,
-            "runid",
             vault,
             parser,
             bridge,
@@ -265,7 +258,6 @@ async def test_pipeline_addon_outdated_does_not_deadlock_on_full_sentinel_queue(
             deck="Default",
             fields={"Front": f"F{i}", "Back": f"B{i}"},
             tags=[],
-            start_line=i,
             source_file=Path("/v/test.md"),
             source_index=i,
             content_hash=f"h{i}",
@@ -286,7 +278,6 @@ async def test_pipeline_addon_outdated_does_not_deadlock_on_full_sentinel_queue(
             run_pipeline(
                 cfg,
                 logger,
-                "runid",
                 vault,
                 parser,
                 bridge,
@@ -330,7 +321,6 @@ async def test_pipeline_addon_outdated_cancels_blocked_producer_and_sibling_cons
             deck="Default",
             fields={"Front": f"F{i}", "Back": f"B{i}"},
             tags=[],
-            start_line=i,
             source_file=Path("/v/test.md"),
             source_index=i,
             content_hash=f"h{i}",
@@ -362,7 +352,6 @@ async def test_pipeline_addon_outdated_cancels_blocked_producer_and_sibling_cons
             run_pipeline(
                 cfg,
                 logger,
-                "runid",
                 vault,
                 parser,
                 bridge,

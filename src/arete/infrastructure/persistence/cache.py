@@ -103,14 +103,6 @@ class ContentCache(ContentCachePort):
             self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             self._conn.commit()
 
-    def get_hash(self, md_path: Path, card_index: int) -> str | None:
-        with self._lock:
-            cur = self._conn.execute(
-                "SELECT hash FROM cards WHERE path = ? AND idx = ?", (_key(md_path), card_index)
-            )
-            row = cur.fetchone()
-            return row[0] if row else None
-
     def get_note(self, md_path: Path, card_index: int) -> tuple[str, str | None] | None:
         with self._lock:
             cur = self._conn.execute(

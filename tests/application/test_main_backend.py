@@ -40,7 +40,7 @@ async def test_backend_selection_ankiconnect(
 
     mock_is_responsive.assert_called()
     call_args = mock_run_pipeline.call_args.args
-    assert isinstance(call_args[5], AnkiConnectAdapter)
+    assert isinstance(call_args[4], AnkiConnectAdapter)
 
 
 @pytest.mark.asyncio
@@ -63,7 +63,7 @@ async def test_backend_selection_direct_fallback(
 
     mock_is_responsive.assert_called()
     call_args = mock_run_pipeline.call_args.args
-    assert isinstance(call_args[5], AnkiDirectAdapter)
+    assert isinstance(call_args[4], AnkiDirectAdapter)
 
 
 @pytest.mark.asyncio
@@ -94,13 +94,13 @@ async def test_backend_manual_ankiconnect_and_fallback(
     # 1. Force AnkiConnect
     sync_cfg.backend = "ankiconnect"
     await run_sync_logic(sync_cfg)
-    assert mock_run_pipeline.call_args_list[0].args[5] is mock_ac_instance
+    assert mock_run_pipeline.call_args_list[0].args[4] is mock_ac_instance
 
     # 2. Auto fallback when AnkiConnect is unresponsive
     mock_client.is_responsive = AsyncMock(return_value=False)
     sync_cfg.backend = "auto"
     await run_sync_logic(sync_cfg)
-    assert isinstance(mock_run_pipeline.call_args_list[1].args[5], AnkiDirectAdapter)
+    assert isinstance(mock_run_pipeline.call_args_list[1].args[4], AnkiDirectAdapter)
 
 
 @pytest.mark.asyncio
@@ -115,4 +115,4 @@ async def test_backend_manual_direct(mock_setup_logging, mock_run_pipeline, sync
     await run_sync_logic(sync_cfg)
 
     call_args = mock_run_pipeline.call_args.args
-    assert isinstance(call_args[5], AnkiDirectAdapter)
+    assert isinstance(call_args[4], AnkiDirectAdapter)

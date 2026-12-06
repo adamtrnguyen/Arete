@@ -184,13 +184,13 @@ def test_opened_vault_service_clear_cache(tmp_path):
     db = tmp_path / "c.db"
     seeded = ContentCache(db_path=db)
     seeded.set_notes([(Path("/v/a.md"), 1, "h1", "{}")])
-    assert seeded.get_hash(Path("/v/a.md"), 1) == "h1"
+    assert seeded.get_note(Path("/v/a.md"), 1) == ("h1", "{}")
     seeded.close()
 
     config = _make_config(vault_root=tmp_path, clear_cache=True, force=False, cache_db=str(db))
     with opened_vault_service(config) as vs:
         assert vs.ignore_cache is False
-        assert vs.cache.get_hash(Path("/v/a.md"), 1) is None  # wiped
+        assert vs.cache.get_note(Path("/v/a.md"), 1) is None  # wiped
 
     config = _make_config(vault_root=tmp_path, clear_cache=False, force=True, cache_db=str(db))
     with opened_vault_service(config) as vs:
@@ -208,7 +208,7 @@ def test_opened_vault_service_uses_root_input_and_closes_cache(tmp_path):
         assert vs.root == single
         cache = vs.cache
     with pytest.raises(sqlite3.ProgrammingError):
-        cache.get_hash(single, 1)
+        cache.get_note(single, 1)
 
 
 @pytest.mark.asyncio

@@ -128,24 +128,13 @@ class GuiActions:
         if not (actions is None or isinstance(actions, list)):
             raise Exception("actions has invalid value")
 
-        cls = type(self)
         scopes2 = []
         result = {"scopes": scopes2}
 
         if "actions" in scopes:
-            if actions is None:
-                actions = dir(cls)
-
-            methodNames = []
-            for methodName in actions:
-                if not isinstance(methodName, str):
-                    continue
-                method = getattr(cls, methodName, None)
-                if method is not None and getattr(method, "api", False):
-                    methodNames.append(methodName)
-
+            candidates = sorted(self.actions) if actions is None else actions
             scopes2.append("actions")
-            result["actions"] = methodNames
+            result["actions"] = [m for m in candidates if isinstance(m, str) and m in self.actions]
 
         return result
 
@@ -297,7 +286,7 @@ class GuiActions:
         reviewer = self.reviewer()
         if reviewer.state != "answer":
             return False
-        if ease <= 0 or ease > self.scheduler().answerButtons(reviewer.card):
+        if ease <= 0 or ease > len(reviewer._answerButtonList()):
             return False
 
         reviewer._answerCard(ease)
@@ -311,13 +300,12 @@ class GuiActions:
     @util.api()
     def guiDeckOverview(self, name):
         collection = self.collection()
-        if collection is not None:
-            deck = collection.decks.by_name(name)
-            if deck is not None:
-                collection.decks.select(deck["id"])
-                self.window().onOverview()
-                return True
-        return False
+        deck = collection.decks.by_name(name)
+        if deck is None:
+            return False
+        collection.decks.select(deck["id"])
+        self.window().onOverview()
+        return True
 
     @util.api()
     def guiDeckBrowser(self):

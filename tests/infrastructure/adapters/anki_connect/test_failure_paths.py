@@ -41,7 +41,6 @@ def _item(
         deck="D",
         fields={"Front": front, "Back": back, "_obsidian_source": "v|f.md|1|x"},
         tags=[ID] if tags is None else tags,
-        start_line=1,
         nid=str(nid) if nid else None,
         source_file=Path("f.md"),
         source_index=index,

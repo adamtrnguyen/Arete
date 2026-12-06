@@ -3,11 +3,12 @@
 Implements StatsRepository by querying the Anki collection directly.
 """
 
+import json
 import logging
 from pathlib import Path
 from typing import Any, cast
 
-from arete.domain.constants import FSRS_DIFFICULTY_SCALE
+from arete.domain.constants import CHUNK_SIZE, FSRS_DIFFICULTY_SCALE
 from arete.domain.stats.models import (
     CardStatsAggregate,
     FsrsMemoryState,
@@ -15,17 +16,14 @@ from arete.domain.stats.models import (
     revlog_interval_days,
 )
 from arete.domain.stats.ports import StatsRepository
-from arete.infrastructure.adapters.stats.deck_config import deck_params, default_params
+from arete.infrastructure.adapters.stats.deck_config import (
+    deck_params,
+    default_params,
+    optional_float,
+)
 from arete.infrastructure.anki.repository import AnkiRepository
 
 logger = logging.getLogger(__name__)
-
-
-def _optional_float(value: Any) -> float | None:
-    """Coerce a real number to float, ignoring None, booleans, and mock placeholders."""
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    return None
 
 
 def _optional_positive_int(value: Any) -> int | None:
@@ -44,8 +42,8 @@ def fsrs_state_of(card: Any) -> FsrsMemoryState | None:
         stability=ms.stability,
         difficulty=ms.difficulty / FSRS_DIFFICULTY_SCALE,
         retrievability=None,  # computed by the application layer
-        decay=_optional_float(getattr(card, "decay", None)),
-        desired_retention=_optional_float(getattr(card, "desired_retention", None)),
+        decay=optional_float(getattr(card, "decay", None)),
+        desired_retention=optional_float(getattr(card, "desired_retention", None)),
     )
 
 
@@ -55,9 +53,6 @@ def _as_int(nid: Any) -> int | None:
         return int(nid)
     except (TypeError, ValueError):
         return None
-
-
-_SQL_CHUNK = 500  # ids per IN (...) query, well under SQLite's variable limit
 
 
 class DirectStatsRepository(StatsRepository):
@@ -82,8 +77,7 @@ class DirectStatsRepository(StatsRepository):
         stats_list: list[CardStatsAggregate] = []
 
         with AnkiRepository(self.anki_base) as repo:
-            if not repo.col:
-                raise OSError("Anki collection did not open")
+            col = repo.require_col()
 
             # Grouped reads: the cards of every note and the revlog aggregates of every
             # card, one query per chunk; deck and note lookups once per deck and note.
@@ -95,10 +89,10 @@ class DirectStatsRepository(StatsRepository):
             for nid in nids:
                 key = _as_int(nid)
                 for cid in cids_of.get(key, []) if key is not None else []:
-                    card = repo.col.get_card(cast(Any, cid))
+                    card = col.get_card(cast(Any, cid))
                     home_did = _optional_positive_int(getattr(card, "odid", None)) or card.did
                     if home_did not in deck_names:
-                        deck = repo.col.decks.get(cast(Any, home_did))
+                        deck = col.decks.get(cast(Any, home_did))
                         deck_names[home_did] = deck["name"] if deck else "Unknown"
                     deck_name = deck_names[home_did]
 
@@ -109,7 +103,7 @@ class DirectStatsRepository(StatsRepository):
                     if card.nid not in fronts:
                         fronts[card.nid] = None
                         try:
-                            note = repo.col.get_note(card.nid)
+                            note = col.get_note(card.nid)
                             fronts[card.nid] = note.fields[0] if note.fields else None
                         except Exception as e:
                             logger.debug(f"[stats] no note for cid={card.id}: {e}")
@@ -153,33 +147,30 @@ class DirectStatsRepository(StatsRepository):
         entries: list[ReviewEntry] = []
 
         with AnkiRepository(self.anki_base) as repo:
-            if not repo.col or repo.col.db is None:
+            col = repo.require_col()
+            if col.db is None:
                 raise OSError("Anki collection did not open")
 
             # Query revlog for all cids
             # revlog columns: id, cid, usn, ease, ivl, lastIvl, factor, time, type...
-            columns = []
-            if repo.col.db:
-                columns = [c[1] for c in repo.col.db.execute("PRAGMA table_info(revlog)")]
+            columns = [c[1] for c in col.db.execute("PRAGMA table_info(revlog)")]
             has_data = "data" in columns
 
             col_subset = "id, cid, ease, ivl, lastIvl, time"
             if has_data:
                 col_subset += ", data"
 
-            import json
-
             unique_cids = list(dict.fromkeys(cids))
             ordered_entries: list[tuple[int, ReviewEntry]] = []
 
-            for i in range(0, len(unique_cids), _SQL_CHUNK):
-                chunk = unique_cids[i : i + _SQL_CHUNK]
+            for i in range(0, len(unique_cids), CHUNK_SIZE):
+                chunk = unique_cids[i : i + CHUNK_SIZE]
                 placeholders = ",".join("?" * len(chunk))
                 query = (
                     f"SELECT {col_subset} FROM revlog WHERE cid IN ({placeholders}) ORDER BY id ASC"
                 )
 
-                for row in repo.col.db.execute(query, *chunk):
+                for row in col.db.execute(query, *chunk):
                     # Indices:
                     # 0: id, 1: cid, 2: ease, 3: ivl, 4: lastIvl, 5: time,
                     # 6: data (if the column exists)
@@ -214,7 +205,7 @@ class DirectStatsRepository(StatsRepository):
                         )
                     )
 
-            if len(unique_cids) > _SQL_CHUNK:
+            if len(unique_cids) > CHUNK_SIZE:
                 ordered_entries.sort(key=lambda item: item[0])
             entries.extend(entry for _, entry in ordered_entries)
 
@@ -233,17 +224,16 @@ class DirectStatsRepository(StatsRepository):
         params: dict[str, dict] = {}
 
         with AnkiRepository(self.anki_base) as repo:
-            if not repo.col:
-                raise OSError("Anki collection did not open")
+            col = repo.require_col()
 
             for deck_name in deck_names:
-                deck = repo.col.decks.by_name(deck_name)
+                deck = col.decks.by_name(deck_name)
                 if not deck:
                     params[deck_name] = default_params()
                     continue
                 # Filtered (dynamic) decks have no 'conf' key; fall back to defaults.
                 conf_id = deck.get("conf")
-                config = repo.col.decks.get_config(conf_id) if conf_id is not None else None
+                config = col.decks.get_config(conf_id) if conf_id is not None else None
                 params[deck_name] = deck_params(config) if config else default_params()
 
         return params
@@ -258,8 +248,8 @@ class DirectStatsRepository(StatsRepository):
         wanted = list(dict.fromkeys(n for n in map(_as_int, nids) if n is not None))
         if repo.col is None or repo.col.db is None:
             return cids_of
-        for i in range(0, len(wanted), _SQL_CHUNK):
-            chunk = wanted[i : i + _SQL_CHUNK]
+        for i in range(0, len(wanted), CHUNK_SIZE):
+            chunk = wanted[i : i + CHUNK_SIZE]
             query = (
                 f"SELECT nid, id FROM cards WHERE nid IN ({','.join('?' * len(chunk))}) "
                 "ORDER BY nid, id"
@@ -284,8 +274,8 @@ class DirectStatsRepository(StatsRepository):
         if repo.col is None or repo.col.db is None:
             return out
         unique = list(dict.fromkeys(cids))
-        for i in range(0, len(unique), _SQL_CHUNK):
-            chunk = unique[i : i + _SQL_CHUNK]
+        for i in range(0, len(unique), CHUNK_SIZE):
+            chunk = unique[i : i + CHUNK_SIZE]
             query = (
                 "SELECT cid, ease, COUNT(*), MAX(id), SUM(time) FROM revlog "
                 f"WHERE cid IN ({','.join('?' * len(chunk))}) GROUP BY cid, ease"

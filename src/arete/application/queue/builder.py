@@ -1,8 +1,8 @@
 """Queue builder for dependency-aware study sessions.
 
 Builds ordered study queues by:
-1. Walking requires edges backward from due cards
-2. Filtering for weak prerequisites
+1. Walking requires edges backward from due cards up to `depth` hops
+2. Capping to `max_cards`, keeping the nearest prerequisites first
 3. Topologically sorting for proper learning order
 """
 

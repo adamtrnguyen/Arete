@@ -84,10 +84,10 @@ src/arete/
 | Layer | Modules | Lines | May import |
 |---|---|---|---|
 | `interface` | 5 | 1428 | application, composition |
-| `composition` | 2 | 327 | application, infrastructure, domain |
-| `application` | 20 | 6616 | domain (ports only) |
-| `infrastructure` | 11 | 2443 | domain |
-| `domain` | 9 | 907 | nothing in arete |
+| `composition` | 2 | 324 | application, infrastructure, domain |
+| `application` | 20 | 6528 | domain (ports only) |
+| `infrastructure` | 11 | 2404 | domain |
+| `domain` | 9 | 899 | nothing in arete |
 
 The import rules in the last column are enforced by `just layers`
 (import-linter), not by convention.

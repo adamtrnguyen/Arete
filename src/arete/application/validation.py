@@ -7,9 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from arete.application.utils.common import sanitize
-from arete.domain.constants import PRIMARY_FIELD_NAMES
-
-_ARETE_CARD_KEYS = frozenset({"model", "deck", "tags", "id", "deps", "anki"})
+from arete.domain.constants import ARETE_CARD_KEYS, PRIMARY_FIELD_NAMES
 
 # ---------------------------------------------------------------------------
 # Result type
@@ -185,7 +183,7 @@ def _check_model_fields(
                     "message": f"Card #{i + 1}: Cloze card requires non-empty 'Text'.",
                 }
             )
-    elif not (keys - _ARETE_CARD_KEYS):
+    elif not (keys - ARETE_CARD_KEYS):
         result.ok = False
         result.errors.append(
             {
@@ -257,10 +255,6 @@ def _validate_cards_list(meta: dict, result: ValidationResult) -> None:
             else "'cards' list is empty."
         )
         result.errors.append({"line": 1, "message": msg})
-
-    # Stats collection
-    result.stats["deck"] = meta.get("deck")
-    result.stats["model"] = meta.get("model")
 
     if len(cards) > 1:
         _check_split_cards(cards, result)

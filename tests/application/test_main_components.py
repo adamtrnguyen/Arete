@@ -32,19 +32,19 @@ async def test_cache_clearing(mock_setup_logging, mock_run_pipeline, sync_cfg):
     assert sync_cfg.cache_db is not None
     seeded = ContentCache(db_path=Path(sync_cfg.cache_db))
     seeded.set_notes([(Path("/v/note.md"), 1, "hash123", "{}")])
-    assert seeded.get_hash(Path("/v/note.md"), 1) == "hash123"
+    assert seeded.get_note(Path("/v/note.md"), 1) == ("hash123", "{}")
     seeded.close()
 
     sync_cfg.clear_cache = True
     await run_sync_logic(sync_cfg)
 
     call_args = mock_run_pipeline.call_args.args
-    assert len(call_args) == 7
-    cache = call_args[6]
+    assert len(call_args) == 6
+    cache = call_args[5]
     assert isinstance(cache, ContentCache)
     check_cache = ContentCache(db_path=Path(sync_cfg.cache_db))
     try:
-        assert check_cache.get_hash(Path("/v/note.md"), 1) is None
+        assert check_cache.get_note(Path("/v/note.md"), 1) is None
     finally:
         check_cache.close()
 
@@ -60,7 +60,7 @@ async def test_services_initialization(mock_setup_logging, mock_run_pipeline, sy
     await run_sync_logic(sync_cfg)
 
     call_args = mock_run_pipeline.call_args.args
-    assert len(call_args) == 7
-    assert isinstance(call_args[3], VaultService)
-    assert isinstance(call_args[4], MarkdownParser)
-    assert isinstance(call_args[6], ContentCache)
+    assert len(call_args) == 6
+    assert isinstance(call_args[2], VaultService)
+    assert isinstance(call_args[3], MarkdownParser)
+    assert isinstance(call_args[5], ContentCache)

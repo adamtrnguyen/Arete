@@ -10,7 +10,7 @@ from arete.domain.constants import RENDER_VERSION
 @pytest.fixture
 def mock_cache():
     cache = MagicMock()
-    cache.get_hash.return_value = None  # No cache hit
+    cache.get_note.return_value = None  # No cache hit
     return cache
 
 
@@ -136,8 +136,6 @@ def test_parse_hot_cache_hit(parser_fixture):
         "deck": "Default",
         "fields": {"Front": "F", "Back": "B"},
         "tags": [],
-        "start_line": 1,
-        "end_line": 1,
         "source_file": str(vault / "test.md"),
         "source_index": 1,
         "nid": "123",
@@ -161,11 +159,10 @@ def test_parse_hot_cache_hit(parser_fixture):
     # An unchanged card is yielded from its cached rendering, so it is compared with Anki;
     # it stays in the prune inventory.
     [note] = notes
-    assert (note.fields, note.nid, note.cid, note.unchanged) == (
+    assert (note.fields, note.nid, note.cid) == (
         {"Front": "F", "Back": "B"},
         "123",
         "456",
-        True,
     )
     assert {"nid": "123", "deck": "Default"} in inventory
     assert len(skipped) == 0
@@ -185,14 +182,11 @@ def test_a_cached_rendering_is_not_used_for_another_card_or_renderer(
 ):
     parser, vault = parser_fixture
     cache = MagicMock()
-    cache.get_hash.return_value = None
     cached = {
         "model": "Basic",
         "deck": "Default",
         "fields": {"Front": "STALE", "Back": "STALE"},
         "tags": [],
-        "start_line": 1,
-        "end_line": 1,
         "source_file": str(vault / "test.md"),
         "source_index": 1,
         "nid": "123",
@@ -209,7 +203,7 @@ def test_a_cached_rendering_is_not_used_for_another_card_or_renderer(
 
     [note], _, _ = parser.parse_file(vault / "test.md", meta, cache, is_fresh=False)
 
-    assert note.fields["Front"] == "<p>F</p>" and not note.unchanged
+    assert note.fields["Front"] == "<p>F</p>"
 
 
 def test_parse_hot_cache_corruption(parser_fixture):
@@ -229,35 +223,28 @@ def test_parse_hot_cache_corruption(parser_fixture):
     # Warning logged
 
 
-def test_parse_deep_cache_hit(parser_fixture):
+def test_parse_deep_cache_hit_protects_cached_nid(parser_fixture):
+    """When the rendered hash matches the cache, a cached nid not yet in the vault is protected."""
+    import json
+
     parser, vault = parser_fixture
     mock_cache = MagicMock()
-
-    # parse normally returns "content_hash" for note.
-    # We mock cache.get_hash to return SAME hash.
-    # We need to know what hash will be calculated.
-    # Hash depends on content.
-
     meta = {"deck": "Default", "cards": [{"model": "Basic", "Front": "F", "Back": "B"}]}
 
-    # We rely on cached_hash == content_hash logic
-    # We configure mock_cache.get_hash to return dynamic value?
-    # Or just mock it to return ANY matching string if we can predict it.
-
-    # Easier: Mock make_editor_note or hashlib?
-    # Or just run once to get hash, then run again with mocked cache return.
-
-    # Run 1:
-    notes1, _, _ = parser.parse_file(vault / "test.md", meta, MagicMock())
+    cold_cache = MagicMock()
+    cold_cache.get_note.return_value = None
+    notes1, _, _ = parser.parse_file(vault / "test.md", meta, cold_cache)
     hash1 = notes1[0].content_hash
+    cached_payload = notes1[0].to_dict()
+    cached_payload["nid"] = "777"
 
-    # Run 2:
-    mock_cache.get_hash.return_value = hash1
-    notes2, _, _ = parser.parse_file(vault / "test.md", meta, mock_cache)
+    mock_cache.get_note.return_value = (hash1, json.dumps(cached_payload))
+    notes2, _, inventory = parser.parse_file(vault / "test.md", meta, mock_cache)
 
-    # The same hash labels the card unchanged; it is still yielded and compared.
     [note] = notes2
-    assert note.unchanged and note.content_hash == hash1
+    assert note.content_hash == hash1
+    assert {"nid": "777", "deck": None} in inventory
+    mock_cache.get_note.assert_called_once()
 
 
 def test_parse_no_deck_set(parser_fixture):

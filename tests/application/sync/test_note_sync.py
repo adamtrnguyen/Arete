@@ -40,7 +40,6 @@ def card(
         deck=deck,
         fields=dict(fields),
         tags=[*(tags or []), *([arete_id] if arete_id else [])],
-        start_line=1,
         source_file=Path("vault/c.md"),
         source_index=idx,
         nid=None if nid is None else str(nid),
@@ -238,19 +237,21 @@ async def test_an_identity_match_is_an_update_never_a_refusal():
 
 
 @pytest.mark.asyncio
-async def test_a_dry_run_refuses_the_duplicate_as_a_sync_would():
+async def test_a_dry_run_refuses_the_duplicate_as_a_sync_would(caplog):
     store = FakeNoteStore()
     store.read_only = True
     sync = NoteSync(store, dry_run=True)
 
-    a, b = await sync.sync_notes(
-        [card(1, Front="Same", Back="one"), card(2, arete_id=ID2, Front="Same", Back="two")]
-    )
+    with caplog.at_level("INFO"):
+        a, b = await sync.sync_notes(
+            [card(1, Front="Same", Back="one"), card(2, arete_id=ID2, Front="Same", Back="two")]
+        )
 
     assert a.ok and not b.ok
     assert "same first field as c.md #1, which this run creates" in (b.error or "")
     assert any(
-        line.startswith("would refuse c.md #2: duplicate first field") for line in sync.report
+        "[dry-run] would refuse c.md #2: duplicate first field" in rec.message
+        for rec in caplog.records
     )
 
 
@@ -758,7 +759,7 @@ async def test_a_failed_type_read_is_read_again_by_the_next_batch():
 
 
 @pytest.mark.asyncio
-async def test_a_dry_run_reports_every_decision_and_writes_nothing():
+async def test_a_dry_run_reports_every_decision_and_writes_nothing(caplog):
     types = {**STOCK_TYPES, "Basic": NoteTypeInfo("Basic", ("Front", "Back"), False, 1)}
     store = FakeNoteStore(types)
     changed = card(
@@ -779,12 +780,13 @@ async def test_a_dry_run_reports_every_decision_and_writes_nothing():
     store.read_only = True
     sync = NoteSync(store, dry_run=True)
 
-    results = await sync.sync_notes([changed, adopted, refused, new])
+    with caplog.at_level("INFO"):
+        results = await sync.sync_notes([changed, adopted, refused, new])
 
     assert [r.ok for r in results] == [True, True, False, True]
     assert [r.new_nid for r in results] == [str(held), str(lost), None, None]
     assert all(r.new_cid is None for r in results)
-    report = "\n".join(sync.report)
+    report = "\n".join(rec.message for rec in caplog.records)
     assert (
         f"would overwrite nid={held} for c.md #1: fields Back, {SRC}; tags +t -stale; deck S::Deck -> S::Moved"
         in report

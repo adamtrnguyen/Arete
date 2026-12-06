@@ -64,6 +64,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     ): "Collection.set_deck is current; DeckManager.set_deck is the deprecated one",
     ("flush", "self.log"): "a file object",
     ("flush", "f"): "a file object",
+    (
+        "remFromDyn",
+        "col.sched",
+    ): "Anki 26.8.1 has no non-legacy per-card filtered-deck removal helper",
 }
 
 
@@ -204,7 +208,7 @@ def _is_deprecated_on(cls: type, name: str) -> bool:
     static = inspect.getattr_static(cls, name, None)
     if static is not None:
         code = getattr(static, "__code__", None)
-        return code is not None and Path(code.co_filename).name == "_legacy.py"
+        return code is not None and Path(code.co_filename).name in ("_legacy.py", "legacy.py")
     try:
         remapped, _ = anki._legacy._get_remapped_and_replacement(cls, name)  # type: ignore[arg-type]
     except AttributeError:
@@ -243,6 +247,7 @@ def test_the_static_check_sees_a_deprecated_name():
         (TagManager, "registerNotes", True),
         (MediaManager, "writeData", True),
         (Scheduler, "dayCutoff", True),
+        (Scheduler, "answerButtons", True),
         (Scheduler, "suspendCards", False),
         (DeckManager, "by_name", False),
         (Collection, "update_note", False),

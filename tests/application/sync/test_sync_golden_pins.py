@@ -31,7 +31,6 @@ ID = "arete_01J00000000000000000000001"
 
 def _cold_cache() -> MagicMock:
     cache = MagicMock()
-    cache.get_hash.return_value = None
     cache.get_note.return_value = None
     return cache
 

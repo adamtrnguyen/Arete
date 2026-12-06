@@ -13,6 +13,7 @@ from collections.abc import Collection as Names
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
+from arete.domain.constants import CHUNK_SIZE
 from arete.domain.interfaces import NoteStoreSession
 from arete.domain.models import HeldCard, HeldNote, NewNote, NoteChange, NoteTypeInfo
 from arete.infrastructure.anki.search import search_term
@@ -20,7 +21,6 @@ from arete.infrastructure.anki.search import search_term
 if TYPE_CHECKING:
     from anki.collection import Collection
 
-CHUNK = 500
 _FIELD_SEP = "\x1f"
 _CLOZE = 1  # notetype "type" of a cloze type
 
@@ -63,8 +63,8 @@ class DirectNoteSession(NoteStoreSession):
     async def read_notes(self, nids: Sequence[int]) -> dict[int, HeldNote | None | Exception]:
         out: dict[int, HeldNote | None | Exception] = {}
         unique = list(dict.fromkeys(int(n) for n in nids))
-        for i in range(0, len(unique), CHUNK):
-            chunk = unique[i : i + CHUNK]
+        for i in range(0, len(unique), CHUNK_SIZE):
+            chunk = unique[i : i + CHUNK_SIZE]
             try:
                 held = self._read_chunk(chunk)
                 out.update((nid, held.get(nid)) for nid in chunk)
@@ -94,9 +94,9 @@ class DirectNoteSession(NoteStoreSession):
             return []
         nids = self._db.list("select id from notes where mid = ? order by id", notetype["id"])
         found: list[HeldNote] = []
-        for i in range(0, len(nids), CHUNK):
-            held = self._read_chunk(nids[i : i + CHUNK], with_cards=False)
-            found.extend(held[n] for n in nids[i : i + CHUNK] if n in held)
+        for i in range(0, len(nids), CHUNK_SIZE):
+            held = self._read_chunk(nids[i : i + CHUNK_SIZE], with_cards=False)
+            found.extend(held[n] for n in nids[i : i + CHUNK_SIZE] if n in held)
         return found
 
     def _read_chunk(self, nids: list[int], with_cards: bool = True) -> dict[int, HeldNote]:

@@ -12,7 +12,6 @@ from arete.application.queue.graph_resolver import (
     build_graph,
     check_graph_health,
     detect_cycles,
-    filter_graph_by_deck,
     find_connected_components,
     find_isolated_nodes,
     topological_sort,
@@ -499,52 +498,6 @@ class TestCheckGraphHealth:
         assert result.total_nodes == 0
 
 
-# ---------------------------------------------------------------------------
-# filter_graph_by_deck
-# ---------------------------------------------------------------------------
-
-
-class TestFilterGraphByDeck:
-    def test_filters_by_file_deck(self, tmp_path: Path):
-        md = "---\narete: true\ndeck: Math\ncards:\n  - id: arete_A\n    Front: A\n---\n"
-        (tmp_path / "math.md").write_text(md)
-        md2 = "---\narete: true\ndeck: History\ncards:\n  - id: arete_B\n    Front: B\n---\n"
-        (tmp_path / "history.md").write_text(md2)
-
-        graph = build_graph(tmp_path)
-        filtered = filter_graph_by_deck(graph, "Math")
-        assert "arete_A" in filtered.nodes
-        assert "arete_B" not in filtered.nodes
-
-    def test_filters_by_card_deck_override(self, tmp_path: Path):
-        md = (
-            "---\narete: true\ndeck: General\ncards:\n"
-            "  - id: arete_A\n    Front: A\n    deck: SpecialDeck\n"
-            "  - id: arete_B\n    Front: B\n"
-            "---\n"
-        )
-        (tmp_path / "mixed.md").write_text(md)
-
-        graph = build_graph(tmp_path)
-        # full deck name: matching is exact-or-subdeck, not substring
-        filtered = filter_graph_by_deck(graph, "SpecialDeck")
-        assert "arete_A" in filtered.nodes
-        assert "arete_B" not in filtered.nodes
-
-    def test_preserves_edges(self, tmp_path: Path):
-        md = (
-            "---\narete: true\ndeck: Math\ncards:\n"
-            "  - id: arete_A\n    Front: A\n    deps:\n      requires: [arete_B]\n"
-            "  - id: arete_B\n    Front: B\n"
-            "---\n"
-        )
-        (tmp_path / "math.md").write_text(md)
-
-        graph = build_graph(tmp_path)
-        filtered = filter_graph_by_deck(graph, "Math")
-        assert filtered.get_prerequisites("arete_A") == ["arete_B"]
-
-
 def test_unparseable_file_is_reported_not_dropped(tmp_path: Path):
     """An unreadable file must show up in the health result.
 
@@ -596,84 +549,6 @@ class TestCycleDoesNotScrambleTheQueue:
     def test_same_input_same_output(self):
         order = ["Q", "P", "Z", "Y", "X"]
         assert topological_sort(self._graph(), order) == topological_sort(self._graph(), order)
-
-
-def _deck_vault(tmp_path):
-    def note(name, deck, cards):
-        body = "".join(
-            f"  - id: {cid}\n    Front: q\n    Back: a\n"
-            + (f"    deck: {card_deck}\n" if card_deck else "")
-            + (f"    deps:\n      requires: [{req}]\n" if req else "")
-            for cid, card_deck, req in cards
-        )
-        (tmp_path / f"{name}.md").write_text(f"---\narete: true\ndeck: {deck}\ncards:\n{body}---\n")
-
-    note("m", "Math", [("arete_M1", None, "arete_P1"), ("arete_M2", "History", None)])
-    note("am", "Applied Mathematics", [("arete_AM1", None, None)])
-    note("h", "History", [("arete_H1", "Math::Algebra", None)])
-    note("p", "Prob", [("arete_P1", None, None)])
-    return tmp_path
-
-
-class TestDeckFilter:
-    """filter_graph_by_deck matches decks the way sync and Anki's `deck:` search do."""
-
-    def test_deck_matches_exactly_or_as_a_subdeck(self, tmp_path):
-        """Deck "Math" keeps Math and its subdecks, not "Applied Mathematics"."""
-        graph = filter_graph_by_deck(build_graph(_deck_vault(tmp_path)), "Math")
-        assert "arete_AM1" not in graph.nodes
-        assert "arete_H1" in graph.nodes  # card deck Math::Algebra is a Math subdeck
-
-    def test_card_deck_wins_over_file_deck_like_sync(self, tmp_path):
-        """A card's own deck decides, not its file's."""
-        graph = filter_graph_by_deck(build_graph(_deck_vault(tmp_path)), "Math")
-        assert "arete_M2" not in graph.nodes  # file says Math, card says History
-        assert "arete_M1" in graph.nodes
-
-    def test_cross_deck_prereq_is_not_called_isolated(self, tmp_path):
-        """M1 requires P1 (deck Prob); filtered to Math, M1 is not isolated."""
-        health = check_graph_health(_deck_vault(tmp_path), deck_filter="Math")
-        assert "arete_M1" not in [e.card_id for e in health.isolated_nodes]
-
-    def test_filter_reuses_the_decks_the_build_read(self, tmp_path, monkeypatch):
-        """The build already parsed every Arete file; the filter must not parse them again."""
-        from arete.application.queue import graph_resolver
-
-        graph = build_graph(_deck_vault(tmp_path))
-        parses: list[str] = []
-        real = graph_resolver.parse_frontmatter
-        monkeypatch.setattr(
-            graph_resolver, "parse_frontmatter", lambda t: parses.append(t) or real(t)
-        )
-
-        filtered = filter_graph_by_deck(graph, "Math")
-
-        assert parses == []
-        assert set(filtered.nodes) == {"arete_M1", "arete_H1"}
-
-    def test_a_hand_built_graph_still_reads_decks_from_its_files(self, tmp_path):
-        """A graph without recorded decks falls back to the files its nodes name."""
-        built = build_graph(_deck_vault(tmp_path))
-        graph = DependencyGraph()
-        for node in built.nodes.values():
-            graph.add_node(node)
-
-        assert set(filter_graph_by_deck(graph, "Math").nodes) == {"arete_M1", "arete_H1"}
-
-    def test_a_duplicate_id_matches_on_either_cards_deck(self, tmp_path):
-        """The first card keeps the id; a duplicate in another file still lends its deck."""
-        (tmp_path / "a.md").write_text(
-            "---\narete: true\ndeck: Math\ncards:\n"
-            "  - id: arete_X\n    Front: q\n  - id: arete_A\n    Front: q\n---\n"
-        )
-        (tmp_path / "b.md").write_text(
-            "---\narete: true\ndeck: Bio\ncards:\n"
-            "  - id: arete_X\n    Front: q\n  - id: arete_B\n    Front: q\n---\n"
-        )
-        graph = build_graph(tmp_path)
-
-        assert set(filter_graph_by_deck(graph, "Bio").nodes) == {"arete_X", "arete_B"}
-        assert set(filter_graph_by_deck(graph, "Math").nodes) == {"arete_X", "arete_A"}
 
 
 class TestSilentGraphProblemsAreReported:
@@ -951,17 +826,10 @@ def test_build_graph_records_yaml_error_and_handles_case_insensitive_ids_and_dec
         "arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N1",
         "arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2",
     ]
-    from arete.application.queue.graph_resolver import filter_graph_by_deck
-
-    scoped = filter_graph_by_deck(graph, "math")
-    assert set(scoped.nodes) == {
-        "arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N1",
-        "arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2",
-    }
 
 
-def test_arete_prefixed_filename_ref_resolves_and_deckless_card_defaults_to_default(tmp_path: Path):
-    """A note named `arete_intro.md` resolves by filename, and a deckless card belongs to Default."""
+def test_arete_prefixed_filename_ref_resolves(tmp_path: Path):
+    """A note named `arete_intro.md` resolves by filename."""
     (tmp_path / "arete_intro.md").write_text(
         "---\narete: true\ncards:\n"
         "  - id: arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N1\n"
@@ -985,5 +853,3 @@ def test_arete_prefixed_filename_ref_resolves_and_deckless_card_defaults_to_defa
         "arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N1"
     ]
     assert not graph.unresolved_refs.get("arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2")
-    default_only = filter_graph_by_deck(graph, "Default")
-    assert set(default_only.nodes) == {"arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N1"}

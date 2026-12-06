@@ -216,13 +216,12 @@ class NoteSync:
         """One instance per run: its caches and claims hold for the run.
 
         With `dry_run` it reads and decides exactly as a sync does, writes nothing, and
-        puts what a sync would do in `report`, one line per card, deck and field.
+        logs what a sync would do, one line per card, deck and field.
         """
         self._store = store
         self._claims = claims or VaultClaims()
         self._log = logger or logging.getLogger(__name__)
         self._dry = dry_run
-        self.report: list[str] = []
         self._types: dict[str, NoteTypeInfo | None | Exception] = {}
         self._types_lock = asyncio.Lock()
         self._source_tried: set[str] = set()
@@ -329,8 +328,7 @@ class NoteSync:
         await self._write(s, cards)
 
     def _plan(self, line: str) -> None:
-        """Record and log what a sync would do (a dry run only)."""
-        self.report.append(line)
+        """Log what a sync would do (a dry run only)."""
         self._log.info(f"[dry-run] {line}")
 
     # -- note types and decks, cached for the run ----------------------------

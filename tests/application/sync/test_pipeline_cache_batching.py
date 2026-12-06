@@ -55,7 +55,7 @@ class CheckingAnki(FakeAnki):
     async def sync_notes(self, batch):
         self.calls += 1
         for wi in batch:
-            if self.cache.get_hash(wi.source_file, wi.source_index) is not None:
+            if self.cache.get_note(wi.source_file, wi.source_index) is not None:
                 self.cached_too_early.append((wi.source_file.name, wi.source_index))
         out = await super().sync_notes(batch)
         for u in out:
@@ -92,7 +92,6 @@ def sync(root: Path, anki: FakeAnki, cache: ContentCache) -> None:
         run_pipeline(
             config,
             LOG,
-            "run",
             vault,
             parser,
             cast(AnkiBridge, anki),
@@ -121,7 +120,7 @@ def test_one_cache_transaction_per_batch_not_per_card(root: Path, tmp_path: Path
     assert len(cache.batches) == anki.calls + 1
     assert sum(cache.batches[: anki.calls]) == 120
     assert cache.batches[-1] == 117
-    assert all(cache.get_hash(root / f"n{f}.md", c) for f in range(3) for c in range(1, 41))
+    assert all(cache.get_note(root / f"n{f}.md", c) for f in range(3) for c in range(1, 41))
 
 
 def test_a_card_is_cached_only_after_anki_accepted_it(root: Path, tmp_path: Path):
@@ -132,9 +131,9 @@ def test_a_card_is_cached_only_after_anki_accepted_it(root: Path, tmp_path: Path
     sync(root, anki, cache)
 
     assert anki.cached_too_early == []
-    assert cache.get_hash(root / "n0.md", 4) is None, "a rejected card must not be cached"
-    assert cache.get_hash(root / "n1.md", 30) is None
-    assert cache.get_hash(root / "n0.md", 3) is not None
+    assert cache.get_note(root / "n0.md", 4) is None, "a rejected card must not be cached"
+    assert cache.get_note(root / "n1.md", 30) is None
+    assert cache.get_note(root / "n0.md", 3) is not None
     assert sum(cache.batches[: anki.calls]) == 58, "the batches cache only accepted cards"
 
 
@@ -146,13 +145,13 @@ def test_a_failed_cache_write_loses_rows_and_the_cards_are_sent_again(root: Path
 
     sync(root, anki, cache)
     assert len(anki.sent) == 10
-    assert all(cache.get_hash(root / f"n{f}.md", c) is None for f in range(2) for c in range(1, 6))
+    assert all(cache.get_note(root / f"n{f}.md", c) is None for f in range(2) for c in range(1, 6))
 
     cache.fail_batches = False
     sync(root, anki, cache)
     assert len(anki.sent) == 20, "nothing was recorded, so every card is checked again"
 
-    assert all(cache.get_hash(root / f"n{f}.md", c) for f in range(2) for c in range(1, 6))
+    assert all(cache.get_note(root / f"n{f}.md", c) for f in range(2) for c in range(1, 6))
     sync(root, anki, cache)
     assert len(anki.sent) == 30, "an unchanged vault is still compared with Anki"
 
@@ -162,8 +161,8 @@ def test_set_notes_writes_all_rows_or_none(tmp_path: Path):
     p = Path("/v/a.md")
     with pytest.raises(Exception):  # noqa: B017 - sqlite raises its own binding error type
         cache.set_notes([(p, 1, "h1", "{}"), (p, 2, "h2", "{}"), (p, 3, cast(str, object()), "{}")])
-    assert cache.get_hash(p, 1) is None
-    assert cache.get_hash(p, 2) is None
+    assert cache.get_note(p, 1) is None
+    assert cache.get_note(p, 2) is None
 
     cache.set_notes([(p, 1, "h1", "{}"), (p, 2, "h2", '{"x": 1}')])
     assert cache.get_note(p, 2) == ("h2", '{"x": 1}')

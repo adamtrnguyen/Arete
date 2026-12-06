@@ -38,7 +38,12 @@ class DeckActions:
 
     @util.api()
     def deckNamesAndIds(self):
-        return {deck: self.decks().id(deck) for deck in self.deckNames()}
+        return {
+            entry.name: entry.id
+            for entry in self.decks().all_names_and_ids(
+                skip_empty_default=False, include_filtered=True
+            )
+        }
 
     @util.api()
     def deckNameFromId(self, deckId):
@@ -86,7 +91,7 @@ class DeckActions:
             # Anki deletes a deck's cards with the deck, and its delete call takes no flag
             # to keep them, so a request to keep them is refused rather than ignored.
             raise Exception(
-                "Since Anki 2.1.28 it's not possible to delete decks without deleting cards as well"
+                "Cannot delete decks without deleting cards as well (pass cardsToo=True)"
             )
         deck_map = {
             entry.name: entry.id
@@ -192,27 +197,21 @@ class DeckActions:
     @util.api()
     def exportPackage(self, deck, path, includeSched=False):
         collection = self.collection()
-        if collection is not None:
-            deck_dict = collection.decks.by_name(deck)
-            if deck_dict is not None:
-                collection.export_anki_package(
-                    out_path=path,
-                    options=ExportAnkiPackageOptions(
-                        with_scheduling=bool(includeSched),
-                        with_media=True,
-                    ),
-                    limit=DeckIdLimit(deck_dict["id"]),
-                )
-                return True
-
-        return False
+        deck_dict = collection.decks.by_name(deck)
+        if deck_dict is None:
+            return False
+        collection.export_anki_package(
+            out_path=path,
+            options=ExportAnkiPackageOptions(
+                with_scheduling=bool(includeSched),
+                with_media=True,
+            ),
+            limit=DeckIdLimit(deck_dict["id"]),
+        )
+        return True
 
     @util.api()
     def importPackage(self, path):
-        collection = self.collection()
-        if collection is not None:
-            collection.import_anki_package(ImportAnkiPackageRequest(package_path=path))
-            self.scheduleRefresh()
-            return True
-
-        return False
+        self.collection().import_anki_package(ImportAnkiPackageRequest(package_path=path))
+        self.scheduleRefresh()
+        return True

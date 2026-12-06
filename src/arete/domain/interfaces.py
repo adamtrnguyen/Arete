@@ -39,9 +39,6 @@ class ContentCache(ABC):
         ...
 
     @abstractmethod
-    def get_hash(self, md_path: Path, card_index: int) -> str | None: ...
-
-    @abstractmethod
     def get_note(self, md_path: Path, card_index: int) -> tuple[str, str | None] | None: ...
 
     @abstractmethod

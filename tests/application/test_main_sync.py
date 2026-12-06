@@ -35,7 +35,6 @@ async def test_run_sync_logic_success(mock_setup_logging, mock_run_pipeline, syn
     call_args = mock_run_pipeline.call_args.args
     assert call_args[0] == sync_cfg
     assert call_args[1] == mock_logger
-    assert call_args[2] == "run-123"
 
 
 @pytest.mark.asyncio

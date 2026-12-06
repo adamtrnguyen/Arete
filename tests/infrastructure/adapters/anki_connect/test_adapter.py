@@ -45,14 +45,14 @@ async def test_is_responsive(adapter):
     respx.post("http://mock-anki:8765").mock(
         return_value=Response(200, json={"result": 6, "error": None})
     )
-    assert await adapter.is_responsive() is True
+    assert await adapter.client.is_responsive() is True
 
 
 @pytest.mark.asyncio
 @respx.mock
 async def test_is_responsive_failure_respx(adapter):
     respx.post("http://mock-anki:8765").mock(side_effect=Exception("Connection refused"))
-    assert await adapter.is_responsive() is False
+    assert await adapter.client.is_responsive() is False
 
 
 # ---------------------------------------------------------------------------
@@ -541,7 +541,7 @@ async def test_is_responsive_uses_curl_on_wsl():
     adapter.client.use_windows_curl = True
     with patch.object(adapter.client, "_http_request", new_callable=AsyncMock) as mock_http:
         mock_http.return_value = {"result": 6, "error": None}
-        assert await adapter.is_responsive() is True
+        assert await adapter.client.is_responsive() is True
         mock_http.assert_awaited_once()
 
 
@@ -556,7 +556,7 @@ async def test_is_responsive_initializes_client_with_limits():
         respx.post("http://127.0.0.1:8765").mock(
             return_value=httpx.Response(200, json={"result": 6, "error": None})
         )
-        assert await adapter.is_responsive() is True
+        assert await adapter.client.is_responsive() is True
         assert adapter.client._client is not None
         assert adapter.client._client._transport._pool._max_connections == SYNC_CONCURRENCY
     await adapter.close()

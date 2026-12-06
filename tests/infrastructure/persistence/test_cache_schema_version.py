@@ -59,7 +59,7 @@ def test_its_rows_read_back_and_new_rows_fit_beside_them(fixture_db: Path):
     cache.set_notes([(Path("/v/new.md"), 1, "h", "{}")])
     assert cache.get_file_meta_by_stat(plain, 12.5, 40) == NOT_ARETE_META
     assert cache.get_file_meta_by_stat(plain, 12.5, 41) is None
-    assert cache.get_hash(Path("/v/new.md"), 1) == "h"
+    assert cache.get_note(Path("/v/new.md"), 1) == ("h", "{}")
     assert cache.get_note(Path(path), idx) == (h, note_json)
 
 

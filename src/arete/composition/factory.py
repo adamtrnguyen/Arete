@@ -17,13 +17,11 @@ from arete.application.config import AppConfig, require_vault_root
 if TYPE_CHECKING:
     from arete.application.stats.service import FsrsStatsService
 from arete.application.sync.vault_service import VaultService
+from arete.domain.constants import DEFAULT_ANKI_CONNECT_URL
 from arete.domain.interfaces import AnkiBridge, ContentCache
 from arete.domain.stats.ports import StatsRepository
 from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter
-from arete.infrastructure.adapters.anki_connect_client import (
-    DEFAULT_ANKI_CONNECT_URL,
-    AnkiConnectClient,
-)
+from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient
 from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter
 from arete.infrastructure.adapters.stats import ConnectStatsRepository, DirectStatsRepository
 from arete.infrastructure.persistence.cache import ContentCache as _CacheImpl

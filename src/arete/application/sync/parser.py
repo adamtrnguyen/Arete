@@ -8,7 +8,7 @@ from arete.application.sync.converter import RENDERER_LIBRARY, markdown_to_anki_
 from arete.application.utils.common import sanitize, to_list
 from arete.application.utils.media import transform_images_in_text, transform_wikilinks_to_uri
 from arete.application.utils.text import card_content_hash
-from arete.domain.constants import RENDER_VERSION
+from arete.domain.constants import ARETE_CARD_KEYS, RENDER_VERSION
 from arete.domain.interfaces import ContentCache
 from arete.domain.models import AnkiNote
 
@@ -98,13 +98,13 @@ class MarkdownParser:
             return None
         if nid and nid in self.contested_nids:
             return None
-        cached.source_file, cached.source_index, cached.unchanged = md_path, idx, True
+        cached.source_file, cached.source_index = md_path, idx
         return cached
 
     def source_field(self, md_path: Path, line: int, arete_id: str) -> str | None:
         """The `_obsidian_source` value: `vault|path|line|arete_id`; None outside the vault.
 
-        The add-on's "Open in Obsidian" jumps to `line` through Advanced URI.
+        The add-on's "Open in Obsidian" opens the note (and card) via `obsidian://arete`.
         """
         try:
             relative_path = md_path.relative_to(self.vault_root)
@@ -112,16 +112,19 @@ class MarkdownParser:
             return None
         return f"{self.vault_root.name}|{relative_path.as_posix()}|{line}|{arete_id}"
 
-    def _cached_nid(self, md_path: Path, idx: int, cache: ContentCache) -> str | None:
-        """The nid the content cache recorded for a card, which the vault may not hold yet."""
-        cached_entry = cache.get_note(md_path, idx)
-        if not (cached_entry and cached_entry[1]):
+    def _decode_cached_nid(self, md_path: Path, idx: int, note_json: str | None) -> str | None:
+        if not note_json:
             return None
         try:
-            return AnkiNote.from_dict(json.loads(cached_entry[1])).nid
+            return AnkiNote.from_dict(json.loads(note_json)).nid
         except Exception as e:
             self.logger.warning(f"Failed to read cached nid for {md_path}#{idx}: {e}")
             return None
+
+    def _cached_nid(self, md_path: Path, idx: int, cache: ContentCache) -> str | None:
+        """The nid the content cache recorded for a card, which the vault may not hold yet."""
+        cached_entry = cache.get_note(md_path, idx)
+        return self._decode_cached_nid(md_path, idx, cached_entry[1]) if cached_entry else None
 
     @classmethod
     def _find_duplicate_nids(cls, cards: list[Any]) -> set[str]:
@@ -167,8 +170,6 @@ class MarkdownParser:
             return None, None
         return nid, cid
 
-    _ARETE_CARD_KEYS = frozenset({"model", "deck", "tags", "id", "deps", "anki", "__line__"})
-
     def _extract_card_fields(
         self, card: dict[str, Any], model: str, md_path: Path, idx: int
     ) -> dict[str, str] | None:
@@ -194,7 +195,7 @@ class MarkdownParser:
             return fields
         # Arete's own keys are not Anki fields. Sent as fields they would enter the
         # hash, and a card would re-sync whenever its line moved.
-        fields = {k: sanitize(v) for k, v in card.items() if k not in self._ARETE_CARD_KEYS}
+        fields = {k: sanitize(v) for k, v in card.items() if k not in ARETE_CARD_KEYS}
         if not fields:
             self.logger.warning(
                 f"[skip] {md_path} card#{idx}: custom model '{model}' has no fields"
@@ -231,23 +232,25 @@ class MarkdownParser:
             card_tags.append(card_id)  # ID already has arete_ prefix
         return list(dict.fromkeys(card_tags))
 
-    def _check_deep_cache(
+    def _protect_cached_nid(
         self,
         md_path: Path,
         idx: int,
         content_hash: str,
         cache: ContentCache,
         inventory: list[dict[str, str | None]],
-    ) -> bool:
-        """Return whether the rendered hash matches the last synced hash, protecting cached nids."""
-        if self.ignore_cache or cache.get_hash(md_path, idx) != content_hash:
-            return False
+    ) -> None:
+        """Protect a cached nid from prune when the rendered hash matches the last sync."""
+        if self.ignore_cache:
+            return
+        entry = cache.get_note(md_path, idx)
+        if not entry or entry[0] != content_hash:
+            return
         self.logger.debug(f"[cache-hit] {md_path} card#{idx}: unchanged")
         # The cached note holds the nid Anki assigned, which the vault may not hold yet
         # (a crash before write-back). Prune must count it as claimed.
-        if cached_nid := self._cached_nid(md_path, idx, cache):
+        if cached_nid := self._decode_cached_nid(md_path, idx, entry[1]):
             inventory.append({"nid": cached_nid, "deck": None})
-        return True
 
     def _parse_card(
         self,
@@ -333,7 +336,7 @@ class MarkdownParser:
 
         card_tags = self._build_card_tags(base_tags, card, raw_card_id)
         content_hash = card_content_hash(model, deck_this, card_tags, fields, nid, cid)
-        unchanged = self._check_deep_cache(md_path, idx, content_hash, cache, inventory)
+        self._protect_cached_nid(md_path, idx, content_hash, cache, inventory)
 
         # The content cache is written by the pipeline AFTER Anki accepts the note.
         # Writing it here marked a card as synced before the sync ran, so a failed
@@ -343,7 +346,6 @@ class MarkdownParser:
             deck=deck_this,
             fields=fields,
             tags=card_tags,
-            start_line=start_line,
             nid=nid,
             cid=cid,
             content_hash=content_hash,
@@ -351,7 +353,6 @@ class MarkdownParser:
             source_index=idx,
             arete_id=raw_card_id or None,
             render_key=self.render_key,
-            unchanged=unchanged,
         )
 
     def parse_file(

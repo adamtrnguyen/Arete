@@ -7,7 +7,7 @@ import json
 import logging
 from typing import Any
 
-from arete.domain.constants import CHUNK_SIZE, FSRS_DIFFICULTY_SCALE
+from arete.domain.constants import CHUNK_SIZE, DEFAULT_ANKI_CONNECT_URL, FSRS_DIFFICULTY_SCALE
 from arete.domain.stats.models import (
     CardStatsAggregate,
     FsrsMemoryState,
@@ -15,19 +15,14 @@ from arete.domain.stats.models import (
     revlog_interval_days,
 )
 from arete.domain.stats.ports import StatsRepository
-from arete.infrastructure.adapters.anki_connect_client import (
-    DEFAULT_ANKI_CONNECT_URL,
-    AnkiConnectClient,
+from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient
+from arete.infrastructure.adapters.stats.deck_config import (
+    deck_params,
+    default_params,
+    optional_float,
 )
-from arete.infrastructure.adapters.stats.deck_config import deck_params, default_params
 
 logger = logging.getLogger(__name__)
-
-
-def _optional_float(value: Any) -> float | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    return None
 
 
 def _parse_fsrs_results(
@@ -54,8 +49,8 @@ def _parse_fsrs_results(
             stability=item["stability"],
             difficulty=item["difficulty"] / FSRS_DIFFICULTY_SCALE,
             retrievability=None,
-            decay=_optional_float(item.get("decay")),
-            desired_retention=_optional_float(item.get("desired_retention")),
+            decay=optional_float(item.get("decay")),
+            desired_retention=optional_float(item.get("desired_retention")),
         )
     return fsrs_map, last_review_map
 

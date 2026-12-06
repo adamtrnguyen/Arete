@@ -50,9 +50,7 @@ class ModelActions:
 
     @util.api()
     def modelNamesAndIds(self):
-        return {
-            model: int(self.collection().models.by_name(model)["id"]) for model in self.modelNames()
-        }
+        return {entry.name: int(entry.id) for entry in self.collection().models.all_names_and_ids()}
 
     @util.api()
     def modelNameFromId(self, modelId):

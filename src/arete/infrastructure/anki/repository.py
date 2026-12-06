@@ -1,7 +1,6 @@
 """Anki Repository.
 
 Provides direct access to the Anki Collection (SQLite) using the `anki` python library.
-From `anki` library calls.
 """
 
 from __future__ import annotations
@@ -97,6 +96,12 @@ class AnkiRepository:
             if self._saved_cwd is not None:
                 os.chdir(self._saved_cwd)
                 self._saved_cwd = None
+
+    def require_col(self) -> Collection:
+        """Return the open Anki collection, or raise OSError if not open."""
+        if self.col is None:
+            raise OSError("Anki collection did not open")
+        return self.col
 
     def find_notes(self, query: str) -> list[int]:
         """Return list of note IDs matching the query."""

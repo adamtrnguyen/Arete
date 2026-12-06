@@ -132,10 +132,6 @@ class NoteActions:
             return ankiNote, deck
         raise Exception("cannot create note for unknown reason")
 
-    def createNote(self, note):
-        ankiNote, _deck = self._buildNote(note)
-        return ankiNote
-
     def isNoteDuplicateOrEmptyInScope(
         self,
         note,
@@ -207,7 +203,8 @@ class NoteActions:
     @util.api()
     def canAddNote(self, note):
         try:
-            return bool(self.createNote(note))
+            ankiNote, _deck = self._buildNote(note)
+            return bool(ankiNote)
         except Exception:
             return False
 
@@ -246,10 +243,11 @@ class NoteActions:
         if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
             raise Exception("Must provide tags as a list of strings")
 
-        for old_tag in self.getNoteTags(note):
-            self.removeTags([note], old_tag)
-        for new_tag in tags:
-            self.addTags([note], new_tag)
+        old_tags = self.getNoteTags(note)
+        if old_tags:
+            self.removeTags([note], " ".join(old_tags))
+        if tags:
+            self.addTags([note], " ".join(tags))
 
     @util.api()
     def getNoteTags(self, note):

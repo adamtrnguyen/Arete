@@ -45,7 +45,6 @@ def run(root: Path, anki: FakeAnki, cache: ContentCache, **overrides) -> RunStat
         run_pipeline(
             config,
             LOG,
-            "run",
             vault,
             parser,
             bridge,

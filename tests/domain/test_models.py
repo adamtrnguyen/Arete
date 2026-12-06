@@ -56,7 +56,6 @@ class TestAnkiNote:
             deck="Test::Deck",
             fields={"Front": "What is 2+2?", "Back": "4"},
             tags=["math", "arithmetic"],
-            start_line=10,
             source_file=Path("/vault/note.md"),
             source_index=1,
         )
@@ -66,7 +65,6 @@ class TestAnkiNote:
         assert basic_note.deck == "Test::Deck"
         assert basic_note.fields["Front"] == "What is 2+2?"
         assert basic_note.tags == ["math", "arithmetic"]
-        assert basic_note.start_line == 10
         assert basic_note.source_file == Path("/vault/note.md")
         assert basic_note.source_index == 1
 
@@ -81,7 +79,6 @@ class TestAnkiNote:
             deck="D",
             fields={"Text": "{{c1::answer}}"},
             tags=[],
-            start_line=1,
             source_file=Path("x.md"),
             source_index=1,
             nid="12345",
@@ -118,7 +115,6 @@ class TestAnkiNote:
             deck="D",
             fields={"Front": "Q", "Back": "A"},
             tags=[],
-            start_line=1,
             source_file=Path("f.md"),
             source_index=1,
             nid="111",
@@ -142,7 +138,6 @@ class TestWorkItem:
             deck="D",
             fields={"Front": "Q"},
             tags=[],
-            start_line=1,
             source_file=Path("f.md"),
             source_index=1,
         )
