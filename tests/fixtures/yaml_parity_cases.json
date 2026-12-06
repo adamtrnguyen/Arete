@@ -1,0 +1,62 @@
+{
+  "scalar_cards": [
+    {
+      "name": "numeric_zero_answer",
+      "markdown": "---\narete: true\ndeck: Math::Calc\ncards:\n  - Front: Derivative of a constant?\n    Back: 0\n---\nbody\n",
+      "expected_front": "Derivative of a constant?",
+      "expected_back": "0"
+    },
+    {
+      "name": "yaml12_no_stays_string",
+      "markdown": "---\narete: true\ndeck: Logic\ncards:\n  - Front: Is sky green?\n    Back: No\n---\n",
+      "expected_front": "Is sky green?",
+      "expected_back": "No"
+    },
+    {
+      "name": "yaml12_yes_on_off_stay_strings",
+      "markdown": "---\narete: true\ndeck: Logic\ncards:\n  - Front: Yes\n    Back: Off\n---\n",
+      "expected_front": "Yes",
+      "expected_back": "Off"
+    },
+    {
+      "name": "yaml12_sexagesimal_stays_string",
+      "markdown": "---\narete: true\ndeck: Music\ncards:\n  - Front: Duration?\n    Back: 1:30\n---\n",
+      "expected_front": "Duration?",
+      "expected_back": "1:30"
+    },
+    {
+      "name": "yaml12_leading_zero_is_decimal",
+      "markdown": "---\narete: true\ndeck: Numbers\ncards:\n  - Front: Code?\n    Back: 012\n---\n",
+      "expected_front": "Code?",
+      "expected_back": "12"
+    },
+    {
+      "name": "iso_date_scalar",
+      "markdown": "---\narete: true\ndeck: History\ncards:\n  - Front: VE Day?\n    Back: 1945-05-08\n---\n",
+      "expected_front": "VE Day?",
+      "expected_back": "1945-05-08"
+    },
+    {
+      "name": "literal_tab_inside_block_scalar",
+      "markdown": "---\narete: true\ndeck: Build\ncards:\n  - Front: Makefile rule\n    Back: |-\n      all:\n      \techo hi\n---\n",
+      "expected_front": "Makefile rule",
+      "expected_back": "all:\n\techo hi"
+    }
+  ],
+  "structural_notes": [
+    {
+      "name": "comments_between_cards_and_indented_hr",
+      "markdown": "---\n# header comment\narete: true\ndeck: Biology::Anatomy\ncards:\n# comment before card 1\n  - id: arete_01AAAAAAAAAAAAAAAAAAAAAAAA\n    Front: Q1\n    Back: |-\n      part 1\n      ---\n      part 2\n    deps:\n      requires: Algebra\n    anki:\n      nid: '1762277751241'\n      cid: '1762277751999'\n# comment between cards\n  - Front: Q2\n    Back: A2\n    anki:\n      nid: 1762277752000\n---\n# Body\n",
+      "card_count": 2,
+      "nids": [1762277751241, 1762277752000],
+      "first_requires": ["Algebra"]
+    },
+    {
+      "name": "bom_crlf_trailing_spaces_and_indentless",
+      "markdown": "\ufeff---  \r\narete: true\r\ndeck: Physics\r\ncards:\r\n- Front: Q1\r\n  Back: A1\r\n  anki:\r\n    nid: '42'\r\n---   \r\nBody\r\n",
+      "card_count": 1,
+      "nids": [42],
+      "first_requires": []
+    }
+  ]
+}
