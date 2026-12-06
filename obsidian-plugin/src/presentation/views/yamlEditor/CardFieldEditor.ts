@@ -1,4 +1,5 @@
 import { isReservedCardKey } from '@/domain/cardKeys';
+import { formatYamlScalar, normalizeDepRefs } from '@/domain/frontmatter';
 import { CardData, fitTextareas } from '@/presentation/views/yamlEditor/cardEditorHelpers';
 
 export interface CardFieldEditorContext {
@@ -27,25 +28,27 @@ export function renderCardFieldEditor(
 	});
 
 	// Read existing dependencies without mutating the card object on view.
+	// Accept both list and scalar forms (`requires: Algebra`), matching Python.
 	const existingDeps =
 		card.deps && typeof card.deps === 'object' && !Array.isArray(card.deps)
-			? (card.deps as { requires?: string[]; related?: string[] })
+			? (card.deps as { requires?: unknown; related?: unknown })
 			: null;
-	const requires = Array.isArray(existingDeps?.requires) ? existingDeps.requires : [];
-	const related = Array.isArray(existingDeps?.related) ? existingDeps.related : [];
+	const requires = normalizeDepRefs(existingDeps?.requires);
+	const related = normalizeDepRefs(existingDeps?.related);
 
-	// Render generic scalar content fields
+	// Render generic scalar content fields (including Date values formatted as ISO strings)
 	const inputs: HTMLTextAreaElement[] = [];
 	Object.entries(card).forEach(([key, value]) => {
 		if (isReservedCardKey(key)) return;
-		if (value !== null && typeof value === 'object') return;
+		const formatted = value === null || value === undefined ? '' : formatYamlScalar(value);
+		if (formatted === null) return;
 
 		const group = container.createDiv({ cls: 'arete-field-group' });
 		group.createEl('label', { cls: 'arete-field-label', text: key });
 
 		const input = group.createEl('textarea', {
 			cls: 'arete-field-input',
-			text: value == null ? '' : String(value),
+			text: formatted,
 		});
 		if (input) inputs.push(input);
 

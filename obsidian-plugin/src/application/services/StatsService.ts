@@ -1,4 +1,5 @@
 import { App, TFile } from 'obsidian';
+import { formatYamlScalar, parseAnkiId } from '@/domain/frontmatter';
 import { AretePluginSettings } from '@/domain/settings';
 import { CardStatsSource } from '@/domain/ports';
 
@@ -119,17 +120,17 @@ export class StatsService {
 					cards.forEach((card: any, index: number) => {
 						if (!card) return; // Skip null/malformed cards
 
-						const rawNid = card.anki?.nid;
+						const nid = parseAnkiId(card.anki?.nid);
 
-						if (rawNid) {
-							const nid = parseInt(rawNid);
-							if (!isNaN(nid)) {
-								nidMap.set(nid, {
-									file,
-									index,
-									front: card.Front || card.Text || 'Unknown',
-								});
-							}
+						if (nid !== null) {
+							nidMap.set(nid, {
+								file,
+								index,
+								front:
+									formatYamlScalar(card.Front) ??
+									formatYamlScalar(card.Text) ??
+									'Unknown',
+							});
 						}
 					});
 				}

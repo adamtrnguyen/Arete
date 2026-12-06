@@ -285,6 +285,7 @@ jest.mock('obsidian', () => {
 				adapter: { getBasePath: jest.fn() },
 				getMarkdownFiles: jest.fn().mockReturnValue([]),
 				read: jest.fn(),
+				process: jest.fn(),
 				on: jest.fn(),
 			},
 			workspace: {

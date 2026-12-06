@@ -1,5 +1,7 @@
-import { parseYaml, stringifyYaml } from 'obsidian';
+import { Document, isMap, parseDocument } from 'yaml';
 import { isReservedCardKey } from '@/domain/cardKeys';
+import { formatYamlScalar } from '@/domain/frontmatter';
+import { createStyledYamlNode } from '@/application/services/FrontmatterService';
 
 export type CardData = Record<string, any>;
 
@@ -37,12 +39,22 @@ export function fitTextareas(inputs: HTMLTextAreaElement[]): void {
 
 export function serializeCardYaml(card: CardData | undefined | null): string {
 	if (!card || typeof card !== 'object') return '# No card selected\n';
-	return stringifyYaml(card);
+	const doc = new Document();
+	doc.contents = createStyledYamlNode(doc, card) as any;
+	return doc.toString({ lineWidth: 0, indent: 2 });
 }
 
 export function parseCardYaml(yamlStr: string): CardData | null {
 	try {
-		const raw = parseYaml(yamlStr);
+		const doc = parseDocument(yamlStr, { uniqueKeys: true, prettyErrors: false });
+		if (doc.errors.length > 0) {
+			console.error('[Arete] Failed to parse card YAML:', doc.errors[0]);
+			return null;
+		}
+		if (!isMap(doc.contents)) {
+			return null;
+		}
+		const raw = doc.toJSON();
 		if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
 			return null;
 		}
@@ -53,14 +65,14 @@ export function parseCardYaml(yamlStr: string): CardData | null {
 	}
 }
 
-/** Card keys minus structural keys, cast to the string map the renderer wants. */
+/** Card keys minus structural keys, formatted as strings matching Python's YAML 1.2 output. */
 export function extractCardFields(card: CardData): Record<string, string> {
 	const fields: Record<string, string> = {};
 	for (const [key, value] of Object.entries(card)) {
 		if (isReservedCardKey(key)) continue;
-		if (value === null || value === undefined) continue;
-		if (typeof value === 'object') continue;
-		fields[key] = String(value);
+		const formatted = formatYamlScalar(value);
+		if (formatted === null) continue;
+		fields[key] = formatted;
 	}
 	return fields;
 }

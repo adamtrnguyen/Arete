@@ -116,9 +116,13 @@ describe('CardYamlEditorView live reload', () => {
 	});
 
 	it('skips only the echo of its own write, whatever the parse delay', async () => {
-		(app.fileManager.processFrontMatter as jest.Mock).mockImplementation(async () => {
-			note.stat.mtime = 2000; // the view's own write
-		});
+		(app.vault.process as jest.Mock).mockImplementation(
+			async (_f: any, fn: (s: string) => string) => {
+				const updated = fn('---\ncards:\n  - Front: old\n    Back: old\n---\n');
+				note.stat.mtime = 2000; // the view's own write
+				return updated;
+			},
+		);
 		view.editorView = { state: { doc: { toString: () => 'Front: q\nBack: a' } } };
 		view.viewMode = 'source';
 		await view.syncToMain();

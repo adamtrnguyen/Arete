@@ -1,6 +1,7 @@
 import { App, TFile, Notice } from 'obsidian';
 import { AretePluginSettings } from '@/domain/settings';
 import { ConceptStats } from '@/domain/stats';
+import { editFrontmatter } from '@/application/services/FrontmatterService';
 
 export class GraphService {
 	app: App;
@@ -51,9 +52,13 @@ export class GraphService {
 		}
 
 		let changed = false;
-		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-			const rawTags = frontmatter['tags'];
-			if (this.hasExactTag(rawTags, prefix, tagToAdd)) return;
+		await editFrontmatter(this.app, file, (doc) => {
+			const rawTagsNode = doc.get('tags', true);
+			const rawTags =
+				rawTagsNode && typeof (rawTagsNode as any).toJSON === 'function'
+					? (rawTagsNode as any).toJSON()
+					: rawTagsNode;
+			if (this.hasExactTag(rawTags, prefix, tagToAdd)) return false;
 
 			const tags: unknown[] =
 				rawTags == null ? [] : Array.isArray(rawTags) ? rawTags : [rawTags];
@@ -64,8 +69,9 @@ export class GraphService {
 			// 2. Add new tag
 			nextTags.push(tagToAdd);
 
-			frontmatter['tags'] = nextTags;
+			doc.set('tags', doc.createNode(nextTags));
 			changed = true;
+			return true;
 		});
 		return changed;
 	}
@@ -74,9 +80,13 @@ export class GraphService {
 		const prefix = this.normalizedPrefix();
 		if (!prefix) return;
 
-		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-			const rawTags = frontmatter['tags'];
-			if (rawTags == null) return;
+		await editFrontmatter(this.app, file, (doc) => {
+			const rawTagsNode = doc.get('tags', true);
+			const rawTags =
+				rawTagsNode && typeof (rawTagsNode as any).toJSON === 'function'
+					? (rawTagsNode as any).toJSON()
+					: rawTagsNode;
+			if (rawTags == null) return false;
 
 			const tags: unknown[] = Array.isArray(rawTags) ? rawTags : [rawTags];
 
@@ -85,8 +95,10 @@ export class GraphService {
 
 			// Only update if changes were made
 			if (newTags.length !== tags.length) {
-				frontmatter['tags'] = newTags;
+				doc.set('tags', doc.createNode(newTags));
+				return true;
 			}
+			return false;
 		});
 	}
 

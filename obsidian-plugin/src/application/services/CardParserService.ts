@@ -1,11 +1,33 @@
-import { parseYaml } from 'obsidian';
+import {
+	isMap,
+	isPair,
+	isScalar,
+	isSeq,
+	parseDocument,
+	type Document,
+	type YAMLMap,
+	type YAMLSeq,
+} from 'yaml';
+import { parseAnkiId, splitFrontmatter } from '@/domain/frontmatter';
 
-interface CardRange {
+export type CardFieldRole = 'q' | 'a' | 'deps' | 'meta' | 'field';
+
+export interface CardAstSpan {
+	kind: 'key' | 'value';
+	role: CardFieldRole;
+	/** 0-based character offset in the full document string. */
+	from: number;
+	/** 0-based exclusive end character offset in the full document string. */
+	to: number;
+}
+
+export interface CardRange {
 	index: number;
 	startLine: number;
 	endLine: number;
 	nid: number | null;
 	cid: number | null;
+	spans: CardAstSpan[];
 }
 
 export interface ParseResult {
@@ -14,32 +36,209 @@ export interface ParseResult {
 	hasCards: boolean;
 }
 
-function isTopLevelCardsKey(line: string): boolean {
-	return /^cards:(?:\s|$)/.test(line);
+const KEY_ROLE: Record<string, CardFieldRole> = {
+	front: 'q',
+	text: 'q',
+	back: 'a',
+	'back extra': 'a',
+	extra: 'a',
+	deps: 'deps',
+	requires: 'deps',
+	related: 'deps',
+	id: 'meta',
+	anki: 'meta',
+	nid: 'meta',
+	cid: 'meta',
+	model: 'meta',
+	deck: 'meta',
+	tags: 'meta',
+};
+
+function roleForKey(key: string): CardFieldRole {
+	return KEY_ROLE[key.toLowerCase()] ?? 'field';
 }
 
-function isListItemStart(trimmed: string): boolean {
-	return trimmed === '-' || trimmed.startsWith('- ');
+function isPotentialCardsTrigger(trimmed: string): boolean {
+	// Match unquoted/quoted `cards:`, flow root `{...}`, or explicit key `?`.
+	return (
+		/^["']?cards["']?[ \t]*(?::|$)/.test(trimmed) ||
+		trimmed.startsWith('{') ||
+		trimmed.startsWith('?')
+	);
+}
+
+function buildLineStarts(text: string): number[] {
+	const starts = [0];
+	for (let i = 0; i < text.length; i++) {
+		if (text.charCodeAt(i) === 10) {
+			starts.push(i + 1);
+		}
+	}
+	return starts;
+}
+
+function offsetToLine(lineStarts: number[], offset: number): number {
+	let lo = 0;
+	let hi = lineStarts.length - 1;
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if (lineStarts[mid] <= offset) lo = mid;
+		else hi = mid - 1;
+	}
+	return lo;
+}
+
+function trimTrailingWhitespaceOffset(text: string, start: number, end: number): number {
+	let cursor = Math.min(end, text.length);
+	while (cursor > start) {
+		const code = text.charCodeAt(cursor - 1);
+		if (code === 10 || code === 13 || code === 32 || code === 9) {
+			cursor--;
+		} else {
+			break;
+		}
+	}
+	return cursor > start ? cursor - 1 : start;
+}
+
+/** Locate the `-` indicator offset for item `idx` when `seq` is a block sequence. */
+function seqItemDashOffset(seq: YAMLSeq, idx: number): number | null {
+	const srcToken = seq.srcToken as
+		| {
+				type?: string;
+				items?: Array<{ start?: Array<{ type?: string; offset?: number }> }>;
+		  }
+		| undefined;
+	if (srcToken?.type !== 'block-seq') return null;
+	const startTokens = srcToken.items?.[idx]?.start;
+	if (!startTokens) return null;
+	const dash = startTokens.find((t) => t.type === 'seq-item-ind');
+	return typeof dash?.offset === 'number' ? dash.offset : null;
+}
+
+/** Locate the exclusive end offset of the `:` indicator following a pair's key, if present. */
+function pairColonEndOffset(pair: unknown, keyEnd: number, raw: string): number {
+	const sep = (pair as { srcToken?: { sep?: Array<{ type?: string; offset?: number }> } })
+		.srcToken?.sep;
+	if (sep) {
+		const colon = sep.find((t) => t.type === 'map-value-ind');
+		if (typeof colon?.offset === 'number') {
+			return colon.offset + 1;
+		}
+	}
+	if (keyEnd < raw.length && raw.charCodeAt(keyEnd) === 58) {
+		return keyEnd + 1;
+	}
+	return keyEnd;
+}
+
+/** Collect exact key/value highlight spans for a card mapping (and nested maps/lists). */
+function collectCardSpans(map: YAMLMap, baseOffset: number, raw: string, out: CardAstSpan[]): void {
+	for (const pair of map.items) {
+		if (!isPair(pair) || !isScalar(pair.key) || !pair.key.range) continue;
+		const rawKey = pair.key.value;
+		const keyText =
+			typeof rawKey === 'string' || typeof rawKey === 'number' || typeof rawKey === 'boolean'
+				? String(rawKey)
+				: '';
+		const role = roleForKey(keyText);
+		const keyStart = pair.key.range[0];
+		const keyEnd = pairColonEndOffset(pair, pair.key.range[1], raw);
+		if (keyEnd > keyStart) {
+			out.push({
+				kind: 'key',
+				role,
+				from: baseOffset + keyStart,
+				to: baseOffset + keyEnd,
+			});
+		}
+		collectValueSpans(pair.value, role, baseOffset, raw, out);
+	}
+}
+
+function collectValueSpans(
+	node: unknown,
+	role: CardFieldRole,
+	baseOffset: number,
+	raw: string,
+	out: CardAstSpan[],
+): void {
+	if (!node) return;
+	if (isMap(node)) {
+		collectCardSpans(node, baseOffset, raw, out);
+		return;
+	}
+	if (isSeq(node)) {
+		for (const item of node.items) {
+			collectValueSpans(item, role, baseOffset, raw, out);
+		}
+		return;
+	}
+	if (isScalar(node) && node.range) {
+		const [start, valueEnd] = node.range;
+		const lastIdx = trimTrailingWhitespaceOffset(raw, start, valueEnd);
+		const trimmedEnd = lastIdx + 1;
+		if (trimmedEnd > start && raw.slice(start, trimmedEnd).trim().length > 0) {
+			out.push({
+				kind: 'value',
+				role,
+				from: baseOffset + start,
+				to: baseOffset + trimmedEnd,
+			});
+		}
+	}
+}
+
+function hasParseErrorInRange(doc: Document, start: number, end: number): boolean {
+	for (const err of doc.errors) {
+		const pos = err.pos;
+		if (pos && pos[0] >= start && pos[0] < end) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function extractAnkiIds(card: YAMLMap): { nid: number | null; cid: number | null } {
+	const ankiNode = card.get('anki', true);
+	if (!isMap(ankiNode)) {
+		return { nid: null, cid: null };
+	}
+	return {
+		nid: parseAnkiId(ankiNode.get('nid')),
+		cid: parseAnkiId(ankiNode.get('cid')),
+	};
 }
 
 export class CardParserService {
 	/**
-	 * The result `parseCards` returns for a note that has no top-level `cards:` key
-	 * where `parseCards` looks for one, or null when the note has such a key and needs
-	 * `parseCards`. Takes the note's lines (as `text.split('\n')` yields them) lazily,
-	 * so it allocates no copy of the text and stops at the closing `---` of the
-	 * frontmatter.
+	 * Zero-allocation fast path for notes that cannot contain frontmatter cards.
+	 *
+	 * Returns a final `ParseResult` when the note has no opening `---` frontmatter or
+	 * no potential `cards:` key before the closing `---`; returns `null` when full
+	 * YAML 1.2 AST parsing (`parseCards`) is required.
 	 */
 	static noCardsResult(lines: Iterable<string>): ParseResult | null {
 		let i = 0;
-		let opensFrontmatter = false;
-		for (const line of lines) {
+		let rootIndent = -1;
+		for (const rawLine of lines) {
+			const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
 			if (i === 0) {
-				opensFrontmatter = line === '---';
-			} else if (opensFrontmatter && line === '---') {
+				const stripped = line.startsWith('\uFEFF') ? line.slice(1) : line;
+				if (stripped.trimEnd() !== '---') {
+					return { ranges: [], frontmatterEndLine: null, hasCards: false };
+				}
+			} else if (line.trimEnd() === '---') {
 				return { ranges: [], frontmatterEndLine: i, hasCards: false };
-			} else if (isTopLevelCardsKey(line)) {
-				return null;
+			} else {
+				const trimmed = line.trimStart();
+				if (trimmed.length > 0 && !trimmed.startsWith('#')) {
+					const indent = line.length - trimmed.length;
+					if (rootIndent === -1) rootIndent = indent;
+					if (indent <= rootIndent && isPotentialCardsTrigger(trimmed)) {
+						return null;
+					}
+				}
 			}
 			i++;
 		}
@@ -47,90 +246,95 @@ export class CardParserService {
 	}
 
 	/**
-	 * Parses a document string to find card ranges and their IDs.
-	 * This is the primary logic for identifying cards in a note.
+	 * Parse a document string with `yaml` v2 (`parseDocument`) to locate every card's
+	 * exact line range, Anki IDs (`anki.nid`/`anki.cid`), and AST highlight spans.
 	 */
 	static parseCards(docText: string): ParseResult {
-		const docLines = docText.split('\n');
-		const ranges: CardRange[] = [];
-		let frontmatterEndLine: number | null = null;
-		let inCards = false;
-		let cardsBaseIndent = -1;
+		const split = splitFrontmatter(docText);
+		if (!split) {
+			return { ranges: [], frontmatterEndLine: null, hasCards: false };
+		}
 
-		// Find frontmatter end
-		if (docLines[0] === '---') {
-			for (let i = 1; i < docLines.length; i++) {
-				if (docLines[i] === '---') {
-					frontmatterEndLine = i;
-					break;
-				}
+		const frontmatterEndLine = split.status === 'closed' ? split.endLine : null;
+		if (!split.raw.trim()) {
+			return { ranges: [], frontmatterEndLine, hasCards: false };
+		}
+
+		const doc = parseDocument(split.raw, {
+			keepSourceTokens: true,
+			prettyErrors: false,
+			uniqueKeys: false,
+		});
+		if (!isMap(doc.contents)) {
+			return { ranges: [], frontmatterEndLine, hasCards: false };
+		}
+
+		// Respect explicit `arete: false` (or any non-true `arete:` value).
+		if (doc.contents.has('arete') && (doc.contents.get('arete') as unknown) !== true) {
+			return { ranges: [], frontmatterEndLine, hasCards: false };
+		}
+
+		const cardsPair = doc.contents.items.find(
+			(p) => isPair(p) && isScalar(p.key) && p.key.value === 'cards',
+		);
+		const cardsNode = cardsPair && isPair(cardsPair) ? cardsPair.value : null;
+		if (!isSeq(cardsNode) || cardsNode.items.length === 0) {
+			return { ranges: [], frontmatterEndLine, hasCards: false };
+		}
+
+		const lineStarts = buildLineStarts(split.raw);
+		// Reject a misindented nested `cards:` key that `yaml` error-recovered to root.
+		if (
+			!doc.contents.flow &&
+			cardsPair &&
+			isPair(cardsPair) &&
+			isScalar(cardsPair.key) &&
+			cardsPair.key.range
+		) {
+			const cardsKeyLine = offsetToLine(lineStarts, cardsPair.key.range[0]);
+			const badIndent = doc.errors.some(
+				(e) =>
+					e.code === 'BAD_INDENT' &&
+					e.pos &&
+					offsetToLine(lineStarts, e.pos[0]) === cardsKeyLine,
+			);
+			if (badIndent) {
+				return { ranges: [], frontmatterEndLine, hasCards: false };
 			}
 		}
 
-		for (let i = 1; i < docLines.length; i++) {
-			const line = docLines[i];
-			const trimmed = line.trim();
+		const ranges: CardRange[] = [];
 
-			// Stop at frontmatter end if we are in it
-			if (line === '---' && frontmatterEndLine !== null && i === frontmatterEndLine) {
-				// We reached the end of frontmatter
-				break;
-			}
-			if (!trimmed) continue;
+		for (let idx = 0; idx < cardsNode.items.length; idx++) {
+			const item = cardsNode.items[idx];
+			if (!isMap(item) || !item.range) continue;
 
-			if (!inCards) {
-				if (isTopLevelCardsKey(line)) {
-					inCards = true;
-				}
-				continue;
-			}
+			const [itemStart, itemValueEnd] = item.range;
+			const dashOffset = seqItemDashOffset(cardsNode, idx);
+			const startOffset = dashOffset !== null ? Math.min(dashOffset, itemStart) : itemStart;
+			const lastContentOffset = trimTrailingWhitespaceOffset(
+				split.raw,
+				startOffset,
+				itemValueEnd,
+			);
 
-			const indent = line.search(/\S/);
-			if (isListItemStart(trimmed)) {
-				if (cardsBaseIndent === -1) cardsBaseIndent = indent;
-				if (indent === cardsBaseIndent) {
-					const startLine = i;
-					let endLine = i;
+			const startLine = 1 + offsetToLine(lineStarts, startOffset);
+			const endLine = 1 + offsetToLine(lineStarts, lastContentOffset);
 
-					// Find end of this card block
-					for (let j = i + 1; j < docLines.length; j++) {
-						const nl = docLines[j];
-						const nt = nl.trim();
-						if (nl === '---' && frontmatterEndLine !== null) {
-							endLine = j - 1;
-							break;
-						}
-						if (!nt) {
-							endLine = j;
-							continue;
-						}
-						const ni = nl.search(/\S/);
-						// Next card item, sibling key at the same indent (indentless YAML), or decreased indent
-						if (ni <= cardsBaseIndent) {
-							endLine = j - 1;
-							break;
-						}
-						endLine = j;
-					}
+			const broken = hasParseErrorInRange(doc, startOffset, itemValueEnd);
+			const { nid, cid } = broken ? { nid: null, cid: null } : extractAnkiIds(item);
 
-					const block = docLines.slice(startLine, endLine + 1).join('\n');
-					const { nid, cid } = this.ankiIds(block);
+			const spans: CardAstSpan[] = [];
+			collectCardSpans(item, split.contentStart, split.raw, spans);
 
-					ranges.push({
-						index: ranges.length,
-						startLine,
-						endLine: this.findLastContentLine(docLines, startLine, endLine),
-						nid,
-						cid,
-					});
-					i = endLine;
-				}
-			} else if (
-				trimmed.length > 0 &&
-				(cardsBaseIndent === -1 ? indent === 0 : indent <= cardsBaseIndent)
-			) {
-				inCards = false;
-			}
+			ranges.push({
+				index: ranges.length,
+				startLine,
+				endLine,
+				nid,
+				cid,
+				spans,
+			});
 		}
 
 		return {
@@ -138,50 +342,5 @@ export class CardParserService {
 			frontmatterEndLine,
 			hasCards: ranges.length > 0,
 		};
-	}
-
-	/**
-	 * The Anki note id and card id of one card block, read from its `anki:` mapping
-	 * with the YAML loader. A block that is not valid YAML, or has no `anki` mapping,
-	 * has no ids: the card shows no stats until its YAML parses.
-	 */
-	private static ankiIds(block: string): { nid: number | null; cid: number | null } {
-		let anki: unknown;
-		try {
-			// The list dash becomes a space of the same width, so every key keeps its
-			// column and the block is one mapping.
-			const data: unknown = parseYaml(block.replace(/^(\s*)-/, '$1 '));
-			anki = data && typeof data === 'object' ? (data as { anki?: unknown }).anki : null;
-		} catch {
-			return { nid: null, cid: null };
-		}
-		if (!anki || typeof anki !== 'object' || Array.isArray(anki)) {
-			return { nid: null, cid: null };
-		}
-		const ids = anki as { nid?: unknown; cid?: unknown };
-		return { nid: this.ankiId(ids.nid), cid: this.ankiId(ids.cid) };
-	}
-
-	/** An id as YAML holds it: a number, or a string of digits when it was quoted. */
-	private static ankiId(raw: unknown): number | null {
-		if (typeof raw === 'number') return Number.isSafeInteger(raw) ? raw : null;
-		if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) return Number(raw.trim());
-		return null;
-	}
-
-	/**
-	 * Helper: Find last non-blank line in a range
-	 */
-	private static findLastContentLine(
-		lines: string[],
-		startLine: number,
-		endLine: number,
-	): number {
-		for (let i = endLine; i >= startLine; i--) {
-			if (lines[i].trim().length > 0) {
-				return i;
-			}
-		}
-		return startLine;
 	}
 }

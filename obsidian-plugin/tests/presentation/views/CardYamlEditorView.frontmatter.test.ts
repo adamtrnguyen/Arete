@@ -1,10 +1,12 @@
 import { MarkdownView, Notice } from 'obsidian';
+import { Document, parseDocument } from 'yaml';
 import { CardYamlEditorView } from '@/presentation/views/CardYamlEditorView';
 import {
 	extractCardFields,
 	parseCardYaml,
 } from '@/presentation/views/yamlEditor/cardEditorHelpers';
 import { CardParserService } from '@/application/services/CardParserService';
+import { splitFrontmatter } from '@/domain/frontmatter';
 import { cardRangesField } from '@/presentation/extensions/CardGutterExtension';
 import { createMockElement } from '../../test-setup';
 
@@ -13,26 +15,52 @@ jest.mock('@/presentation/renderers/CardRenderer');
 
 type Card = Record<string, any>;
 
+function dumpNoteFromFm(fm: Record<string, any>): string {
+	const doc = new Document(fm);
+	return `---\n${doc.toString({ lineWidth: 0 })}---\nbody\n`;
+}
+
 /**
- * A note whose frontmatter lives in `fm`. `processFrontMatter` runs the view's callback on
- * it, and the metadata cache serves the same object back, as Obsidian does after a re-parse.
+ * A note whose frontmatter is stored as real Markdown text and mirrored in `fm`.
+ * `vault.process` runs the view's AST callback over the Markdown text and updates `fm`
+ * from the parsed result, matching Obsidian's real file-and-cache lifecycle.
  */
 function makeView(initialCards: Card[], plugin: any = {}) {
 	const app: any = new (jest.requireMock('obsidian').App)();
 	const note = { path: 'Note.md', stat: { mtime: 1000 } };
 	const fm: any = { cards: initialCards };
+	let rawText: string | null = null;
 	app.workspace.getActiveFile.mockReturnValue(note);
 	app.metadataCache.getFileCache.mockImplementation(() => ({ frontmatter: fm }));
-	app.fileManager.processFrontMatter.mockImplementation(async (_f: any, fn: any) => {
-		fn(fm);
+	app.vault.process.mockImplementation(async (_f: any, fn: (data: string) => string) => {
+		const input = rawText ?? dumpNoteFromFm(fm);
+		const next = fn(input);
+		rawText = next;
+		const split = splitFrontmatter(next);
+		if (split && split.status === 'closed') {
+			const parsed = (parseDocument(split.raw).toJSON() as Record<string, any>) ?? {};
+			for (const k of Object.keys(fm)) delete fm[k];
+			Object.assign(fm, parsed);
+		}
 		note.stat.mtime += 1;
+		return next;
 	});
 	const host = { highlightCardLines: jest.fn(), ...plugin };
 	const view: any = new CardYamlEditorView({} as any, host);
 	view.app = app;
 	view.renderIndex = jest.fn();
 	view.refreshActiveView = jest.fn();
-	return { view, app, fm, note, host };
+	return {
+		view,
+		app,
+		fm,
+		note,
+		host,
+		setRawText: (text: string) => {
+			rawText = text;
+		},
+		getRawText: () => rawText ?? dumpNoteFromFm(fm),
+	};
 }
 
 const cards = () => [
@@ -83,7 +111,7 @@ describe('CardYamlEditorView: editing the card list in frontmatter', () => {
 			const { view, app } = makeView(cards());
 			app.workspace.getActiveFile.mockReturnValue(null);
 			await view.addCard();
-			expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+			expect(app.vault.process).not.toHaveBeenCalled();
 		});
 	});
 
@@ -141,7 +169,7 @@ describe('CardYamlEditorView: editing the card list in frontmatter', () => {
 			const { view, app } = makeView(cards());
 			app.workspace.getActiveFile.mockReturnValue(null);
 			await view.reorderCards(0, 1);
-			expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+			expect(app.vault.process).not.toHaveBeenCalled();
 		});
 	});
 
@@ -162,14 +190,14 @@ describe('CardYamlEditorView: editing the card list in frontmatter', () => {
 			const { view, app } = makeView(cards());
 			await view.loadCards();
 			await view.handleDrop(drop('1'), 1);
-			expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+			expect(app.vault.process).not.toHaveBeenCalled();
 		});
 
 		it('dropping something that is not a card index writes nothing', async () => {
 			const { view, app } = makeView(cards());
 			await view.loadCards();
 			await view.handleDrop(drop('not-a-number'), 1);
-			expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+			expect(app.vault.process).not.toHaveBeenCalled();
 		});
 
 		it('drag start records the index and marks the element', () => {
@@ -343,36 +371,32 @@ describe('CardYamlEditorView: card to YAML', () => {
 });
 
 describe('CardYamlEditorView: YAML back to a card', () => {
-	let obsidian: any;
-	let previous: any;
-	beforeEach(() => {
-		obsidian = jest.requireMock('obsidian');
-		previous = obsidian.parseYaml;
-	});
 	afterEach(() => {
-		obsidian.parseYaml = previous;
 		jest.restoreAllMocks();
 	});
 
-	it('returns the parsed mapping', () => {
-		obsidian.parseYaml = jest.fn().mockReturnValue({ Front: 'q' });
-		expect(parseCardYaml('Front: q')).toEqual({ Front: 'q' });
-		expect(obsidian.parseYaml).toHaveBeenCalledWith('Front: q');
+	it('returns the parsed mapping via YAML 1.2 (preserving Yes/No/1:30 as strings)', () => {
+		expect(parseCardYaml('Front: q\nBack: No\nRatio: 1:30\nZero: 0')).toEqual({
+			Front: 'q',
+			Back: 'No',
+			Ratio: '1:30',
+			Zero: 0,
+		});
+	});
+
+	it('rejects duplicate keys just like Python UniqueKeyLoader', () => {
+		const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+		expect(parseCardYaml('Front: a\nFront: b')).toBeNull();
+		expect(log).toHaveBeenCalled();
 	});
 
 	it('returns null for empty, scalar, or list YAML', () => {
-		obsidian.parseYaml = jest.fn().mockReturnValue(null);
 		expect(parseCardYaml('')).toBeNull();
-		obsidian.parseYaml = jest.fn().mockReturnValue('plain string');
 		expect(parseCardYaml('plain string')).toBeNull();
-		obsidian.parseYaml = jest.fn().mockReturnValue(['a', 'b']);
 		expect(parseCardYaml('- a\n- b')).toBeNull();
 	});
 
 	it('returns null, and logs, when the YAML does not parse', () => {
-		obsidian.parseYaml = jest.fn().mockImplementation(() => {
-			throw new Error('bad yaml');
-		});
 		const log = jest.spyOn(console, 'error').mockImplementation(() => {});
 		expect(parseCardYaml('{')).toBeNull();
 		expect(log).toHaveBeenCalled();
@@ -380,38 +404,79 @@ describe('CardYamlEditorView: YAML back to a card', () => {
 });
 
 describe('CardYamlEditorView: writing the edited card back', () => {
-	let obsidian: any;
-	let previous: any;
 	beforeEach(() => {
 		jest.clearAllMocks();
-		obsidian = jest.requireMock('obsidian');
-		previous = obsidian.parseYaml;
-	});
-	afterEach(() => {
-		obsidian.parseYaml = previous;
 	});
 
-	function withEditor(text: string, parsed: Card) {
+	function withEditor(text: string) {
 		const ctx = makeView(cards());
 		ctx.view.editorView = { state: { doc: { toString: () => text } } };
-		obsidian.parseYaml = jest.fn().mockReturnValue(parsed);
 		return ctx;
 	}
 
 	it('replaces only the selected card with what the source editor holds', async () => {
-		const { view, fm } = withEditor('Front: new', { id: 'b', Front: 'new' });
+		const { view, fm } = withEditor('id: b\nFront: new');
 		await view.loadCards();
 		view.currentCardIndex = 1;
 		view.viewMode = 'source';
 
 		await view.syncToMain();
 
-		expect(obsidian.parseYaml).toHaveBeenCalledWith('Front: new');
 		expect(fm.cards).toEqual([
 			{ id: 'a', Front: 'A', Back: 'a' },
 			{ id: 'b', Front: 'new' },
 			{ id: 'c', Front: 'C', Back: 'c' },
 		]);
+	});
+
+	it('preserves YAML comments, |- block scalars, and untouched cards when editing a field', async () => {
+		const initialNote = [
+			'---',
+			'# top-level note comment',
+			'arete: true',
+			'deck: Biology::Anatomy',
+			'cards:',
+			'  # card 1 comment',
+			'  - id: a  # id comment',
+			'    Front: |-',
+			'      Original $x^2$',
+			'    Back: |-',
+			'      Keep \\alpha intact',
+			'    anki:',
+			"      nid: '111'",
+			'  # card 2 comment',
+			'  - id: b',
+			'    Front: Untouched card',
+			'    Back: Untouched answer',
+			'---',
+			'Note body',
+		].join('\n');
+		const { view, setRawText, getRawText } = makeView([
+			{
+				id: 'a',
+				Front: 'Original $x^2$',
+				Back: 'Keep \\alpha intact',
+				anki: { nid: '111' },
+			},
+			{ id: 'b', Front: 'Untouched card', Back: 'Untouched answer' },
+		]);
+		setRawText(initialNote);
+		view.loadCards();
+		view.viewMode = 'fields';
+		view.cards[0].Front = 'Updated $x^3$';
+
+		await view.syncToMain();
+
+		const after = getRawText();
+		expect(after).toContain('# top-level note comment');
+		expect(after).toContain('# card 1 comment');
+		expect(after).toContain('# card 2 comment');
+		expect(after).toContain('# id comment');
+		expect(after).toContain("nid: '111'");
+		expect(after).toContain('Updated $x^3$');
+		expect(after).toContain('Keep \\alpha intact');
+		expect(after).toContain('Front: Untouched card');
+		expect(after.endsWith('---\nNote body')).toBe(true);
 	});
 
 	it('aborts writing and shows an inline error when source YAML is invalid', async () => {
@@ -424,7 +489,7 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 
 		await view.syncToMain();
 
-		expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+		expect(app.vault.process).not.toHaveBeenCalled();
 		expect(fm.cards[0]).toEqual({ id: 'a', Front: 'A', Back: 'a' });
 		expect(view.parseErrorEl.show).toHaveBeenCalled();
 		expect(view.parseErrorEl.setText).toHaveBeenCalledWith(
@@ -433,8 +498,8 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 		log.mockRestore();
 	});
 
-	it('in field mode writes the structured cloned card directly without YAML round-trip', async () => {
-		const { view, fm } = withEditor('STALE', { id: 'a', Front: 'unused' });
+	it('in field mode writes the structured cloned card directly without parsing the source editor', async () => {
+		const { view, fm } = withEditor('INVALID: [unclosed');
 		fm.cards[0].tags = ['math', 'calc'];
 		fm.cards[0].markdown = false;
 		await view.loadCards();
@@ -443,7 +508,6 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 
 		await view.syncToMain();
 
-		expect(obsidian.parseYaml).not.toHaveBeenCalled();
 		expect(fm.cards[0]).toEqual({
 			id: 'a',
 			Front: '---\n"quoted": value',
@@ -503,7 +567,7 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 	});
 
 	it('does not invent a card when the selection is not in the frontmatter', async () => {
-		const { view, fm } = withEditor('x', { Front: 'x' });
+		const { view, fm } = withEditor('Front: x');
 		await view.loadCards();
 		view.currentCardIndex = 7;
 		view.viewMode = 'source';
@@ -514,17 +578,17 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 	it('writes nothing without an editor or without an active note', async () => {
 		const noEditor = makeView(cards());
 		await noEditor.view.syncToMain();
-		expect(noEditor.app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+		expect(noEditor.app.vault.process).not.toHaveBeenCalled();
 
-		const noNote = withEditor('x', { Front: 'x' });
+		const noNote = withEditor('Front: x');
 		noNote.app.workspace.getActiveFile.mockReturnValue(null);
 		await noNote.view.syncToMain();
-		expect(noNote.app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+		expect(noNote.app.vault.process).not.toHaveBeenCalled();
 	});
 
 	it('clears the in-flight counter even when the write fails', async () => {
-		const { view, app } = withEditor('x', { Front: 'x' });
-		app.fileManager.processFrontMatter.mockRejectedValue(new Error('disk full'));
+		const { view, app } = withEditor('Front: x');
+		app.vault.process.mockRejectedValue(new Error('disk full'));
 		view.viewMode = 'source';
 		await expect(view.syncToMain()).rejects.toThrow('disk full');
 		expect(view.inFlightWrites).toBe(0);
@@ -534,8 +598,8 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 		const resolvers: Array<() => void> = [];
 		const { view, app, note } = makeView(cards());
 		view.syncFromMain = jest.fn();
-		app.fileManager.processFrontMatter.mockImplementation(
-			() => new Promise<void>((resolve) => resolvers.push(resolve)),
+		app.vault.process.mockImplementation(
+			() => new Promise<string>((resolve) => resolvers.push(() => resolve(''))),
 		);
 		await view.loadCards();
 		view.viewMode = 'fields';
@@ -601,7 +665,7 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 
 			await jest.advanceTimersByTimeAsync(300);
 
-			expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+			expect(app.vault.process).not.toHaveBeenCalled();
 			expect(fm.cards[0].Front).toBe('external update');
 			expect(view.cards[0].Front).toBe('external update');
 		} finally {
@@ -641,14 +705,14 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 		expect(view.ownWrite).toBeNull();
 	});
 
-	it('catches processFrontMatter failures in debouncedSyncToMain, addCard, deleteCard, and reorderCards', async () => {
+	it('catches vault.process failures in debouncedSyncToMain, addCard, deleteCard, and reorderCards', async () => {
 		jest.useFakeTimers();
 		const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
 		(Notice as unknown as jest.Mock).mockClear();
 		try {
 			const { view, app } = makeView(cards());
 			await view.loadCards();
-			app.fileManager.processFrontMatter.mockRejectedValue(new Error('read-only'));
+			app.vault.process.mockRejectedValue(new Error('read-only'));
 
 			view.viewMode = 'fields';
 			view.cards[0].Front = 'changed';
@@ -711,7 +775,7 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 			expect(view.viewMode).toBe('source');
 			view.selectCard(1);
 			expect(view.currentCardIndex).toBe(0);
-			expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+			expect(app.vault.process).not.toHaveBeenCalled();
 
 			// Fixing the YAML restores flushing and switching.
 			docText = 'id: a\nFront: Fixed\nBack: a';
@@ -738,8 +802,19 @@ describe('CardYamlEditorView: writing the edited card back', () => {
 			app.metadataCache.getFileCache.mockImplementation((f: any) =>
 				f.path === 'FileB.md' ? { frontmatter: fmB } : { frontmatter: { cards: cards() } },
 			);
-			app.fileManager.processFrontMatter.mockImplementation(async (f: any, fn: any) => {
-				if (f.path === 'FileB.md') fn(fmB);
+			app.vault.process.mockImplementation(async (f: any, fn: (data: string) => string) => {
+				if (f.path === 'FileB.md') {
+					const next = fn(dumpNoteFromFm(fmB));
+					const split = splitFrontmatter(next);
+					if (split && split.status === 'closed') {
+						const parsed =
+							(parseDocument(split.raw).toJSON() as Record<string, any>) ?? {};
+						for (const k of Object.keys(fmB)) delete fmB[k];
+						Object.assign(fmB, parsed);
+					}
+					return next;
+				}
+				return '';
 			});
 
 			await view.loadCards();
@@ -950,7 +1025,7 @@ describe('CardYamlEditorView: field editor', () => {
 		expect(view.fieldEditorContainer.createDiv).not.toHaveBeenCalled();
 	});
 
-	it('extractCardFields keeps only scalar content fields, as strings', () => {
+	it('extractCardFields keeps scalar content fields (including Date and 0) as strings', () => {
 		expect(
 			extractCardFields({
 				id: 'a',
@@ -958,13 +1033,49 @@ describe('CardYamlEditorView: field editor', () => {
 				deps: { requires: [] },
 				anki: { nid: 1 },
 				Front: 'q',
-				Back: 7,
+				Back: 0,
+				When: new Date('1945-05-08T00:00:00.000Z'),
 				Empty: null,
 				Missing: undefined,
 				Nested: { x: 1 },
 				__line__: 3,
 			}),
-		).toEqual({ Front: 'q', Back: '7' });
+		).toEqual({ Front: 'q', Back: '0', When: '1945-05-08' });
+	});
+
+	it('renderFieldEditor preserves scalar deps.requires and displays Date fields', () => {
+		jest.useFakeTimers();
+		try {
+			const sample = {
+				id: 'a',
+				Front: 'VE Day?',
+				Back: new Date('1945-05-08T00:00:00.000Z'),
+				deps: { requires: 'WWII', related: 'Europe' },
+			};
+			const { view } = makeView([sample]);
+			const textareaTexts: string[] = [];
+			const group = createMockElement('div', {
+				createEl: jest.fn((tag: string, o: any) => {
+					if (tag === 'textarea') textareaTexts.push(o.text);
+					return createMockElement(tag, { ...o, style: {}, value: o?.text });
+				}),
+			});
+			view.fieldEditorContainer = createMockElement('div', {
+				createDiv: jest.fn(() => group),
+			});
+			view.cards = [sample];
+			view.fileModel = 'Basic';
+			const depInit: Record<string, string[]> = {};
+			view.renderDependencySection = jest.fn((label: string, init: string[]) => {
+				depInit[label] = init;
+			});
+			view.renderFieldEditor();
+
+			expect(textareaTexts).toEqual(['VE Day?', '1945-05-08']);
+			expect(depInit).toEqual({ requires: ['WWII'], related: ['Europe'] });
+		} finally {
+			jest.useRealTimers();
+		}
 	});
 
 	it('getCardModel prefers the card model over the note model', () => {
@@ -1095,15 +1206,21 @@ describe('CardYamlEditorView: Anki links and warnings', () => {
 			},
 		});
 
-		it('flags a card whose note id is among the problematic cards', async () => {
+		it('flags a card whose note id (numeric or Arete-quoted string) is among the problematic cards', async () => {
 			const { view } = makeView(
-				[{ id: 'a', anki: { nid: 5 } }, { id: 'b', anki: { nid: 6 } }, { id: 'c' }],
-				statsFor([{ noteId: 6 }]),
+				[
+					{ id: 'a', anki: { nid: '5' } },
+					{ id: 'b', anki: { nid: '6' } },
+					{ id: 'c', anki: { nid: 7 } },
+					{ id: 'd' },
+				],
+				statsFor([{ noteId: 6 }, { noteId: 7 }]),
 			);
 			await view.loadCards();
 			expect(view.getCardWarning(0)).toBe(false);
 			expect(view.getCardWarning(1)).toBe(true);
-			expect(view.getCardWarning(2)).toBe(false);
+			expect(view.getCardWarning(2)).toBe(true);
+			expect(view.getCardWarning(3)).toBe(false);
 		});
 
 		it('is false when the note has no stats or no problematic list', async () => {

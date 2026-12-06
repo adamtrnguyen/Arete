@@ -1,6 +1,8 @@
 import * as path from 'path';
 import { App, FileSystemAdapter, TFile } from 'obsidian';
+import { isMap, parseDocument } from 'yaml';
 import { isReservedCardKey } from '@/domain/cardKeys';
+import { splitFrontmatter } from '@/domain/frontmatter';
 import { FileChecker } from '@/domain/ports';
 
 export interface BrokenReference {
@@ -104,14 +106,22 @@ export class LinkCheckerService {
 			if (!first || NON_YAML_FIRST_SECTIONS.has(first.type)) return null;
 		}
 
-		// Strip UTF-8 BOM only; leading blank lines before `---` make a thematic break, not YAML.
-		const text = (await this.app.vault.cachedRead(file)).replace(/^\uFEFF/, '');
-		if (!/^---[ \t]*\r?\n/.test(text)) return null;
+		const text = await this.app.vault.cachedRead(file);
+		const split = splitFrontmatter(text);
+		if (split === null) return null;
 
-		// Check for empty frontmatter explicitly (e.g. --- followed directly by ---, or whitespace)
-		if (/^---[ \t]*\r?\n[ \t]*---(?=[ \t]*(?:\r?\n|$))/.test(text)) return 'empty';
-		// Verify a closing `---` fence exists so a leading horizontal rule is not misreported.
-		if (/\r?\n---[ \t]*(?:\r?\n|$)/.test(text)) return 'invalid';
+		if (split.status === 'closed') {
+			return split.raw.trim().length === 0 ? 'empty' : 'invalid';
+		}
+
+		// Unclosed opening `---`: ignore a leading horizontal rule followed by markdown
+		// (e.g. `---\n# Heading`), but report unclosed YAML frontmatter (matching Python).
+		if (split.raw.trim().length === 0) return null;
+		const probe = parseDocument(split.raw, { keepSourceTokens: false, prettyErrors: false });
+		if (isMap(probe.contents) && probe.contents.items.length > 0) return 'invalid';
+		if (probe.errors.length > 0 && /(?:^|\n)(?:arete|cards)\s*:/.test(split.raw)) {
+			return 'invalid';
+		}
 		return null;
 	}
 

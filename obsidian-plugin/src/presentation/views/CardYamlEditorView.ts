@@ -14,8 +14,15 @@ import { EditorView, lineNumbers, keymap } from '@codemirror/view';
 import { EditorState, Annotation } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { yaml } from '@codemirror/lang-yaml';
+import { isMap, isSeq, YAMLSeq, type Document } from 'yaml';
 import { AnkiBrowser } from '@/domain/ports';
+import { formatYamlScalar, parseAnkiId } from '@/domain/frontmatter';
 import { AretePluginSettings } from '@/domain/settings';
+import {
+	createStyledYamlNode,
+	editFrontmatter,
+	syncYamlMap,
+} from '@/application/services/FrontmatterService';
 import { StatsService } from '@application/services/StatsService';
 import { TemplateRenderer } from '@application/services/TemplateRenderer';
 import { DependencyField } from '@/presentation/components/DependencyField';
@@ -277,8 +284,8 @@ export class CardYamlEditorView extends ItemView {
 				item.addClass('is-active');
 			}
 
-			const rawFront = card?.['Front'] ?? card?.['Text'] ?? '';
-			const frontText = typeof rawFront === 'string' ? rawFront : String(rawFront);
+			const frontText =
+				formatYamlScalar(card?.['Front']) ?? formatYamlScalar(card?.['Text']) ?? '';
 			if (frontText) {
 				setTooltip(item, frontText.substring(0, 50) + (frontText.length > 50 ? '...' : ''));
 			}
@@ -744,22 +751,27 @@ export class CardYamlEditorView extends ItemView {
 
 		this.inFlightWrites++;
 		try {
-			await this.app.fileManager.processFrontMatter(target.file, (frontmatter) => {
-				if (!Array.isArray(frontmatter.cards)) return;
+			await editFrontmatter(this.app, target.file, (doc) => {
+				const cardsNode = doc.get('cards', true);
+				if (!isSeq(cardsNode)) return false;
 				let writeIndex = target.cardIndex;
-				if (target.cardId && frontmatter.cards[writeIndex]?.id !== target.cardId) {
-					const found = frontmatter.cards.findIndex(
-						(c: CardData) => c && typeof c === 'object' && c.id === target.cardId,
+				const currentItem = cardsNode.items[writeIndex];
+				const currentId = isMap(currentItem) ? currentItem.get('id') : undefined;
+				if (target.cardId && currentId !== target.cardId) {
+					const found = cardsNode.items.findIndex(
+						(c) => isMap(c) && c.get('id') === target.cardId,
 					);
-					if (found === -1) return;
+					if (found === -1) return false;
 					writeIndex = found;
 				}
-				const existing = frontmatter.cards[writeIndex];
-				if (!existing) return;
-				const merged = this.mergeSyncMetadata(existing, updatedCard);
-				frontmatter.cards[writeIndex] = merged;
+				const existingNode = cardsNode.items[writeIndex];
+				if (!isMap(existingNode)) return false;
+				const existingObj = existingNode.toJSON() as CardData;
+				const merged = this.mergeSyncMetadata(existingObj, updatedCard);
+				syncYamlMap(doc, existingNode, merged);
 				written.card = cloneValue(merged);
 				written.index = writeIndex;
+				return true;
 			});
 			this.recordOwnWrite(target.file);
 		} finally {
@@ -883,8 +895,8 @@ export class CardYamlEditorView extends ItemView {
 		if (!stats || !stats.problematicCards) return false;
 
 		const card = this.cards[index];
-		const nid = card?.['anki']?.['nid'];
-		if (!nid) return false;
+		const nid = parseAnkiId(card?.['anki']?.['nid']);
+		if (nid === null) return false;
 
 		return stats.problematicCards.some((c) => c.noteId === nid);
 	}
@@ -952,7 +964,7 @@ export class CardYamlEditorView extends ItemView {
 	 */
 	private async mutateCards(
 		errorLabel: string,
-		mutate: (frontmatter: Record<string, any>) => boolean,
+		mutate: (doc: Document) => boolean,
 		nextIndex: (cardCount: number) => number,
 	): Promise<void> {
 		const activeFile = this.app.workspace.getActiveFile();
@@ -963,10 +975,16 @@ export class CardYamlEditorView extends ItemView {
 		let updatedCards: CardData[] | null = null;
 		this.inFlightWrites++;
 		try {
-			await this.app.fileManager.processFrontMatter(activeFile, (frontmatter) => {
-				if (mutate(frontmatter) && Array.isArray(frontmatter.cards)) {
-					updatedCards = frontmatter.cards.map((c: CardData) => cloneValue(c));
+			await editFrontmatter(this.app, activeFile, (doc) => {
+				if (!mutate(doc)) return false;
+				const cardsNode = doc.get('cards', true);
+				if (isSeq(cardsNode)) {
+					const raw = cardsNode.toJSON();
+					if (Array.isArray(raw)) {
+						updatedCards = raw.map((c) => cloneValue(c as CardData));
+					}
 				}
+				return true;
 			});
 			this.recordOwnWrite(activeFile);
 		} catch (e) {
@@ -991,14 +1009,19 @@ export class CardYamlEditorView extends ItemView {
 		const insertIndex = this.cards.length === 0 ? 0 : this.currentCardIndex + 1;
 		await this.mutateCards(
 			'add card',
-			(frontmatter) => {
-				if (frontmatter.arete !== true) frontmatter.arete = true;
-				if (!Array.isArray(frontmatter.cards)) frontmatter.cards = [];
-				frontmatter.cards.splice(insertIndex, 0, {
+			(doc) => {
+				if (doc.get('arete') !== true) doc.set('arete', true);
+				const existingCards = doc.get('cards', true);
+				const cardsNode = isSeq(existingCards) ? existingCards : new YAMLSeq();
+				if (!isSeq(existingCards)) {
+					doc.set('cards', cardsNode);
+				}
+				const newCard = createStyledYamlNode(doc, {
 					model: 'Basic',
 					Front: '',
 					Back: '',
 				});
+				cardsNode.items.splice(insertIndex, 0, newCard);
 				return true;
 			},
 			(count) => Math.min(insertIndex, Math.max(0, count - 1)),
@@ -1008,9 +1031,10 @@ export class CardYamlEditorView extends ItemView {
 	async deleteCard(index: number) {
 		await this.mutateCards(
 			'delete card',
-			(frontmatter) => {
-				if (!Array.isArray(frontmatter.cards)) return false;
-				frontmatter.cards.splice(index, 1);
+			(doc) => {
+				const cardsNode = doc.get('cards', true);
+				if (!isSeq(cardsNode)) return false;
+				cardsNode.items.splice(index, 1);
 				return true;
 			},
 			(count) =>
@@ -1021,10 +1045,11 @@ export class CardYamlEditorView extends ItemView {
 	async reorderCards(fromIndex: number, toIndex: number) {
 		await this.mutateCards(
 			'reorder cards',
-			(frontmatter) => {
-				if (!Array.isArray(frontmatter.cards)) return false;
-				const [removed] = frontmatter.cards.splice(fromIndex, 1);
-				frontmatter.cards.splice(toIndex, 0, removed);
+			(doc) => {
+				const cardsNode = doc.get('cards', true);
+				if (!isSeq(cardsNode)) return false;
+				const [removed] = cardsNode.items.splice(fromIndex, 1);
+				cardsNode.items.splice(toIndex, 0, removed);
 				return true;
 			},
 			() => {

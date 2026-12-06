@@ -105,11 +105,11 @@ describe('parses per transaction', () => {
 		expect(parse).not.toHaveBeenCalled();
 	});
 
-	it('parses a note without frontmatter whose body has a cards key', () => {
+	it('ignores a note without frontmatter even if its body has a cards: line', () => {
 		const e = editor('# Title\ncards:\n  - Front: q\n    Back: a\n');
 		parse.mockClear();
 		e.apply({ changes: { from: e.view.state.doc.length, insert: 'x' } });
-		expect(parse).toHaveBeenCalledTimes(1);
+		expect(parse).not.toHaveBeenCalled();
 	});
 
 	it('parses once when only the highlight is registered', () => {
@@ -184,5 +184,34 @@ describe('highlight decorations', () => {
 		}
 		expect(classes).toContain('arete-yaml-cloze arete-yaml-cloze-4');
 		expect(classes.join(' ')).not.toContain('arete-yaml-cloze-0');
+	});
+
+	it('uses the YAML AST so key-like text inside |2- # note block scalars is never highlighted as a key', () => {
+		const doc = [
+			'---',
+			'arete: true',
+			'cards:',
+			'  - "Back-Extra": |2- # trailing comment',
+			'      line one',
+			'      Front: not a yaml key',
+			'---',
+		].join('\n');
+		const e = editor(doc);
+		const marks: Array<{ text: string; cls: string }> = [];
+		for (const it = e.highlight.decorations.iter(); it.value; it.next()) {
+			const cls = (it.value as any).spec?.class;
+			if (cls && it.to > it.from) {
+				marks.push({ text: e.view.state.doc.sliceString(it.from, it.to), cls });
+			}
+		}
+		expect(marks).toContainEqual({ text: '"Back-Extra":', cls: 'arete-yk arete-yk-field' });
+		expect(marks.some((m) => m.text.startsWith('Front:') && m.cls.includes('arete-yk'))).toBe(
+			false,
+		);
+		expect(
+			marks.some(
+				(m) => m.text === 'Front: not a yaml key' && m.cls === 'arete-yv arete-yv-field',
+			),
+		).toBe(true);
 	});
 });

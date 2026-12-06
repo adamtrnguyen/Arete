@@ -1,5 +1,25 @@
 import { App, TFile, Notice } from 'obsidian';
+import { parseDocument } from 'yaml';
 import { GraphService } from '@application/services/GraphService';
+import { splitFrontmatter } from '@/domain/frontmatter';
+
+function wireVaultProcess(app: App, initialContent: string) {
+	let content = initialContent;
+	(app.vault.process as jest.Mock).mockImplementation(
+		async (_file: TFile, fn: (data: string) => string) => {
+			content = fn(content);
+			return content;
+		},
+	);
+	return {
+		getContent: () => content,
+		getFrontmatter: () => {
+			const split = splitFrontmatter(content);
+			if (!split || split.status !== 'closed') return {};
+			return parseDocument(split.raw).toJSON() ?? {};
+		},
+	};
+}
 
 describe('GraphService', () => {
 	let service: GraphService;
@@ -22,64 +42,73 @@ describe('GraphService', () => {
 		expect(service.calculateRetentionState({ score: 0.25 } as any)).toBe('low');
 	});
 
-	test('updateGraphTags adds tag to frontmatter', async () => {
+	test('updateGraphTags adds tag to frontmatter while preserving YAML comments and block scalars', async () => {
 		const file = { path: 'test.md' } as TFile;
 		const stats = { score: 0.25 } as any; // low
-
-		(app.fileManager.processFrontMatter as jest.Mock).mockImplementation((f, cb) => {
-			const fm = { tags: ['existing'] };
-			cb(fm);
-			expect(fm.tags).toContain('arete/retention/low');
-			expect(fm.tags).not.toContain('arete/retention/high');
-			expect(fm.tags).toContain('existing');
-		});
+		const store = wireVaultProcess(
+			app,
+			[
+				'---',
+				'# keep this top comment',
+				'arete: true',
+				'tags:',
+				'  - existing',
+				'cards:',
+				'  # keep card comment',
+				'  - Front: |-',
+				'      What is $\\alpha$?',
+				'    Back: A',
+				'---',
+				'Body text',
+			].join('\n'),
+		);
 
 		const changed = await service.updateGraphTags(file, stats);
 		expect(changed).toBe(true);
-		expect(app.fileManager.processFrontMatter).toHaveBeenCalled();
+		expect(app.vault.process).toHaveBeenCalledTimes(1);
+		const fm = store.getFrontmatter();
+		expect(fm.tags).toContain('arete/retention/low');
+		expect(fm.tags).not.toContain('arete/retention/high');
+		expect(fm.tags).toContain('existing');
+		// Comments and |- block scalars survive intact
+		expect(store.getContent()).toContain('# keep this top comment');
+		expect(store.getContent()).toContain('# keep card comment');
+		expect(store.getContent()).toContain('Front: |-');
+		expect(store.getContent()).toContain('What is $\\alpha$?');
 	});
 
 	test('updateGraphTags handles string tags', async () => {
 		const file = { path: 'test.md' } as TFile;
 		const stats = { score: 0.05 } as any; // high
-
-		(app.fileManager.processFrontMatter as jest.Mock).mockImplementation((f, cb) => {
-			const fm = { tags: 'single-string' };
-			cb(fm);
-			expect(fm.tags).toEqual(['single-string', 'arete/retention/high']);
-		});
+		const store = wireVaultProcess(app, '---\ntags: single-string\n---\n');
 
 		await service.updateGraphTags(file, stats);
+		expect(store.getFrontmatter().tags).toEqual(['single-string', 'arete/retention/high']);
 	});
 
 	test('updateGraphTags returns early if disabled', async () => {
 		settings.graph_coloring_enabled = false;
 		await service.updateGraphTags({} as any, {} as any);
-		expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+		expect(app.vault.process).not.toHaveBeenCalled();
 	});
 
 	test('clearGraphTags removes prefix matching tags', async () => {
 		const file = { path: 'test.md' } as TFile;
-
-		(app.fileManager.processFrontMatter as jest.Mock).mockImplementation((f, cb) => {
-			const fm = { tags: ['arete/retention/high', 'other'] };
-			cb(fm);
-			expect(fm.tags).toEqual(['other']);
-		});
+		const store = wireVaultProcess(
+			app,
+			'---\ntags:\n  - arete/retention/high\n  - other\n---\n',
+		);
 
 		await service.clearGraphTags(file);
+		expect(store.getFrontmatter().tags).toEqual(['other']);
 	});
 
 	test('clearGraphTags handles string tags', async () => {
 		const file = { path: 'test.md' } as TFile;
-
-		(app.fileManager.processFrontMatter as jest.Mock).mockImplementation((f, cb) => {
-			const fm = { tags: 'arete/retention/high' };
-			cb(fm);
-			expect(fm.tags).toEqual([]);
-		});
+		const store = wireVaultProcess(app, '---\ntags: arete/retention/high\n---\n');
 
 		await service.clearGraphTags(file);
+		expect(store.getFrontmatter().tags).toEqual([]);
 	});
 
 	test('clearAllTags iterates through vault markdown files', async () => {
@@ -103,7 +132,7 @@ describe('GraphService', () => {
 		const file = { path: 'test.md' } as TFile;
 		await service.updateGraphTags(file, { score: 0.25 } as any);
 		await service.clearGraphTags(file);
-		expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+		expect(app.vault.process).not.toHaveBeenCalled();
 
 		await service.clearAllTags();
 		expect(Notice).toHaveBeenCalledWith('Graph tag prefix is empty.');
@@ -112,26 +141,31 @@ describe('GraphService', () => {
 	test('matches exact prefix boundary and preserves non-string and sibling tags', async () => {
 		const file = { path: 'test.md' } as TFile;
 		const stats = { score: 0.25 } as any;
-
-		(app.fileManager.processFrontMatter as jest.Mock).mockImplementation((_f, cb) => {
-			const fm = {
-				tags: [
-					'#arete/retention/high',
-					'arete/retention',
-					'arete/retention-notes',
-					42,
-					null,
-				],
-			};
-			cb(fm);
-			expect(fm.tags).toEqual(['arete/retention-notes', 42, null, 'arete/retention/low']);
-		});
+		const store = wireVaultProcess(
+			app,
+			[
+				'---',
+				'tags:',
+				"  - '#arete/retention/high'",
+				'  - arete/retention',
+				'  - arete/retention-notes',
+				'  - 42',
+				'  - null',
+				'---',
+			].join('\n'),
+		);
 
 		await service.updateGraphTags(file, stats);
-		expect(app.fileManager.processFrontMatter).toHaveBeenCalledTimes(1);
+		expect(app.vault.process).toHaveBeenCalledTimes(1);
+		expect(store.getFrontmatter().tags).toEqual([
+			'arete/retention-notes',
+			42,
+			null,
+			'arete/retention/low',
+		]);
 	});
 
-	test('skips processFrontMatter when cached tags already have the exact target tag', async () => {
+	test('skips vault.process when cached tags already have the exact target tag', async () => {
 		const file = { path: 'test.md' } as TFile;
 		(app.metadataCache.getFileCache as jest.Mock).mockReturnValue({
 			frontmatter: { tags: ['topic', 'arete/retention/high'] },
@@ -139,7 +173,7 @@ describe('GraphService', () => {
 
 		const changed = await service.updateGraphTags(file, { score: 0.05 } as any);
 		expect(changed).toBe(false);
-		expect(app.fileManager.processFrontMatter).not.toHaveBeenCalled();
+		expect(app.vault.process).not.toHaveBeenCalled();
 	});
 
 	test('clearAllTags pre-filters files using metadataCache', async () => {

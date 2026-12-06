@@ -148,8 +148,9 @@ describe('CardParserService.noCardsResult', () => {
 	it('needs the full parse for a top-level cards key anywhere parseCards looks', () => {
 		for (const text of [
 			'---\ncards: []\n---\n',
-			'# No frontmatter\ncards:\n  - Front: q\n',
 			'---\nunclosed: true\ncards:\n  - Front: q\n',
+			'---\n"cards":\n  - Front: q\n---\n',
+			'---\n{cards: [{Front: q}]}\n---\n',
 		]) {
 			expect(expectAgrees(text)).toBeNull();
 		}
@@ -161,6 +162,7 @@ describe('CardParserService.noCardsResult', () => {
 			'---',
 			'---\n---',
 			'plain text',
+			'# No frontmatter\ncards:\n  - Front: q\n',
 			'---\ntitle: x\n---\n# Body\n',
 			'---\ntags:\n  - a\n  cards:\n    - Front: q\n---\n',
 			'---\ntitle: x\n---\ncards:\n  - Front: in the body, after the frontmatter\n',

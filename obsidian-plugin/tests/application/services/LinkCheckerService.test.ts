@@ -118,6 +118,22 @@ describe('LinkCheckerService', () => {
 			expect(await service.getInvalidFrontmatter({ path: 'hr2.md' } as TFile)).toBeNull();
 		});
 
+		test('detects unclosed YAML frontmatter consistently with Python', async () => {
+			const file = { path: 'unclosed.md' } as TFile;
+			(app.metadataCache.getFileCache as jest.Mock).mockReturnValue({});
+			((app.vault as any).cachedRead as jest.Mock).mockResolvedValue(
+				'---\narete: true\ncards:\n  - Front: Q\n    Back: A\n',
+			);
+			plugin.checkService.getCheckResult.mockResolvedValue({
+				ok: false,
+				errors: [{ line: 2, message: 'Unclosed YAML frontmatter.' }],
+			});
+
+			const result = await service.getInvalidFrontmatter(file);
+			expect(result?.linkText).toBe('INVALID YAML');
+			expect(result?.errorMessage).toContain('Unclosed YAML frontmatter');
+		});
+
 		test('detects invalid YAML and uses CLI for reason', async () => {
 			const file = { path: 'invalid.md' } as TFile;
 			(app.metadataCache.getFileCache as jest.Mock).mockReturnValue({});
