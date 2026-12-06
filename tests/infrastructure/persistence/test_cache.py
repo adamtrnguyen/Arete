@@ -173,6 +173,37 @@ def test_corrupt_cache_db_is_auto_rebuilt_with_wal_mode(tmp_path):
         cache.close()
 
 
+def test_corrupt_cache_closes_connection_before_unlinking(tmp_path, monkeypatch):
+    """Windows raises WinError 32 on unlink if the failed SQLite handle stays open."""
+    db_path = tmp_path / "corrupt.db"
+    db_path.write_bytes(b"NOT A VALID SQLITE DATABASE" * 50)
+
+    events: list[str] = []
+    real_connect = sqlite3.connect
+
+    class TrackingConnection(sqlite3.Connection):
+        def close(self) -> None:
+            events.append("close")
+            super().close()
+
+    def tracking_connect(*args, **kwargs):
+        kwargs.setdefault("factory", TrackingConnection)
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", tracking_connect)
+
+    class TrackingCache(ContentCache):
+        def _unlink_corrupt_files(self) -> None:
+            events.append("unlink")
+            super()._unlink_corrupt_files()
+
+    cache = TrackingCache(db_path=db_path)
+    try:
+        assert events == ["close", "unlink"]
+    finally:
+        cache.close()
+
+
 def test_file_meta_serializes_yaml_dates_and_datetimes(tmp_path):
     """Obsidian YAML date/datetime frontmatter fields round-trip in the stat cache."""
     import datetime

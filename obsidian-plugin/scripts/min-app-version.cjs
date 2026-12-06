@@ -19,8 +19,9 @@ const cmp = (a, b) => {
 	for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
 	return 0;
 };
+const toPosix = (p) => p.replace(/\\/g, '/');
 const isObsidian = (d) =>
-	d.getSourceFile().fileName.endsWith('node_modules/obsidian/obsidian.d.ts');
+	toPosix(d.getSourceFile().fileName).endsWith('node_modules/obsidian/obsidian.d.ts');
 const sinceOf = (d) => {
 	const tag = ts.getJSDocTags(d).find((t) => t.tagName.text === 'since');
 	if (!tag) return null;
@@ -35,9 +36,10 @@ const cfg = ts.parseJsonConfigFileContent(
 	ts.sys,
 	dir,
 );
-const srcRoot = path.join(dir, 'src') + path.sep;
+// TypeScript always normalizes file names to POSIX forward slashes, even on Windows.
+const srcRoot = `${toPosix(path.join(dir, 'src'))}/`;
 const program = ts.createProgram({
-	rootNames: cfg.fileNames.filter((f) => f.startsWith(srcRoot)),
+	rootNames: cfg.fileNames.filter((f) => toPosix(f).startsWith(srcRoot)),
 	options: { ...cfg.options, noEmit: true },
 });
 const checker = program.getTypeChecker();
@@ -47,11 +49,11 @@ const record = (sf, node, name, since) => {
 	const key = `${name}@${since}`;
 	if (uses.has(key)) return;
 	const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-	uses.set(key, `${path.relative(dir, sf.fileName)}:${line + 1}`);
+	uses.set(key, `${toPosix(path.relative(dir, sf.fileName))}:${line + 1}`);
 };
 
 for (const sf of program.getSourceFiles()) {
-	if (!sf.fileName.startsWith(srcRoot)) continue;
+	if (!toPosix(sf.fileName).startsWith(srcRoot)) continue;
 	const handled = new Set(); // callee identifiers settled through their resolved overload
 	(function visit(n) {
 		if (ts.isCallExpression(n) || ts.isNewExpression(n)) {

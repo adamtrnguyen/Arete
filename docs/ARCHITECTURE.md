@@ -86,7 +86,7 @@ src/arete/
 | `interface` | 5 | 1428 | application, composition |
 | `composition` | 2 | 324 | application, infrastructure, domain |
 | `application` | 20 | 6737 | domain (ports only) |
-| `infrastructure` | 11 | 2404 | domain |
+| `infrastructure` | 11 | 2408 | domain |
 | `domain` | 9 | 899 | nothing in arete |
 
 The import rules in the last column are enforced by `just layers`

@@ -7,6 +7,7 @@ import base64
 import dataclasses
 import importlib.util
 import json
+import os
 import socket
 import sys
 import time
@@ -508,12 +509,13 @@ def test_arete_report_current_card_suspends_captured_card_even_if_reviewer_chang
     # copy_obsidian_source reads vault_root dynamically via util.setting and expands ~
     reviewer.card = card_a
     mod.copy_obsidian_source()
-    assert mod._clipboard_state["text"] == "/my/vault/a.md (card: arete_A)"
+    assert mod._clipboard_state["text"] == f"{os.path.join('/my/vault', 'a.md')} (card: arete_A)"
 
     mod_tilde = _load_arete_module(fake_mw, {"vault_root": "~/Vault"}, warnings, tooltips)
     mod_tilde.copy_obsidian_source()
     assert (
-        mod_tilde._clipboard_state["text"] == f"{Path('~/Vault').expanduser()}/a.md (card: arete_A)"
+        mod_tilde._clipboard_state["text"]
+        == f"{os.path.join(os.path.expanduser('~/Vault'), 'a.md')} (card: arete_A)"
     )
 
 

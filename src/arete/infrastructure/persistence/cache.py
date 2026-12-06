@@ -38,9 +38,13 @@ class ContentCache(ContentCachePort):
 
     def _open_conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        if str(self.db_path) != ":memory:":
-            conn.execute("PRAGMA busy_timeout = 5000")
-            conn.execute("PRAGMA journal_mode = WAL")
+        try:
+            if str(self.db_path) != ":memory:":
+                conn.execute("PRAGMA busy_timeout = 5000")
+                conn.execute("PRAGMA journal_mode = WAL")
+        except Exception:
+            conn.close()
+            raise
         return conn
 
     def _unlink_corrupt_files(self) -> None:

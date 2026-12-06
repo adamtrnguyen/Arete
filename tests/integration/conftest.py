@@ -85,12 +85,16 @@ def _anki_container(tmp_path_factory):
     if fixture_prefs.exists():
         shutil.copy(fixture_prefs, prefs_dir / "prefs21.db")
 
-    # Create media directory
+    # Create media and addons21 directories
+    (prefs_dir / "addons21").mkdir(parents=True, exist_ok=True)
     media_dir = anki_data / ".local/share/Anki2/User 1/collection.media"
     media_dir.mkdir(parents=True)
 
-    # Make writable for container uid 1000
-    os.chmod(anki_data, 0o777)
+    # Make the entire seeded tree writable for container uid 1000 on Linux hosts
+    for dirpath, _dirnames, filenames in os.walk(anki_data):
+        os.chmod(dirpath, 0o777)
+        for filename in filenames:
+            os.chmod(Path(dirpath) / filename, 0o666)
 
     arete_plugin = (project_root / "arete_ankiconnect").resolve()
 
