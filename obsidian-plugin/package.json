@@ -1,6 +1,6 @@
 {
   "name": "arete",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "Sync Obsidian vault to Anki",
   "main": "main.js",
   "scripts": {

@@ -1,5 +1,55 @@
 # Changelog
 
+## 4.2.0
+
+Unified YAML 1.2 Core Schema + `yaml` v2 AST parsing across Python and the Obsidian
+plugin, 37% smaller plugin bundle, native `obsidian://arete` add-on navigation,
+cross-deck queue controls, and Windows/Linux CI hardening.
+
+### Added
+
+- **Unified YAML 1.2 Core Schema & `yaml` v2 AST across Python and Obsidian.**
+  - Python frontmatter loading now follows YAML 1.2 Core Schema (no YAML 1.1
+    `yes`/`no`/`on`/`off` boolean coercion or silent duplicate keys), preserves
+    tabs inside block scalars, and preserves falsy scalar fields (`0`, `false`).
+  - The Obsidian plugin (`CardParserService`, `CardYamlHighlight`,
+    `FrontmatterService`, `GraphService`, `LinkCheckerService`, and `StatsService`)
+    now uses the `yaml` v2 AST for parsing, syntax highlighting, and comment- and
+    style-preserving frontmatter edits, backed by a shared cross-runtime parity
+    fixture tested in both Pytest and Jest.
+- **Cross-deck prerequisites toggle in Dashboard Queue Builder.** `QueueBuilderTab`
+  and `AreteClient` expose `--cross-deck`, and `arete anki queue-deck` unifies on
+  the default `Arete::Queue` deck name.
+- **Native `obsidian://arete` protocol in `arete_ankiconnect`.** The Anki "Open in
+  Obsidian" shortcut now uses Arete's built-in protocol instead of requiring the
+  third-party `obsidian://advanced-uri` plugin.
+
+### Fixed
+
+- **FSRS-6 forgetting curve in `CardStatsModal`.** Exports the resolved FSRS-6
+  power-law decay from `MetricsCalculator.enrich` and computes the forgetting curve
+  and optimal interval with FSRS-6 math instead of hardcoded FSRS-4.0.
+- **Windows cache auto-recovery & cross-platform reliability.**
+  - Fixed `ContentCache._open_conn()` leaking an open SQLite handle when `PRAGMA`
+    fails on a corrupt database (which triggered `WinError 32` during rebuild on
+    Windows).
+  - Normalized Windows paths in `obsidian-plugin/scripts/min-app-version.cjs` and
+    fixed Linux UID permissions when seeding Dockerized Anki integration data.
+- **Plugin & YAML edge cases.** Fixed indentless PyYAML list handling and empty
+  `cards: []` ranges, propagated settings changes to `AreteClient` and
+  `TemplateRenderer` on save, and cleared the `debugLog` toggle on `onunload()`.
+
+### Changed
+
+- **37% smaller Obsidian plugin bundle.** Lazy-loaded the 3D force graph and trimmed
+  redundant dependencies and dead code across Python, the Anki add-on, and the
+  Obsidian plugin.
+- Consolidated backend sync CLI/orchestrator, `PrunePort`, and `AnkiConnectClient`
+  lifecycle, plus plugin `AreteProcesses.exec` and shared graph/editor scaffolding.
+- Modernized the developer toolchain (`ty`, `zensical`, `prek`, Node 26, Python 3.14)
+  and tightened `import-linter`, `vulture`, complexity, and Anki version-pin parity
+  gates.
+
 ## 4.1.0
 
 FSRS-6 forgetting-curve support, broad sync/add-on/plugin hardening across Python,
