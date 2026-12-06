@@ -82,7 +82,7 @@ fmt-check:
 
 # Static type checking
 types:
-    uv run ty check {{SRC}}
+    uv run ty check {{SRC}} scripts/
 
 # Check architectural layers and isolation
 layers:
