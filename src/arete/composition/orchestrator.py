@@ -6,7 +6,7 @@ import logging
 import platform
 import signal
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -175,7 +175,7 @@ async def run_sync_logic(
 
 
 @contextlib.contextmanager
-def sigterm_cancels() -> Iterator[None]:
+def sigterm_cancels() -> Generator[None, None, None]:
     """While the block runs, SIGTERM cancels the running task instead of killing the process.
 
     The cancellation lands at the task's next await. No vault write awaits, so a file is

@@ -85,7 +85,7 @@ src/arete/
 |---|---|---|---|
 | `interface` | 5 | 1468 | application, composition |
 | `composition` | 2 | 300 | application, infrastructure, domain |
-| `application` | 20 | 6617 | domain (ports only) |
+| `application` | 20 | 6619 | domain (ports only) |
 | `infrastructure` | 11 | 2447 | domain |
 | `domain` | 9 | 908 | nothing in arete |
 
@@ -165,7 +165,7 @@ The logic holds no state of its own. The state lives in Obsidian (text) and Anki
 
 -   **Package management**: `uv`.
 -   **Task automation**: `just` (see the `justfile`).
--   **Code quality**: `ruff` for linting and formatting, `pyright` for types, `import-linter` for layers.
+-   **Code quality**: `ruff` for linting and formatting, `ty` for types, `import-linter` for layers.
 -   **Testing**: `pytest` for unit and e2e tests, and a Dockerized Anki for integration tests.
 
 ## Logging

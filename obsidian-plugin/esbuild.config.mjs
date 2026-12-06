@@ -10,6 +10,23 @@ if you want to view the source, please visit the github repository
 
 const prod = process.argv[2] === 'production';
 
+// `three-render-objects` statically imports `WebGPURenderer` from `three/webgpu` even
+// though `useWebGPU` defaults to false and Arete always uses WebGLRenderer. Stubbing it
+// avoids bundling 570 KB of unused three.webgpu.js alongside three.module.js.
+const dropUnusedWebGPU = {
+	name: 'drop-unused-three-webgpu',
+	setup(build) {
+		build.onResolve({ filter: /^three\/webgpu$/ }, () => ({
+			path: 'three/webgpu',
+			namespace: 'stub-webgpu',
+		}));
+		build.onLoad({ filter: /.*/, namespace: 'stub-webgpu' }, () => ({
+			contents: 'export class WebGPURenderer {}',
+			loader: 'js',
+		}));
+	},
+};
+
 const context = await esbuild.context({
 	banner: {
 		js: banner,
@@ -43,6 +60,7 @@ const context = await esbuild.context({
 	treeShaking: true,
 	outdir: '.',
 	minify: prod,
+	plugins: [dropUnusedWebGPU],
 });
 
 if (prod) {

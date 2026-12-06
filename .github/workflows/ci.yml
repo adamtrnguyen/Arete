@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.12"]
+        python-version: ["3.12", "3.14"]
 
     steps:
     - uses: actions/checkout@v7
@@ -88,7 +88,9 @@ jobs:
 
     - uses: actions/setup-node@v7
       with:
-        node-version: '24'
+        node-version: '26'
+        cache: 'npm'
+        cache-dependency-path: obsidian-plugin/package-lock.json
 
     - name: Install Dependencies
       run: |
@@ -129,7 +131,7 @@ jobs:
     - name: Build
       run: |
         cd obsidian-plugin
-        npm run build
+        npm run build:bundle
 
   integration:
     name: Integration Tests (${{ matrix.network_mode }})
@@ -155,8 +157,7 @@ jobs:
     - name: Start Anki (${{ matrix.network_mode }})
       run: |
         if [ "${{ matrix.network_mode }}" == "host" ]; then
-          uv run just setup-anki-data
-          docker compose -f docker/docker-compose.host.yml up -d
+          uv run just docker-up docker/docker-compose.host.yml
           echo "ANKI_CONNECT_URL=http://127.0.0.1:8765" >> $GITHUB_ENV
         else
           uv run just docker-up

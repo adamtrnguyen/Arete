@@ -5,6 +5,10 @@ on:
       - main
     paths:
       - "docs/**"
+      - "!docs/ARCHITECTURE.md"
+      - "!docs/CONTRIBUTING.md"
+      - "!docs/publishing.md"
+      - "!docs/history/**"
       - "mkdocs.yml"
       - "skills/arete/references/**"
   workflow_dispatch:
@@ -20,12 +24,20 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
 
       - name: Set up Python
         run: uv python install 3.12
 
-      - name: Install dependencies
-        run: uv sync --dev
+      - name: Install docs dependencies
+        run: uv sync --no-dev --group docs
 
-      - name: Build and Deploy
-        run: uv run mkdocs gh-deploy --force --strict
+      - name: Build site
+        run: uv run --no-sync zensical build --clean
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site

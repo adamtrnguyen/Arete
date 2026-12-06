@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Collection, Sequence
+from collections.abc import AsyncGenerator, Collection, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -319,7 +319,7 @@ class AnkiConnectAdapter(AnkiBridge):
         return self.client.url
 
     @asynccontextmanager
-    async def session(self) -> AsyncIterator[ConnectNoteSession]:
+    async def session(self) -> AsyncGenerator[ConnectNoteSession, None]:
         """Note reads and writes over AnkiConnect (`NoteStorePort`); nothing to open."""
         yield ConnectNoteSession(self)
 

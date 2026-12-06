@@ -4,7 +4,7 @@ import { createMockElement as baseElement } from '../../test-setup';
 
 // A chainable stand-in for d3, enough to run renderD3Graph: every call returns the same
 // selection, which records event handlers and runs `each` over the bound data.
-jest.mock('d3', () => {
+jest.mock('@/presentation/graph/D3', () => {
 	const handlers: Record<string, (...args: any[]) => any> = {};
 	let data: any[] = [];
 	const sel: any = new Proxy(function () {}, {
@@ -73,7 +73,7 @@ function liveChildren(c: Component): number {
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('LocalGraphView rendered markdown', () => {
-	const d3 = jest.requireMock('d3');
+	const d3 = jest.requireMock('@/presentation/graph/D3');
 	const node = {
 		id: 'arete_A',
 		title: '$x^2$ and **bold**',
@@ -271,7 +271,7 @@ describe('LocalGraphView 3D drawing teardown', () => {
  * the window (the right sidebar starts near x = 2000 on a wide screen).
  */
 describe('LocalGraphView tooltip position', () => {
-	const d3 = jest.requireMock('d3');
+	const d3 = jest.requireMock('@/presentation/graph/D3');
 	const node = { id: 'arete_A', title: 't', group: 'center', filePath: 'A.md', lineNumber: 1 };
 	let view: any;
 

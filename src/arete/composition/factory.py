@@ -7,7 +7,7 @@ Composition root: the only package allowed to import infrastructure adapters.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -56,7 +56,7 @@ async def get_anki_bridge(config: AppConfig) -> AnkiBridge:
 
 
 @contextmanager
-def opened_cache(db_path: Path | None = None) -> Iterator[ContentCache]:
+def opened_cache(db_path: Path | None = None) -> Generator[ContentCache, None, None]:
     """A ContentCache for the block; its database is closed when the block ends."""
     cache = _CacheImpl(db_path=db_path)
     try:
@@ -66,7 +66,7 @@ def opened_cache(db_path: Path | None = None) -> Iterator[ContentCache]:
 
 
 @contextmanager
-def opened_vault_service(config: AppConfig) -> Iterator[VaultService]:
+def opened_vault_service(config: AppConfig) -> Generator[VaultService, None, None]:
     """A VaultService for the block whose underlying cache connection closes on exit."""
     vault_root = require_vault_root(config)
     db_path = Path(config.cache_db) if config.cache_db else None

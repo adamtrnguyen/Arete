@@ -1,7 +1,7 @@
 import { GlobalGraphView } from '@/presentation/views/GlobalGraphView';
 import { createMockElement } from '../../test-setup';
 
-jest.mock('d3', () => jest.requireActual('../../mocks/d3-chain'));
+jest.mock('@/presentation/graph/D3', () => jest.requireActual('../../mocks/d3-chain'));
 
 /**
  * Hover highlight, with a d3 stand-in that runs renderD3. A hover only toggles classes
@@ -9,7 +9,7 @@ jest.mock('d3', () => jest.requireActual('../../mocks/d3-chain'));
  * the styling from before the hover, search dimming included.
  */
 describe('GlobalGraphView hover highlight', () => {
-	const d3 = jest.requireMock('d3');
+	const d3 = jest.requireMock('@/presentation/graph/D3');
 	const card = (id: string, filePath: string) => ({ id, title: id, filePath, lineNumber: 1 });
 
 	function draw(searchQuery: string) {

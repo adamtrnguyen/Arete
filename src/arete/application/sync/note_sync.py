@@ -745,7 +745,9 @@ class NoteSync:
             info.name, note.deck, _type_fields(info, note.fields), tuple(anki_tags(note.tags))
         )
 
-    async def _adopt_lost(self, s: NoteStoreSession, lost: list[tuple[_Card, Exception]]) -> None:
+    async def _adopt_lost(
+        self, s: NoteStoreSession, lost: Sequence[tuple[_Card, Exception]]
+    ) -> None:
         """A create whose reply was lost: the note found by the card's Arete id, if any."""
         if not lost:
             return

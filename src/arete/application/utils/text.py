@@ -4,10 +4,10 @@ import re
 import unicodedata
 from typing import Any
 
-import yaml  # type: ignore
+import yaml
 import yaml.constructor
 import yaml.error
-import yaml.scanner  # type: ignore
+import yaml.scanner
 
 from .common import sanitize
 

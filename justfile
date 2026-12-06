@@ -31,7 +31,7 @@ default:
     uv sync
     # Required until eslint-plugin-obsidianmd's transitive plugins declare ESLint 10 peers.
     {{NPM}} install --legacy-peer-deps
-    uv run pre-commit install
+    uv run prek install
 
 # --- Development ---
 
@@ -82,7 +82,7 @@ fmt-check:
 
 # Static type checking
 types:
-    uv run pyright {{SRC}}
+    uv run ty check {{SRC}}
 
 alias check-types := types
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -30,7 +30,7 @@ class AnkiDirectAdapter(AnkiBridge):
         self._sync_lock = asyncio.Lock()
 
     @asynccontextmanager
-    async def session(self) -> AsyncIterator[DirectNoteSession]:
+    async def session(self) -> AsyncGenerator[DirectNoteSession, None]:
         """The collection, open for one batch of note reads and writes (`NoteStorePort`).
 
         One session at a time: this backend opens the Anki SQLite file itself.

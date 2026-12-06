@@ -9,7 +9,7 @@
  */
 
 import { ItemView, WorkspaceLeaf, setIcon, setTooltip, TFile } from 'obsidian';
-import * as d3 from 'd3';
+import * as d3 from '@/presentation/graph/D3';
 
 import { DependencyResolver } from '@/application/services/DependencyResolver';
 import { CardNode, GlobalGraphResult, DependencyEdge } from '@/domain/graph/types';
@@ -507,7 +507,7 @@ export class GlobalGraphView extends ItemView {
 				.scale(k)
 				.translate(-(minX + maxX) / 2, -(minY + maxY) / 2);
 			svg.transition()
-				.duration(400)
+				.duration(GlobalGraphView.ZOOM_TO_FIT_MS)
 				.call((sel, t) => zoom.transform(sel, t), transform);
 		};
 		sim.on('end.fit', () => this.fitToView?.());

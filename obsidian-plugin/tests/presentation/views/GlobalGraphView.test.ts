@@ -144,7 +144,7 @@ describe('GlobalGraphView hover index', () => {
 });
 
 describe('GlobalGraphView search and resize', () => {
-	const d3 = jest.requireMock('d3');
+	const d3 = jest.requireMock('d3-force');
 
 	/** A stand-in for a d3 selection: records the last value set per attribute, per datum. */
 	function fakeSelection(data: any[]) {

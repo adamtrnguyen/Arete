@@ -6,7 +6,7 @@
  */
 
 import { ItemView, WorkspaceLeaf, setIcon, setTooltip, TFile, Component } from 'obsidian';
-import * as d3 from 'd3';
+import * as d3 from '@/presentation/graph/D3';
 
 import { DependencyResolver } from '@/application/services/DependencyResolver';
 import { LocalGraphResult } from '@/domain/graph/types';

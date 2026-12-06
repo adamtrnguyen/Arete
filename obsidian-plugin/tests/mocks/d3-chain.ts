@@ -2,7 +2,7 @@
  * A d3 stand-in that lets a view's render code run in jest. Every method chains; `data(arr)`
  * starts a selection bound to `arr` with one fake element per datum; `on` records handlers;
  * `attr` writes are logged in `attrLog`. Elements have a working `classList`.
- * Use as `jest.mock('d3', () => jest.requireActual('../../mocks/d3-chain'))`.
+ * Use as `jest.mock('@/presentation/graph/D3', () => jest.requireActual('../../mocks/d3-chain'))`.
  */
 
 export interface FakeElement {

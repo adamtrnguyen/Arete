@@ -88,7 +88,7 @@ Plugin must be reloaded (restart Anki) after code changes.
 | `just lint` | Ruff linter check (no fixes) |
 | `just fmt-check` | Ruff format check |
 | `just fix` | Opt-in fixers: ruff fix + format, prettier on the plugin |
-| `just types` | Pyright type checking (alias `check-types`) |
+| `just types` | Astral `ty` type checking (alias `check-types`) |
 | `just layers` | Import-linter layer enforcement (alias `check-architecture`) |
 | `just dead` | Vulture dead-code check |
 | `just qa` | The gate: every check at once, every failure named, never rewrites a file (`docs/CONTRIBUTING.md`) |
@@ -181,5 +181,5 @@ the reload (they keep running the old code).
 - Deps references: arete ULID (one card), basename (all cards in that file), or `folder/Name`
 - Agent skills that ship with arete live in `skills/` (curated list: `skills/README.md`)
 - Ruff for Python linting + formatting (line-length 100)
-- Pyright for Python type checking
+- `ty` for Python type checking
 - ESLint + Prettier for TypeScript

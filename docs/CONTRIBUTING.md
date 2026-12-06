@@ -18,7 +18,7 @@ the fixers are `just fix`.
 |---|---|
 | Python lint | `just lint` |
 | Python format | `just fmt-check` |
-| Types (pyright) | `just types` |
+| Types (ty) | `just types` |
 | Import contracts | `just layers` |
 | Dead code (vulture) | `just dead` |
 | Python tests | `just test` |
@@ -50,7 +50,7 @@ Or step by step:
 
 ```bash
 uv sync
-uvx pre-commit install   # pre-commit fixers, `just qa` on pre-push
+uv run prek install      # pre-commit fixers, `just qa` on pre-push
 cd obsidian-plugin && npm install --legacy-peer-deps
 ```
 
@@ -64,10 +64,10 @@ cd obsidian-plugin && npm install --legacy-peer-deps
 | Python unit tests | `just test` (6 pytest-xdist workers; `ARETE_TEST_WORKERS=0 just test` for one process) |
 | Python coverage | `just coverage` |
 | Integration tests | `just test-integration` (one process, one container) |
-| Build the plugin | `npm run build` |
-| Plugin tests | `npm test` (no coverage) |
+| Build the plugin | `just build-obsidian` |
+| Plugin tests | `just test-obsidian` (no coverage) |
 | Plugin coverage | `just coverage-obsidian` (enforces the threshold) |
-| Plugin lint | `npm run lint` |
+| Plugin lint | `just lint-obsidian` |
 
 ## Testing
 

@@ -1,5 +1,5 @@
 import { ButtonComponent } from 'obsidian';
-import * as d3 from 'd3';
+import type * as d3 from '@/presentation/graph/D3';
 import { CardNode, GlobalGraphResult } from '@/domain/graph/types';
 
 export interface FileGraphNode extends d3.SimulationNodeDatum {

@@ -30,7 +30,7 @@ module.exports = {
 		const transformed = esbuild.transformSync(sourceText, {
 			loader,
 			format: 'cjs',
-			target: 'node22',
+			target: 'node26',
 			sourcemap: 'inline',
 			sourcefile: sourcePath,
 		});

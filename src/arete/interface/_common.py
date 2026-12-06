@@ -4,7 +4,7 @@ import contextlib
 import io
 import logging
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator
 
 import typer
 
@@ -56,7 +56,7 @@ def configure_cli_logging(verbose_count: int) -> None:
 
 
 @contextlib.contextmanager
-def stdout_to_stderr() -> Iterator[None]:
+def stdout_to_stderr() -> Generator[None, None, None]:
     """Send what runs inside to stderr.
 
     A command that prints JSON for the Obsidian plugin does its work inside this, so a
