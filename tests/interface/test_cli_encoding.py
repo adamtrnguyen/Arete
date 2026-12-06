@@ -14,7 +14,7 @@ import pytest
 
 from arete.interface._common import utf8_console
 
-CLEAN = "---\narete: true\ndeck: Default\ncards:\n- Front: Cramér\n  Back: B\n---\nbody\n"
+CLEAN = "---\narete: true\ndeck: Default\ncards:\n  - Front: Cramér\n    Back: B\n---\nbody\n"
 
 
 def test_a_cp1252_stream_is_switched_to_utf8(monkeypatch):

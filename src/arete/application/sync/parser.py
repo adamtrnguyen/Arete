@@ -177,8 +177,8 @@ class MarkdownParser:
         mlow = model.lower()
         if mlow == "basic":
             fields = {
-                "Front": sanitize(card.get("Front") or ""),
-                "Back": sanitize(card.get("Back") or ""),
+                "Front": sanitize(card.get("Front")),
+                "Back": sanitize(card.get("Back")),
             }
             if not fields["Front"] or not fields["Back"]:
                 self.logger.warning(f"[skip] {md_path} card#{idx}: Basic requires Front & Back")
@@ -186,8 +186,8 @@ class MarkdownParser:
             return fields
         if mlow == "cloze":
             fields = {
-                "Text": sanitize(card.get("Text") or ""),
-                "Back Extra": sanitize(card.get("Back Extra") or ""),
+                "Text": sanitize(card.get("Text")),
+                "Back Extra": sanitize(card.get("Back Extra")),
             }
             if not fields["Text"]:
                 self.logger.warning(f"[skip] {md_path} card#{idx}: Cloze requires Text")

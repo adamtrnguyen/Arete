@@ -27,12 +27,15 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+import yaml.scanner
 from ulid import ULID
 
 from arete.application.utils.common import sanitize
 from arete.application.utils.fs import replace_file
 from arete.application.utils.text import (
+    UniqueKeyLoader,
     parse_frontmatter,
+    replace_structural_tabs,
     scrub_internal_keys,
     split_frontmatter,
 )
@@ -97,10 +100,9 @@ class _Insert:
 class _Frontmatter:
     """The frontmatter rows of one file and the node marks that locate keys in them."""
 
-    def __init__(self, rows: list[str], root: yaml.Node):
+    def __init__(self, rows: list[str], read_rows: list[str], root: yaml.Node):
         self.rows = rows
-        # `parse_frontmatter` reads tabs as two spaces; marks index that text.
-        self.read = [r.replace("\t", "  ") for r in rows]
+        self.read = read_rows
         self.starts: list[int] = []
         offset = 0
         for r in self.read:
@@ -255,7 +257,10 @@ def _scalar(value: str, style: str | None = "insert") -> str:
     if style == '"':
         return json.dumps(value)
     if style != "'":
-        safe = _PLAIN.fullmatch(value) is not None and yaml.safe_load(value) == value
+        safe = (
+            _PLAIN.fullmatch(value) is not None
+            and yaml.load(value, Loader=UniqueKeyLoader) == value
+        )
         if safe or (style is None and value.isdigit()):
             return value
     return "'" + value.replace("'", "''") + "'"
@@ -376,13 +381,22 @@ def _locate(text: str) -> _Located:
     if end is None:
         raise _Refused("the frontmatter has no closing `---`")
     rows = lines[1:end]
+    raw_yaml = "\n".join(rows)
+    read_yaml = raw_yaml
     try:
-        root = yaml.compose("\n".join(r.replace("\t", "  ") for r in rows), yaml.SafeLoader)
+        try:
+            root = yaml.compose(raw_yaml, UniqueKeyLoader)
+        except yaml.scanner.ScannerError as err:
+            if "\t" in raw_yaml and "\\t" in (err.problem or ""):
+                read_yaml = replace_structural_tabs(raw_yaml)
+                root = yaml.compose(read_yaml, UniqueKeyLoader)
+            else:
+                raise
     except yaml.YAMLError as err:
         raise _Refused(f"the frontmatter does not parse for editing: {err}") from err
     if not isinstance(root, yaml.MappingNode) or root.flow_style:
         raise _Refused("the frontmatter is not a block mapping")
-    fm = _Frontmatter(rows, root)
+    fm = _Frontmatter(rows, read_yaml.split("\n"), root)
     seq = fm.keys(root).get("cards", (None, None))[1]
     if not isinstance(seq, yaml.SequenceNode) or len(seq.value) != len(cards):
         raise _Refused("`cards` could not be located in the text")

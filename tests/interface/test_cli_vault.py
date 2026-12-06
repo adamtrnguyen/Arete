@@ -8,11 +8,9 @@ from arete.interface.cli import app
 runner = CliRunner()
 
 TABBED = "---\narete: true\ndeck: Default\ncards:\n\t- Front: A\n\t  Back: B\n---\nbody\n"
-TABBED_FIXED = "---\narete: true\ndeck: Default\ncards:\n- Front: A\n  Back: B\n---\nbody\n"
+TABBED_FIXED = "---\narete: true\ndeck: Default\ncards:\n  - Front: A\n    Back: B\n---\nbody\n"
 QUOTED = '---\narete: true\ndeck: D\ncards:\n  - Front: "A"\n    Back: "line1\\nline2"\n---\nbody\n'
-QUOTED_FORMATTED = (
-    "---\narete: true\ndeck: D\ncards:\n- Front: A\n  Back: |-\n    line1\n    line2\n---\nbody\n"
-)
+QUOTED_FORMATTED = "---\narete: true\ndeck: D\ncards:\n  - Front: A\n    Back: |-\n      line1\n      line2\n---\nbody\n"
 CLEAN = TABBED_FIXED
 
 

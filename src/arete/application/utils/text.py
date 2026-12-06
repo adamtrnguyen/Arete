@@ -1,3 +1,4 @@
+import collections.abc
 import hashlib
 import json
 import re
@@ -5,25 +6,130 @@ import unicodedata
 from typing import Any
 
 import yaml
+import yaml.composer
 import yaml.constructor
+import yaml.cyaml
+import yaml.emitter
 import yaml.error
+import yaml.parser
+import yaml.reader
+import yaml.representer
+import yaml.resolver
 import yaml.scanner
+import yaml.serializer
 
 from arete.application.utils.common import sanitize
 
-# ---------- YAML dumper that preserves multiline strings & math ----------
+# ---------- YAML 1.2 Core Schema + safe round-trip dumper ----------
 
 
-class _LiteralDumper(yaml.SafeDumper):
+class _Yaml12Resolver(yaml.resolver.BaseResolver):
+    """YAML 1.2 Core Schema implicit scalar resolver (matches Obsidian / JS `yaml`).
+
+    Avoids YAML 1.1 traps: `Yes`/`No`/`On`/`Off` stay strings instead of booleans,
+    `1:30` stays a string instead of sexagesimal `90`, and `1945-05-08` stays a string.
+    """
+
+
+_YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
+_YAML12_BOOL_RE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
+_YAML12_INT_RE = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
+_YAML12_FLOAT_RE = re.compile(
+    r"^(?:[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)(?:[eE][-+]?[0-9]+)?"
+    r"|[-+]?[0-9]+[eE][-+]?[0-9]+"
+    r"|[-+]?\.(?:inf|Inf|INF)"
+    r"|\.(?:nan|NaN|NAN))$"
+)
+
+_Yaml12Resolver.add_implicit_resolver(
+    "tag:yaml.org,2002:null", _YAML12_NULL_RE, ["~", "n", "N", ""]
+)
+_Yaml12Resolver.add_implicit_resolver("tag:yaml.org,2002:bool", _YAML12_BOOL_RE, list("tTfF"))
+_Yaml12Resolver.add_implicit_resolver("tag:yaml.org,2002:int", _YAML12_INT_RE, list("-+0123456789"))
+_Yaml12Resolver.add_implicit_resolver(
+    "tag:yaml.org,2002:float", _YAML12_FLOAT_RE, list("-+0123456789.")
+)
+_Yaml12Resolver.add_implicit_resolver("tag:yaml.org,2002:merge", re.compile(r"^(?:<<)$"), ["<"])
+
+
+class _SafeDumpResolver(yaml.resolver.Resolver):
+    """Dumper resolver that quotes strings ambiguous in EITHER YAML 1.1 or YAML 1.2.
+
+    Inherits PyYAML's YAML 1.1 patterns (so `Yes`/`No`/`1:30`/`1945-05-08` get quoted)
+    and adds YAML 1.2 patterns (so `0E0`, `0o12`, etc. also get quoted).
+    """
+
+
+_SafeDumpResolver.add_implicit_resolver(
+    "tag:yaml.org,2002:float", _YAML12_FLOAT_RE, list("-+0123456789.")
+)
+_SafeDumpResolver.add_implicit_resolver(
+    "tag:yaml.org,2002:int", _YAML12_INT_RE, list("-+0123456789")
+)
+
+
+class _LiteralDumper(
+    yaml.emitter.Emitter,
+    yaml.serializer.Serializer,
+    yaml.representer.SafeRepresenter,
+    _SafeDumpResolver,
+):
+    def __init__(
+        self,
+        stream,
+        default_style=None,
+        default_flow_style=False,
+        canonical=None,
+        indent=None,
+        width=None,
+        allow_unicode=None,
+        line_break=None,
+        encoding=None,
+        explicit_start=None,
+        explicit_end=None,
+        version=None,
+        tags=None,
+        sort_keys=True,
+    ):
+        """Initialize the literal block-scalar YAML dumper."""
+        yaml.emitter.Emitter.__init__(
+            self,
+            stream,
+            canonical=canonical,
+            indent=indent,
+            width=width,
+            allow_unicode=allow_unicode,
+            line_break=line_break,
+        )
+        yaml.serializer.Serializer.__init__(
+            self,
+            encoding=encoding,
+            explicit_start=explicit_start,
+            explicit_end=explicit_end,
+            version=version,
+            tags=tags,
+        )
+        yaml.representer.SafeRepresenter.__init__(
+            self,
+            default_style=default_style,
+            default_flow_style=default_flow_style,
+            sort_keys=sort_keys,
+        )
+        _SafeDumpResolver.__init__(self)
+
     def ignore_aliases(self, data):
         return True
 
+    def increase_indent(self, flow=False, indentless=False):
+        del indentless
+        return super().increase_indent(flow, False)
+
 
 def _str_representer(dumper, data: str):
-    # Triggers for |- block scalar: matching Obsidian plugin.
-    # Exclude characters common in keys like '_' and '^' to avoid unnecessary quoting.
-    triggers = ("\n", "\t", "$", "\\", "{", "}", "~", "'", '"', ":", "[", "]", "#")
-    if "\n" in data or any(ch in data for ch in triggers):
+    # Use |- literal block scalars for multiline content, LaTeX math/backslashes, and cloze
+    # deletions so backslashes and newlines stay literal. Single-line metadata values such as
+    # `deck: Biology::Anatomy` remain single-line scalars.
+    if "\n" in data or "\\" in data or "$" in data or "{{" in data:
         if data.endswith("\n"):
             data = data.rstrip("\n")
         return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
@@ -102,6 +208,43 @@ def _add_line_offset(meta: Any, offset: int = 1) -> None:
             _add_line_offset(v, offset)
 
 
+_BLOCK_SCALAR_HEADER = re.compile(r":\s*[|>](?:[-+]|[1-9]|[-+][1-9]|[1-9][-+]?)?(?:\s+#.*)?$")
+
+
+def replace_structural_tabs(raw: str) -> str:
+    """Replace tabs outside block-scalar bodies with two spaces.
+
+    YAML forbids tabs for indentation, but permits literal tabs inside `|`/`>`
+    block-scalar content (e.g., Makefile or Go snippets). Leaving block-scalar
+    bodies untouched keeps card code content intact while making tab-indented
+    frontmatter parseable.
+    """
+    if "\t" not in raw:
+        return raw
+    out: list[str] = []
+    block_indent: int | None = None
+    for line in raw.split("\n"):
+        stripped = line.lstrip(" ")
+        if block_indent is not None:
+            if not line.strip():
+                out.append(line)
+                continue
+            indent = len(line) - len(stripped)
+            if indent > block_indent:
+                out.append(line)
+                continue
+            block_indent = None
+        fixed = line.replace("\t", "  ")
+        out.append(fixed)
+        if _BLOCK_SCALAR_HEADER.search(fixed):
+            block_indent = len(fixed) - len(fixed.lstrip(" "))
+    return "\n".join(out)
+
+
+def _is_tab_scanner_error(err: Exception) -> bool:
+    return isinstance(err, yaml.scanner.ScannerError) and "\\t" in (err.problem or "")
+
+
 def parse_frontmatter(md_text: str) -> tuple[dict[str, Any], str]:
     """Parse YAML frontmatter from markdown text.
 
@@ -120,13 +263,16 @@ def parse_frontmatter(md_text: str) -> tuple[dict[str, Any], str]:
     raw = "\n".join(lines[1:yaml_end_line])
     body = "\n".join(lines[yaml_end_line + 1 :])
 
-    # Fix tabs (common user error)
-    if "\t" in raw:
-        raw = raw.replace("\t", "  ")
-
     try:
-        # Use our custom loader to get line numbers and handle duplicates
-        meta = _load_yaml(raw)
+        # Parse raw first so literal tabs inside block scalars or quoted strings stay intact;
+        # only rewrite structural tabs if YAML rejects a tab token.
+        try:
+            meta = _load_yaml(raw)
+        except yaml.scanner.ScannerError as err:
+            if "\t" in raw and _is_tab_scanner_error(err):
+                meta = _load_yaml(replace_structural_tabs(raw))
+            else:
+                raise
         if meta is None:
             meta = {}
         elif not isinstance(meta, dict):
@@ -144,12 +290,30 @@ def parse_frontmatter(md_text: str) -> tuple[dict[str, Any], str]:
 
 
 class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
-    """Forbid duplicate keys and record each mapping's 1-based line as `__line__`."""
+    """Forbid duplicate keys, enforce YAML 1.2 ints, and record 1-based `__line__`."""
+
+    def construct_yaml_int(self, node):
+        value = self.construct_scalar(node)
+        if value.startswith(("0x", "0X")):
+            return int(value, 16)
+        if value.startswith(("0o", "0O")):
+            return int(value, 8)
+        try:
+            return int(value, 10)
+        except ValueError:
+            return super().construct_yaml_int(node)
 
     def construct_mapping(self, node, deep=False):
         mapping = set()
         for key_node, _ in node.value:
             key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, collections.abc.Hashable):
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    "found unhashable key",
+                    key_node.start_mark,
+                )
             if key in mapping:
                 raise yaml.constructor.ConstructorError(
                     None, None, f"found duplicate key '{key}'", key_node.start_mark
@@ -163,8 +327,37 @@ class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
         return result
 
 
-class UniqueKeyLoader(_UniqueKeyConstructor, yaml.SafeLoader):
-    """Pure-Python YAML loader that forbids duplicate keys. Its errors are the ones shown."""
+_UniqueKeyConstructor.add_constructor(
+    "tag:yaml.org,2002:int", _UniqueKeyConstructor.construct_yaml_int
+)
+
+
+class UniqueKeyLoader(
+    yaml.reader.Reader,
+    yaml.scanner.Scanner,
+    yaml.parser.Parser,
+    yaml.composer.Composer,
+    _UniqueKeyConstructor,
+    _Yaml12Resolver,
+):
+    """Pure-Python YAML 1.2 Core Schema loader forbidding duplicate keys."""
+
+    def __init__(self, stream):
+        """Initialize the pure-Python YAML 1.2 loader."""
+        yaml.reader.Reader.__init__(self, stream)
+        yaml.scanner.Scanner.__init__(self)
+        yaml.parser.Parser.__init__(self)
+        yaml.composer.Composer.__init__(self)
+        _UniqueKeyConstructor.__init__(self)
+        _Yaml12Resolver.__init__(self)
+
+
+class _CLoaderBase(yaml.cyaml.CParser, _UniqueKeyConstructor, _Yaml12Resolver):
+    def __init__(self, stream):
+        """Initialize the libyaml YAML 1.2 loader."""
+        yaml.cyaml.CParser.__init__(self, stream)
+        _UniqueKeyConstructor.__init__(self)
+        _Yaml12Resolver.__init__(self)
 
 
 # libyaml parses about 9x faster than UniqueKeyLoader, and the two must give one answer.
@@ -172,13 +365,12 @@ class UniqueKeyLoader(_UniqueKeyConstructor, yaml.SafeLoader):
 # is parsed again by UniqueKeyLoader, whose exception is the one raised. The inputs the
 # two read differently go straight to UniqueKeyLoader: a BOM inside the text, a `#` right
 # after a block scalar header (`|#`), an explicit tag (`a: !` is null in PyYAML, '' in
-# libyaml), and a `?` inside a plain scalar in a flow collection (`[what?]`).
+# libyaml), tabs (`key:\tval` is accepted by libyaml but rejected by PyYAML), and a `?`
+# inside a plain scalar in a flow collection (`[what?]`).
 _FastUniqueKeyLoader: type | None = (
-    type("_FastUniqueKeyLoader", (_UniqueKeyConstructor, yaml.CSafeLoader), {})
-    if getattr(yaml, "__with_libyaml__", False)
-    else None
+    _CLoaderBase if getattr(yaml, "__with_libyaml__", False) else None
 )
-_PURE_PYTHON_ONLY = re.compile(r"\ufeff|[|>][-+0-9]*#|(?:^|[\s\[{,:])!", re.MULTILINE)
+_PURE_PYTHON_ONLY = re.compile(r"[\ufeff\t]|[|>][-+0-9]*#|(?:^|[\s\[{,:])!", re.MULTILINE)
 
 
 def _flow_scalar_has_question_mark(root: Any) -> bool:
@@ -248,19 +440,9 @@ def validate_frontmatter(md_text: str) -> dict[str, Any]:
     # Offset for line numbers (opening --- is line 0)
     offset = 1
 
-    # Strict validation: Explicitly forbid tabs anywhere in frontmatter
-    if "\t" in raw:
-        tab_index = raw.find("\t")
-        lines_before_tab = raw[:tab_index].count("\n")
-
-        # Mark.line is 0-based: opening `---` is line 0, first YAML line is line 1.
-        err = yaml.scanner.ScannerError(
-            problem="found character '\\t' that cannot start any token",
-            problem_mark=yaml.error.Mark("name", 0, lines_before_tab + offset, -1, "", 0),
-        )
-        raise err
-
     try:
+        # PyYAML's own scanner rejects illegal structural tabs with exact line/column
+        # while permitting literal tabs inside block scalars and quoted strings.
         meta = _load_yaml(raw)
         if meta is None:
             meta = {}
@@ -330,13 +512,12 @@ def _quote_template_tag(match: re.Match[str]) -> str:
 def _preprocess_frontmatter_text(fm_text: str) -> str:
     """Minimal text fixes to make broken YAML parseable.
 
-    Only fixes syntax issues that would prevent ``yaml.load`` from succeeding.
-    All *formatting* (block scalars, indentation, quote styles) is handled by
-    the ``_LiteralDumper`` round-trip in ``apply_fixes``.
+    Only called when raw YAML fails to parse so valid block scalars are never
+    touched by line-level regexes. All *formatting* (block scalars, indentation,
+    quote styles) is handled by the ``_LiteralDumper`` round-trip in ``apply_fixes``.
     """
-    # Tabs → spaces (YAML spec forbids tabs for indentation)
-    if "\t" in fm_text:
-        fm_text = fm_text.replace("\t", "  ")
+    # Tabs outside block-scalar bodies → spaces (YAML forbids tabs for indentation)
+    fm_text = replace_structural_tabs(fm_text)
 
     # Quote bare template tags when the entire value is `{{...}}` (not Cloze `{{cN::...}}`
     # and not a value with trailing text or content inside a block scalar).
@@ -372,7 +553,7 @@ def _fix_frontmatter_dict(meta: dict) -> dict:
 def apply_fixes(md_text: str) -> str:
     """Fix common frontmatter issues via parse → fix dict → dump.
 
-    Phase 1: Minimal text pre-processing (make broken YAML parseable).
+    Phase 1: Minimal text pre-processing (only if raw YAML fails to parse).
     Phase 2: Parse to dict, fix structure, dump with _LiteralDumper
              (handles block scalars, indentation, quote styles automatically).
     If Phase 2 still fails to parse, returns the original text unchanged rather than
@@ -394,12 +575,19 @@ def apply_fixes(md_text: str) -> str:
 
     original_fm, fm_start, fm_end = bounds
 
-    # Phase 1: text-level pre-processing
-    preprocessed_fm = _preprocess_frontmatter_text(original_fm)
+    # Phase 1: only run regex text recovery when raw YAML actually fails to parse.
+    needs_recovery = False
+    try:
+        parsed_raw = _load_yaml(original_fm)
+        if parsed_raw is not None and not isinstance(parsed_raw, dict):
+            return original
+    except yaml.YAMLError:
+        needs_recovery = True
 
-    # Apply text fixes if needed
-    if preprocessed_fm != original_fm:
-        md_text = md_text[:fm_start] + preprocessed_fm + md_text[fm_end:]
+    if needs_recovery:
+        preprocessed_fm = _preprocess_frontmatter_text(original_fm)
+        if preprocessed_fm != original_fm:
+            md_text = md_text[:fm_start] + preprocessed_fm + md_text[fm_end:]
 
     # Phase 2: parse → fix dict → dump
     meta, body = parse_frontmatter(md_text)

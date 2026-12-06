@@ -121,7 +121,14 @@ def _index_card_entry(
     card_id = sanitize(card.get("id", "")).strip()
     if not card_id:
         return
-    title = card.get("Front") or card.get("Text") or card_id
+    raw_front = card.get("Front")
+    raw_text = card.get("Text")
+    if raw_front not in (None, ""):
+        title = raw_front
+    elif raw_text not in (None, ""):
+        title = raw_text
+    else:
+        title = card_id
     node = CardNode(
         id=card_id,
         title=str(title)[:100],

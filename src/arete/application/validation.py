@@ -166,7 +166,7 @@ def _check_model_fields(
     """Mirror `MarkdownParser._extract_card_fields` so skipped cards fail validation too."""
     mlow = model.lower()
     if mlow == "basic":
-        if not sanitize(card.get("Front") or "") or not sanitize(card.get("Back") or ""):
+        if not sanitize(card.get("Front")) or not sanitize(card.get("Back")):
             result.ok = False
             result.errors.append(
                 {
@@ -175,7 +175,7 @@ def _check_model_fields(
                 }
             )
     elif mlow == "cloze":
-        if not sanitize(card.get("Text") or ""):
+        if not sanitize(card.get("Text")):
             result.ok = False
             result.errors.append(
                 {
