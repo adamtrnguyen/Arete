@@ -27,6 +27,7 @@ from arete.domain.constants import (
 )
 from arete.domain.graph import DependencyGraph
 from arete.domain.interfaces import QueuePort
+from arete.domain.reconciliation import allow_queue_card
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +192,15 @@ async def build_study_queue(
 
     # -- Step 7: Create filtered deck (unless dry run) --
     if not dry_run and combined:
-        made = await create_queue_deck(anki, combined, deck_name=deck_name, reschedule=reschedule)
+        scope_deck = deck if (deck and not cross_deck) else None
+        made = await create_queue_deck(
+            anki,
+            combined,
+            deck_name=deck_name,
+            reschedule=reschedule,
+            scope_deck=scope_deck,
+            max_cards=max_cards,
+        )
         if made.card_count:
             result.deck_created = made.ok
             result.deck_name = deck_name
@@ -215,12 +224,25 @@ async def create_queue_deck(
     *,
     deck_name: str,
     reschedule: bool = True,
+    scope_deck: str | None = None,
+    max_cards: int | None = None,
 ) -> QueueDeckResult:
     """Fill the filtered deck `deck_name` with the cards of `arete_ids`, in that order.
 
     An id with no Anki card is skipped; with none left, no deck is made.
+    When `scope_deck` is set, sibling cards outside that deck are excluded.
+    When `max_cards` is set, at most `max_cards` Anki cards are included.
     """
-    cids = [c for c in await anki.get_card_ids_for_arete_ids(arete_ids) if c]
+    raw_cids = (
+        await anki.get_card_ids_for_arete_ids(arete_ids, deck_name=scope_deck)
+        if scope_deck is not None
+        else await anki.get_card_ids_for_arete_ids(arete_ids)
+    )
+    limit = len(raw_cids) if max_cards is None else max(0, max_cards)
+    cids: list[int] = []
+    for cid in raw_cids:
+        if cid and allow_queue_card(scope_deck is not None, True, len(cids), limit):
+            cids.append(cid)
     if not cids:
         return QueueDeckResult(False, "No matching Anki cards found. Have you synced?")
     if not await anki.create_topo_deck(deck_name, cids, reschedule=reschedule):

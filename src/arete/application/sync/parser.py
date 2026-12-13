@@ -6,11 +6,16 @@ from typing import Any
 
 from arete.application.sync.converter import RENDERER_LIBRARY, markdown_to_anki_html
 from arete.application.utils.common import sanitize, to_list
-from arete.application.utils.media import transform_images_in_text, transform_wikilinks_to_uri
+from arete.application.utils.media import (
+    media_deps_fresh,
+    transform_images_in_text,
+    transform_wikilinks_to_uri,
+)
 from arete.application.utils.text import card_content_hash
 from arete.domain.constants import ARETE_CARD_KEYS, RENDER_VERSION
 from arete.domain.interfaces import ContentCache
 from arete.domain.models import AnkiNote
+from arete.domain.reconciliation import allow_cached_render
 
 
 class MarkdownParser:
@@ -21,6 +26,7 @@ class MarkdownParser:
         ignore_cache: bool = False,
         default_deck: str = "Default",
         logger=None,
+        dry_run: bool = False,
     ):
         """Initialize MarkdownParser."""
         self.vault_root = vault_root
@@ -28,6 +34,7 @@ class MarkdownParser:
         self.ignore_cache = ignore_cache
         self.default_deck = default_deck
         self.logger = logger or logging.getLogger(__name__)
+        self.dry_run = dry_run
         # Everything a render reads besides the card and its file: a cached render made
         # under other values (another vault root or name, media folder, default deck,
         # renderer or markdown library) is stale, though the card is not.
@@ -83,8 +90,6 @@ class MarkdownParser:
             return None
         try:
             data = json.loads(entry[1])
-            if data.get("render_key") != self.render_key:
-                return None
             cached = AnkiNote.from_dict(data)
         except Exception as e:
             self.logger.warning(f"Failed to load hot cache for {md_path}#{idx}: {e}")
@@ -94,9 +99,15 @@ class MarkdownParser:
         cid = sanitize((anki_block or {}).get("cid", "")).strip() or None
         if nid and nid in duplicate_nids:
             nid, cid = None, None
-        if (cached.nid, cached.cid, cached.arete_id) != (nid, cid, self.declared_id(card)):
-            return None
-        if nid and nid in self.contested_nids:
+        render_key_matches = data.get("render_key") == self.render_key
+        ids_match = (cached.nid, cached.cid, cached.arete_id) == (nid, cid, self.declared_id(card))
+        contested = bool(nid and nid in self.contested_nids)
+        fresh_media = (
+            media_deps_fresh(cached.media_deps, self.anki_media_dir)
+            if (render_key_matches and ids_match and not contested)
+            else False
+        )
+        if not allow_cached_render(render_key_matches, ids_match, contested, fresh_media):
             return None
         cached.source_file, cached.source_index = md_path, idx
         return cached
@@ -208,8 +219,9 @@ class MarkdownParser:
         fields: dict[str, str],
         md_path: Path,
         name_index: dict[str, list[Path]] | None,
-    ) -> None:
-        """Transform images, wikilinks, and markdown/MathJax in-place for each non-empty field."""
+    ) -> list[dict[str, Any]]:
+        """Transform images, wikilinks, and markdown/MathJax in-place; return attachment deps."""
+        deps: list[dict[str, Any]] = []
         for fk, fv in list(fields.items()):
             if isinstance(fv, str) and fv:
                 txt = transform_images_in_text(
@@ -219,9 +231,12 @@ class MarkdownParser:
                     self.anki_media_dir,
                     self.logger,
                     name_index=name_index,
+                    dry_run=self.dry_run,
+                    deps=deps,
                 )
                 txt = transform_wikilinks_to_uri(txt, self.vault_root.name)
                 fields[fk] = markdown_to_anki_html(txt)
+        return deps
 
     @staticmethod
     def _build_card_tags(base_tags: list[str], card: dict[str, Any], card_id: str) -> list[str]:
@@ -299,7 +314,7 @@ class MarkdownParser:
         fields = self._extract_card_fields(card, model, md_path, idx)
         if fields is None:
             return None
-        self._render_fields(fields, md_path, name_index)
+        media_deps = self._render_fields(fields, md_path, name_index)
 
         anki_block = card.get("anki") if isinstance(card.get("anki"), dict) else {}
         nid = self.extract_raw_nid(card)
@@ -353,6 +368,7 @@ class MarkdownParser:
             source_index=idx,
             arete_id=raw_card_id or None,
             render_key=self.render_key,
+            media_deps=media_deps or None,
         )
 
     def parse_file(

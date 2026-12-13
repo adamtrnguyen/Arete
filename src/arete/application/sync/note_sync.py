@@ -55,7 +55,11 @@ from arete.domain.models import (
 )
 from arete.domain.note_types import map_note_type_fields
 from arete.domain.ownership import is_arete_id
-from arete.domain.reconciliation import choose_tagged
+from arete.domain.reconciliation import (
+    allow_field_write,
+    allow_front_assignment,
+    choose_tagged,
+)
 
 SOURCE_FIELD = "_obsidian_source"
 
@@ -189,6 +193,23 @@ def _type_fields(info: NoteTypeInfo, fields: dict[str, str]) -> dict[str, str]:
     return {name: out[name] for name in info.fields if name in out}
 
 
+def _classify_user_fields(
+    info: NoteTypeInfo, fields: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """Partition user-supplied field names into recognized model fields and unknown ones."""
+    by_fold = {name.casefold(): name for name in info.fields}
+    matched: list[str] = []
+    unknown: list[str] = []
+    for name in fields:
+        if name == SOURCE_FIELD:
+            continue
+        if name in info.fields or name.casefold() in by_fold:
+            matched.append(name)
+        else:
+            unknown.append(name)
+    return matched, unknown
+
+
 def _first_key(info: NoteTypeInfo, fields: dict[str, str]) -> str:
     """The content key of the vault card's first field under the type."""
     mapped = _type_fields(info, fields)
@@ -235,6 +256,8 @@ class NoteSync:
         self._snapshot: dict[int, HeldNote | None] = {}
         # (type, deck casefolded, first-field key) -> the card of this run that holds it
         self._fronts: dict[tuple[str, str, str], _Card] = {}
+        # (type, deck casefolded, first-field key) -> nids holding that slot at prefetch time
+        self._initial_slots: dict[tuple[str, str, str], set[int]] = {}
 
     # -- entry ---------------------------------------------------------------
 
@@ -276,7 +299,19 @@ class NoteSync:
         except Exception as e:
             self._log.warning(f"[sync] prefetch failed; each batch reads its own notes: {e}")
             return
-        self._snapshot.update((n, h) for n, h in held.items() if not isinstance(h, Exception))
+        for nid, note in held.items():
+            if isinstance(note, Exception):
+                continue
+            self._snapshot[nid] = note
+            if isinstance(note, HeldNote) and note.cards:
+                key = _held_first_key(note)
+                if key:
+                    model_key = note.model.casefold()
+                    for c in note.cards:
+                        if c.home_deck:
+                            self._initial_slots.setdefault(
+                                (model_key, c.home_deck.casefold(), key), set()
+                            ).add(nid)
 
     async def rewrite_fields(
         self, items: Sequence[tuple[int, str, dict[str, str]]]
@@ -310,7 +345,16 @@ class NoteSync:
         await self._resolve_by_nid(s, cards)
         await self._resolve_by_id(s, [c for c in cards if c.open])
         await self._resolve_by_content(s, [c for c in cards if c.open])
-        self._reserve_fronts(cards)
+        await self._read_adopted(
+            s,
+            [
+                c
+                for c in cards
+                if c.how == "adopt" and c.error is None and not (c.held and c.held.cards)
+            ],
+        )
+        self._validate_fields(cards)
+        self._check_resolved_fronts(cards)
         await self._create(s, [c for c in cards if c.open])
         for card in cards:
             if card.duplicate is not None:  # named once the earlier card has its note
@@ -674,10 +718,26 @@ class NoteSync:
             except Exception as e:
                 held = dict.fromkeys(nids, e)
         for card, new, key in keyed:
-            holder = self._front_holder(card, new, key, held)
-            if holder is None:
-                self._fronts.setdefault((new.model.casefold(), new.deck.casefold(), key), card)
+            model_key = new.model.casefold()
+            deck = new.deck.casefold()
+            earlier = self._fronts.get((model_key, deck, key))
+            reserved = self._reserved_front_holder(card, model_key, deck, key, earlier_only=False)
+            anki_holder = self._anki_front_holder(card, model_key, deck, key, held)
+            if allow_front_assignment(
+                is_create=True,
+                same_slot=False,
+                slot_claimed_in_run=earlier is not None,
+                slot_reserved_by_other=reserved is not None,
+                anki_other_holds_slot=anki_holder is not None,
+            ):
+                self._fronts.setdefault((model_key, deck, key), card)
             else:
+                holder = (
+                    earlier
+                    if earlier is not None
+                    else (reserved if reserved is not None else anki_holder)
+                )
+                assert holder is not None
                 card.duplicate = (holder, new.deck, new.model)
                 card.fail("duplicate first field")
 
@@ -687,26 +747,37 @@ class NoteSync:
             return ""
         return first_field_key(new.fields.get(info.fields[0], ""))
 
-    def _front_holder(
-        self, card: _Card, new: NewNote, key: str, held: dict[int, HeldNote | None | Exception]
-    ) -> _Card | int | str | Exception | None:
-        """What already holds the first field in the deck: a card of this run or a note.
-
-        A note whose decks could not be read counts as holding it: refusing is the safe
-        side, and the next sync checks again.
-        """
-        model_key = new.model.casefold()
-        deck = new.deck.casefold()
-        earlier = self._fronts.get((model_key, deck, key))
-        if earlier is not None:
-            return earlier
-        self_loc = (card.work.source_file, card.work.source_index)
+    def _reserved_front_holder(
+        self, card: _Card, model_key: str, deck: str, key: str, *, earlier_only: bool
+    ) -> str | None:
+        """Another nid-bound vault card with a pre-scanned reservation on `(model, deck, key)`."""
+        self_loc = card.loc
+        self_order = (card.work.source_file.as_posix(), card.work.source_index)
+        initial_holders = self._initial_slots.get((model_key, deck, key), ())
         for label, planned_nid, planned_path, planned_idx in self._claims.nid_fronts.get(
             (model_key, deck, key), ()
         ):
-            if (planned_path, planned_idx) != self_loc:
-                return f"note {planned_nid} of {label}"
+            if (planned_path, planned_idx) == self_loc:
+                continue
+            if earlier_only:
+                staying = planned_nid in initial_holders and planned_nid != card.nid
+                if not staying and (planned_path.as_posix(), planned_idx) >= self_order:
+                    continue
+            return f"note {planned_nid} of {label}"
+        return None
+
+    def _anki_front_holder(
+        self,
+        card: _Card,
+        model_key: str,
+        deck: str,
+        key: str,
+        held: dict[int, HeldNote | None | Exception],
+    ) -> int | Exception | None:
+        """Another Anki note holding `(model, deck, key)`, or a read error (fail closed)."""
         for nid, _ in self._index.get(model_key, {}).get(key, []):
+            if card.nid is not None and nid == card.nid:
+                continue
             note = held.get(nid)
             if isinstance(note, Exception):
                 return Exception(f"note {nid}, whose decks could not be read: {note}")
@@ -714,16 +785,87 @@ class NoteSync:
                 return nid
         return None
 
-    def _reserve_fronts(self, cards: list[_Card]) -> None:
-        """Record the first field each resolved card gives its note, for later new cards."""
+    def _validate_fields(self, cards: list[_Card]) -> None:
+        """Refuse cards whose user fields do not map cleanly to their target note type."""
         for card in cards:
-            if card.error is None and card.nid is not None:
-                info = self._type(card.work.note.model)
-                if isinstance(info, NoteTypeInfo):
-                    key = _first_key(info, card.work.note.fields)
-                    if key:
-                        where = (info.name.casefold(), card.work.note.deck.casefold(), key)
-                        self._fronts.setdefault(where, card)
+            if card.error is not None:
+                continue
+            info = self._type(card.work.note.model)
+            if not isinstance(info, NoteTypeInfo):
+                continue
+            matched, unknown = _classify_user_fields(info, card.work.note.fields)
+            mapped = _type_fields(info, card.work.note.fields)
+            first_mapped = bool(info.fields and info.fields[0] in mapped)
+            if allow_field_write(len(matched), len(unknown), first_mapped):
+                continue
+            if unknown:
+                valid = ", ".join(f for f in info.fields if f != SOURCE_FIELD)
+                bad = ", ".join(repr(k) for k in unknown)
+                card.fail(
+                    f"unknown field(s) {bad} for note type '{info.name}' (valid fields: {valid})"
+                )
+            else:
+                card.fail(f"no recognized fields for note type '{info.name}'")
+
+    @staticmethod
+    def _occupies_slot(card: _Card, model_key: str, deck_key: str, key: str) -> bool:
+        """True iff `card.held` already holds `(model_key, deck_key, key)` on every card."""
+        held = card.held
+        return (
+            held is not None
+            and held.model.casefold() == model_key
+            and _held_first_key(held) == key
+            and bool(held.cards)
+            and all(
+                c.home_deck is not None and c.home_deck.casefold() == deck_key for c in held.cards
+            )
+        )
+
+    def _partition_resolved_fronts(
+        self, cards: list[_Card]
+    ) -> list[tuple[_Card, NoteTypeInfo, tuple[str, str, str]]]:
+        """Reserve unchanged resolved slots; return cards moving into a different slot."""
+        moving: list[tuple[_Card, NoteTypeInfo, tuple[str, str, str]]] = []
+        for card in cards:
+            if card.error is not None or card.nid is None:
+                continue
+            info = self._type(card.work.note.model)
+            if not isinstance(info, NoteTypeInfo):
+                continue
+            key = _first_key(info, card.work.note.fields)
+            if not key:
+                continue
+            slot = (info.name.casefold(), card.work.note.deck.casefold(), key)
+            if self._occupies_slot(card, *slot):
+                if allow_front_assignment(False, True, False, False, False):
+                    self._fronts.setdefault(slot, card)
+            else:
+                moving.append((card, info, slot))
+        return moving
+
+    def _check_resolved_fronts(self, cards: list[_Card]) -> None:
+        """Reserve unchanged resolved fronts and refuse vault updates that collide on a slot."""
+        moving = self._partition_resolved_fronts(cards)
+        for card, info, slot in moving:
+            model_key, deck_key, key = slot
+            earlier = self._fronts.get(slot)
+            slot_claimed = earlier is not None and earlier.loc != card.loc
+            reserved = self._reserved_front_holder(
+                card, model_key, deck_key, key, earlier_only=True
+            )
+            if allow_front_assignment(
+                is_create=False,
+                same_slot=False,
+                slot_claimed_in_run=slot_claimed,
+                slot_reserved_by_other=reserved is not None,
+                anki_other_holds_slot=False,
+            ):
+                self._fronts[slot] = card
+            else:
+                holder = earlier if slot_claimed else reserved
+                assert holder is not None
+                card.duplicate = (holder, card.work.note.deck, info.name)
+                card.fail("duplicate first field")
 
     @staticmethod
     def _duplicate_error(card: _Card) -> str:
@@ -741,9 +883,10 @@ class NoteSync:
             what = str(holder)
         else:
             what = f"note {holder}"
+        verb = "Not updated" if card.nid is not None else "Not created"
         return (
             f"duplicate first field: {card.label} ({card.work.source_file.as_posix()}) has "
-            f"the same first field as {what} in deck '{deck}' ({model}). Not created: change "
+            f"the same first field as {what} in deck '{deck}' ({model}). {verb}: change "
             "the card's first field or its deck"
         )
 

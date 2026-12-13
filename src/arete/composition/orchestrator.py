@@ -173,6 +173,7 @@ async def _run(
         ignore_cache=config.force,
         default_deck=config.default_deck,
         logger=logger,
+        dry_run=config.dry_run,
     )
 
     async with opened_anki_bridge(config) as anki_bridge:

@@ -26,7 +26,7 @@ class FakeBridge:
     async def map_nids_to_arete_ids(self, nids):
         return list(self.arete_ids)
 
-    async def get_card_ids_for_arete_ids(self, arete_ids):
+    async def get_card_ids_for_arete_ids(self, arete_ids, *, deck_name=None):
         self.resolved.append(list(arete_ids))
         return [100 + i for i, _ in enumerate(arete_ids)]
 

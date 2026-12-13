@@ -200,8 +200,13 @@ class QueuePort(ABC):
         pass
 
     @abstractmethod
-    async def get_card_ids_for_arete_ids(self, arete_ids: list[str]) -> list[int]:
-        """Resolve Arete IDs (e.g. arete_123) to Anki Card IDs (CIDs)."""
+    async def get_card_ids_for_arete_ids(
+        self, arete_ids: list[str], *, deck_name: str | None = None
+    ) -> list[int]:
+        """Resolve Arete IDs (e.g. arete_123) to Anki Card IDs (CIDs).
+
+        When `deck_name` is set, only cards in that deck (or its subdecks) are returned.
+        """
         pass
 
     @abstractmethod

@@ -225,11 +225,14 @@ class AnkiDirectAdapter(AnkiBridge):
         self.logger.error("Anki launched but search query could not be applied via AnkiConnect.")
         return False
 
-    async def get_card_ids_for_arete_ids(self, arete_ids: list[str]) -> list[int]:
-        """Resolve Arete IDs to Anki CIDs using tag search."""
+    async def get_card_ids_for_arete_ids(
+        self, arete_ids: list[str], *, deck_name: str | None = None
+    ) -> list[int]:
+        """Resolve Arete IDs to Anki CIDs using tag search, optionally scoped to `deck_name`."""
         if not arete_ids:
             return []
 
+        deck_filter = f"{search_term('deck', deck_name)} " if deck_name else ""
         cids_ordered = []
         with AnkiRepository(self.anki_base) as repo:
             col = repo.require_col()
@@ -239,7 +242,7 @@ class AnkiDirectAdapter(AnkiBridge):
 
             seen: set[int] = set()
             for aid in arete_ids:
-                found = col.find_cards(search_term("tag", aid))
+                found = col.find_cards(f"{deck_filter}{search_term('tag', aid)}")
                 # Append all cards found (if multiple cards per note, they all go in queue)
                 for cid in found:
                     if cid not in seen:

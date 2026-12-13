@@ -674,6 +674,8 @@ async def run_pipeline(
     `prompt` at a terminal, and anywhere else returns a preview and deletes nothing.
     Cards are synced by `NoteSync` over the bridge's note store, whichever backend it is.
     """
+    if isinstance(parser, MarkdownParser):
+        parser.dry_run = config.dry_run
     recorder = RunRecorder()
 
     # -------- Stage 1: filter --------

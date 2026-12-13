@@ -11,9 +11,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
 
-from arete.domain.reconciliation import choose_tagged
+from arete.application.sync.vault_service import VaultService
+from arete.domain.reconciliation import allow_field_write, allow_queue_card, choose_tagged
 from tests.e2e.sync_harness import edit_vault, make_backend, run_sync, sync_config
-from tests.verification.model import Inventory, reconcile
+from tests.verification.model import Inventory, field_write_valid, reconcile, select_queue_cards
 
 
 @given(st.dictionaries(st.integers(min_value=1), st.tuples(st.booleans(), st.booleans())))
@@ -27,6 +28,50 @@ def test_tag_order(rows):
         for n in order:
             best = choose_tagged(best, best in matching, n, n not in blocked, n in matching)
         assert best == (expected or 0)
+
+
+@given(
+    st.lists(st.sampled_from(["Front", "Back", "Back Extra", "Hint"]), min_size=1, unique=True),
+    st.lists(
+        st.sampled_from(["Front", "front", "Back", "Back Extra", "Frnot", "Bcack", "Extra"]),
+        max_size=6,
+    ),
+)
+def test_field_write_matches_model(model_fields, user_fields):
+    folded = {f.casefold() for f in model_fields}
+    matched = sum(1 for f in user_fields if f.casefold() in folded)
+    unknown = sum(1 for f in user_fields if f.casefold() not in folded)
+    first_mapped = any(f.casefold() == model_fields[0].casefold() for f in user_fields)
+    assert allow_field_write(matched, unknown, first_mapped) == field_write_valid(
+        tuple(model_fields), user_fields
+    )
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.integers(min_value=1, max_value=100),
+            st.sampled_from(["Math", "Math::Algebra", "Outside", "Physics"]),
+        ),
+        unique_by=lambda item: item[0],
+        max_size=12,
+    ),
+    st.sampled_from([None, "Math", "Physics"]),
+    st.booleans(),
+    st.integers(min_value=0, max_value=8),
+)
+def test_queue_selection_matches_model(cards, scope_deck, cross_deck, max_cards):
+    isolated = scope_deck is not None and not cross_deck
+    selected: list[int] = []
+    for cid, deck in cards:
+        in_scope = not isolated or (
+            scope_deck is not None and (deck == scope_deck or deck.startswith(f"{scope_deck}::"))
+        )
+        if allow_queue_card(isolated, in_scope, len(selected), max_cards):
+            selected.append(cid)
+    assert selected == select_queue_cards(
+        cards, scope_deck=scope_deck, cross_deck=cross_deck, max_cards=max_cards
+    )
 
 
 def tag(i):
@@ -72,7 +117,12 @@ class SyncMachine(RuleBasedStateMachine):
             if fault == "copy" and i == 1:
                 nid = self.ids[0]
             link = "" if nid is None or fault == "detach" else f"  anki:\n    nid: '{nid}'\n"
-            cards.append(f"- id: {tag(i)}\n  Front: rev-{self.revision}-{i}\n  Back: a\n{link}")
+            front = (
+                f"rev-{self.revision}-same"
+                if (fault == "dupfront" and i < 2)
+                else f"rev-{self.revision}-{i}"
+            )
+            cards.append(f"- id: {tag(i)}\n  Front: {front}\n  Back: a\n{link}")
         body = "".join(cards) or "  []\n"
         if fault == "shape":
             body = f"  id: {tag(0)}\n"
@@ -103,8 +153,33 @@ class SyncMachine(RuleBasedStateMachine):
     def confirm(self):
         self.step("normal", True, False)
 
+    @rule()
+    def concurrent_edit_then_sync(self):
+        """Mutate the vault during record_synced and confirm the next ordinary sync catches up."""
+        if not self.claims:
+            return
+        self.write("normal")
+        self.revision += 1
+        next_rev = self.revision
+        real_record = VaultService.record_synced
+
+        def mutate(vault, paths):
+            edit_vault(self.path, lambda s: s.replace("Back: a", f"Back: mid-{next_rev}"))
+            return real_record(vault, paths)
+
+        cfg = sync_config(self.root, self.vault, self.db, prune=False, dry_run=False)
+        with patch.object(VaultService, "record_synced", mutate):
+            stats1, _ = asyncio.run(run_sync(self.db, cfg))
+        assert stats1.total_errors == 0
+        stats2, _ = asyncio.run(run_sync(self.db, cfg))
+        assert stats2.total_errors == 0
+        by_id = {n.nid: n for n in self.db.notes()}
+        for i in self.claims:
+            if i in self.ids:
+                assert f"mid-{next_rev}" in by_id[self.ids[i]].fields["Back"]
+
     @rule(
-        fault=st.sampled_from(["folder", "shape", "swap", "copy", "detach", "normal"]),
+        fault=st.sampled_from(["folder", "shape", "swap", "copy", "dupfront", "detach", "normal"]),
         confirm=st.booleans(),
         dry=st.booleans(),
     )
@@ -141,7 +216,7 @@ class SyncMachine(RuleBasedStateMachine):
             self.digest = report.to_dict()["plan_digest"]
 
     def step(self, fault, confirm, dry):
-        if fault in {"swap", "copy"} and not {0, 1} <= self.claims:
+        if fault in {"swap", "copy", "dupfront"} and not {0, 1} <= self.claims:
             fault = "normal"
         self.write(fault)
         inventory = Inventory(
@@ -150,7 +225,7 @@ class SyncMachine(RuleBasedStateMachine):
             frozenset(self.ids[i] for i in self.claims if i in self.ids),
         )
         complete = fault not in {"folder", "shape"}
-        conflict = fault in {"swap", "copy"}
+        conflict = fault in {"swap", "copy", "dupfront"}
         intended = self.approval if confirm else None
         expected = inventory.applied(intended, complete=complete, dry=dry, errors=conflict)
         before = self.db.notes()
@@ -173,6 +248,9 @@ class SyncMachine(RuleBasedStateMachine):
         assert {n.nid for n in after} == ({n.nid for n in before} - expected) | created
         if dry or not complete:
             assert before == after
+        if fault == "dupfront":
+            by_id = {n.nid: n for n in after}
+            assert len({by_id[self.ids[i]].fields["Front"] for i in (0, 1)}) == 2
         self._check_outcome(stats, inventory, after, complete=complete, conflict=conflict, dry=dry)
         self.ids = {i: n for i, n in self.ids.items() if n not in expected}
 
@@ -190,8 +268,9 @@ def test_regression_trace(backend):
     m = SyncMachine(backend)
     try:
         m.create_then_retry()
+        m.concurrent_edit_then_sync()
         m.preview()
-        for fault in ("swap", "copy", "shape", "folder"):
+        for fault in ("swap", "copy", "dupfront", "shape", "folder"):
             m.step(fault, True, False)
         m.toggle(1)
         m.confirm()  # changed plan

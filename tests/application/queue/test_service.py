@@ -23,7 +23,7 @@ class _FakeAnki(QueuePort):
     async def map_nids_to_arete_ids(self, nids):
         return list(self.arete_ids)
 
-    async def get_card_ids_for_arete_ids(self, arete_ids):
+    async def get_card_ids_for_arete_ids(self, arete_ids, *, deck_name=None):
         return list(range(1, len(arete_ids) + 1))
 
     async def create_topo_deck(self, name, cids, reschedule=True):

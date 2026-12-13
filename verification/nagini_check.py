@@ -28,6 +28,30 @@ Ensures(Result() == (owned and not claimed and not protected))
     "allow_prune": """
 Ensures(Result() == (confirmed and same_plan and not dry_run and not errors))
 """,
+    "allow_field_write": """
+Requires(matched_user_fields >= 0 and unknown_user_fields >= 0)
+Ensures(Result() == (matched_user_fields > 0 and (unknown_user_fields == 0 or first_field_mapped)))
+""",
+    "allow_front_assignment": """
+Ensures(Implies(not is_create and same_slot, Result()))
+Ensures(Implies(is_create or not same_slot,
+    Result() == (not slot_claimed_in_run and not slot_reserved_by_other
+                 and not anki_other_holds_slot)))
+""",
+    "allow_cache_commit": """
+Ensures(Result() == (not dry_run and not file_failed and snapshot_matches
+                     and stat_stable and meta_valid))
+""",
+    "allow_media_copy": """
+Ensures(Result() == (not dry_run and source_exists and not already_present))
+""",
+    "allow_cached_render": """
+Ensures(Result() == (render_key_matches and ids_match and not contested_nid and media_fresh))
+""",
+    "allow_queue_card": """
+Requires(taken >= 0 and max_cards >= 0)
+Ensures(Result() == ((not deck_isolated or in_scope_deck) and taken < max_cards))
+""",
 }
 
 

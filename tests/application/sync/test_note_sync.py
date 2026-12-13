@@ -339,7 +339,10 @@ async def test_an_unchanged_note_gets_no_write():
 @pytest.mark.asyncio
 async def test_every_facet_that_differs_is_set_to_the_vaults_in_one_write():
     store = FakeNoteStore()
-    items = [card(i, arete_id=f"arete_01J{i:023d}", tags=["new"]) for i in range(3)]
+    items = [
+        card(i, arete_id=f"arete_01J{i:023d}", Front=f"<p>Q{i}</p>", Back="<p>A</p>", tags=["new"])
+        for i in range(3)
+    ]
     for item in items:
         held_as_vault(store, item, fields={"Back": "old"}, deck="Elsewhere", tags=["old"])
 

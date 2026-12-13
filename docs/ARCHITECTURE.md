@@ -47,7 +47,7 @@ src/arete/
 │   │   ├── common.py              to_list, sanitize, detect_anki_paths
 │   │   ├── fs.py                  replace_file, read_text_and_newline, replace_text...
 │   │   ├── logging.py             LogEntry, RunRecorder, DynamicStderrHandler...
-│   │   ├── media.py               build_filename_index, FilenameIndex, transform_images_in_text...
+│   │   ├── media.py               snapshot_media_dep, media_deps_fresh, build_filename_index...
 │   │   ├── text.py                normalize_filename, frontmatter_slice, split_frontmatter...
 │   ├── config.py                  config_dir, default_config_path, default_log_dir...
 │   ├── report_service.py          Service for reading and managing card issue reports
@@ -89,10 +89,10 @@ src/arete/
 | Layer | Modules | Lines | May import |
 |---|---|---|---|
 | `interface` | 9 | 1700 | application, composition |
-| `composition` | 2 | 425 | application, infrastructure, domain |
-| `application` | 20 | 7079 | domain (ports only) |
-| `infrastructure` | 11 | 2468 | domain |
-| `domain` | 10 | 929 | nothing in arete |
+| `composition` | 2 | 426 | application, infrastructure, domain |
+| `application` | 20 | 7390 | domain (ports only) |
+| `infrastructure` | 11 | 2478 | domain |
+| `domain` | 10 | 994 | nothing in arete |
 
 The import rules in the last column are enforced by `just layers`
 (import-linter), not by convention.

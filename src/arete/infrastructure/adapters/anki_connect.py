@@ -485,18 +485,25 @@ class AnkiConnectAdapter(AnkiBridge):
             self.logger.error(f"Failed to open Anki browser: {e}")
             return False
 
-    async def get_card_ids_for_arete_ids(self, arete_ids: list[str]) -> list[int]:
+    async def get_card_ids_for_arete_ids(
+        self, arete_ids: list[str], *, deck_name: str | None = None
+    ) -> list[int]:
         """Resolve Arete IDs to CIDs, preserving topological input order.
 
+        When `deck_name` is set, only cards in that deck (or its subdecks) are included.
         A failed lookup raises: dropping its cards would build a shorter queue, or none,
         with "Have you synced?" as the reason.
         """
+        deck_filter = f"{search_term('deck', deck_name)} " if deck_name else ""
         cids_ordered: list[int] = []
         seen: set[int] = set()
         for start in range(0, len(arete_ids), _WRITES_PER_REQUEST):
             chunk = arete_ids[start : start + _WRITES_PER_REQUEST]
             replies = await self._send_writes(
-                [("findCards", {"query": search_term("tag", aid)}) for aid in chunk],
+                [
+                    ("findCards", {"query": f"{deck_filter}{search_term('tag', aid)}"})
+                    for aid in chunk
+                ],
                 results=True,
             )
             for aid, reply in zip(chunk, replies, strict=True):

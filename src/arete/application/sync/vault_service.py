@@ -22,6 +22,7 @@ from arete.application.utils.text import (
 )
 from arete.domain.interfaces import ContentCache
 from arete.domain.models import UpdateItem
+from arete.domain.reconciliation import allow_cache_commit
 
 # _quick_check_file reasons for an Arete file whose cards (and nids) could not be read.
 UNREADABLE_REASONS = ("stat_error", "read_error", "no_or_bad_yaml", "invalid_cards")
@@ -60,6 +61,10 @@ class VaultService:
         self._not_arete: list[tuple[Path, float, int]] = []
         # This run's frontmatter parses by path: (text, untouched meta, body).
         self._parsed: dict[Path, tuple[str, dict[str, Any], str]] = {}
+        # Exact LF-normalized text synced for each file this run (None if diverged mid-run).
+        self._snapshots: dict[Path, str | None] = {}
+        # Stat (mtime_ns, size) observed on a stat-cache hit (guards concurrent edits).
+        self._warm_stats: dict[Path, tuple[int, int]] = {}
         # The last apply_updates' cards whose ids could not be written: (file, index, why).
         self.write_refused: list[tuple[Path, int, str]] = []
 
@@ -91,6 +96,8 @@ class VaultService:
         self.unreadable = []
         self._not_arete = []
         self._parsed = {}
+        self._snapshots = {}
+        self._warm_stats = {}
 
         def failed_directory(exc: OSError) -> None:
             self.unreadable.append((Path(exc.filename or self.root), f"scan_error:{exc}"))
@@ -138,7 +145,7 @@ class VaultService:
         return i if 0 <= i < len(cards) else None
 
     def _lookup_stat_cache(
-        self, md_file: Path, mtime: float, size: int
+        self, md_file: Path, mtime: float, size: int, mtime_ns: int
     ) -> tuple[bool, int, str | None, dict[str, Any] | None, bool] | None:
         """Return a cached quick-check result for unchanged `(mtime, size)`, or None on miss."""
         if not self.cache or self.ignore_cache:
@@ -151,6 +158,7 @@ class VaultService:
                 cards = cached_meta.get("cards", [])
                 if not isinstance(cards, list) or any(not isinstance(c, dict) for c in cards):
                     return None  # Re-read malformed entries cached by an older scanner.
+                self._warm_stats[md_file] = (mtime_ns, size)
                 return (True, len(cards), None, cached_meta, False)
         except Exception as e:
             self.logger.warning(f"[vault] cache miss (error) for {md_file.name}: {e}")
@@ -180,7 +188,7 @@ class VaultService:
         except Exception as e:
             return (False, 0, f"stat_error:{e}", None, True)
 
-        if (cached := self._lookup_stat_cache(md_file, mtime, size)) is not None:
+        if (cached := self._lookup_stat_cache(md_file, mtime, size, st.st_mtime_ns)) is not None:
             return cached
 
         try:
@@ -211,13 +219,21 @@ class VaultService:
         # An Arete file enters the stat cache in record_synced, after its cards reached
         # Anki. Writing it here let a dry run, or a run where a card failed, hide the edit
         # from every later sync. Only plain notes are remembered by the scan itself.
+        self._snapshots[md_file] = text.replace("\r\n", "\n")
         return (True, len(cards), None, meta, True)
+
+    def _snapshot_matches(self, md_path: Path, normalized_text: str) -> bool:
+        """True unless this run tracked a synced snapshot that differs from `normalized_text`."""
+        if md_path not in self._snapshots:
+            return True
+        expected = self._snapshots[md_path]
+        return expected is not None and normalized_text == expected
 
     def record_synced(self, paths: Iterable[Path]) -> None:
         """Mark files as synced in the stat cache, so the next run can skip them.
 
         Call only for files whose every card reached Anki, and never on a dry run.
-        Reads the file as it is now, after any nid/cid write-back.
+        Refuses to commit if the file changed since the snapshot that was synced.
         """
         if not self.cache:
             return
@@ -225,12 +241,27 @@ class VaultService:
             try:
                 st = md_path.stat()
                 text = md_path.read_text(encoding="utf-8")
-                meta, _ = self.parse(md_path, text)
-                if not meta or "__yaml_error__" in meta:
-                    continue
                 st_after = md_path.stat()
-                if (st_after.st_mtime, st_after.st_size) != (st.st_mtime, st.st_size):
+                stat_stable = (st_after.st_mtime_ns, st_after.st_size) == (
+                    st.st_mtime_ns,
+                    st.st_size,
+                )
+                snapshot_matches = self._snapshot_matches(md_path, text.replace("\r\n", "\n"))
+                meta = self.parse(md_path, text)[0] if (stat_stable and snapshot_matches) else None
+                meta_valid = bool(meta) and "__yaml_error__" not in meta
+                if not allow_cache_commit(
+                    dry_run=False,
+                    file_failed=False,
+                    snapshot_matches=snapshot_matches,
+                    stat_stable=stat_stable,
+                    meta_valid=meta_valid,
+                ):
+                    if not snapshot_matches:
+                        self.logger.info(
+                            f"[cache] {md_path.name} changed during sync; skipping cache commit"
+                        )
                     continue
+                assert meta is not None
                 file_hash = hashlib.md5(text.encode("utf-8")).hexdigest()
                 self.cache.set_file_meta(
                     md_path, file_hash, meta, mtime=st.st_mtime, size=st.st_size
@@ -307,14 +338,24 @@ class VaultService:
             return 0, meta, result.refused
         if not dry_run:
             write_exact(md_path, result.text)
+            self._snapshots[md_path] = result.text.replace("\r\n", "\n")
         if lf_only and result.meta is not None and result.body is not None:
             self._parsed[md_path] = (result.text, copy.deepcopy(result.meta), result.body)
             return len(edits), result.meta, {}
         new_meta, _ = self.parse(md_path, result.text)
         return len(edits), new_meta, {}
 
+    def _pre_writeback_clean(self, md_path: Path, st_before, normalized_text: str) -> bool:
+        """True iff `md_path` had not diverged from this run's synced snapshot before write-back."""
+        if md_path in self._snapshots:
+            return self._snapshot_matches(md_path, normalized_text)
+        if md_path in self._warm_stats:
+            return (st_before.st_mtime_ns, st_before.st_size) == self._warm_stats[md_path]
+        return True
+
     def _apply_file_updates(self, md_path: Path, ups: list[UpdateItem], *, dry_run: bool) -> bool:
         """Apply nid/cid write-back to a single file; return True when written to disk."""
+        st_before = md_path.stat()
         text = read_exact(md_path)
         meta, body = self.parse(md_path, text)
         if not meta or "__yaml_error__" in meta:
@@ -347,7 +388,9 @@ class VaultService:
         if dry_run:
             self.logger.info(f"[dry-run] Would write nid/cid into {md_path}")
             return False
+        pre_clean = self._pre_writeback_clean(md_path, st_before, text.replace("\r\n", "\n"))
         write_exact(md_path, result.text)
+        self._snapshots[md_path] = result.text.replace("\r\n", "\n") if pre_clean else None
         if lf_only and result.meta is not None and result.body is not None:
             self._parsed[md_path] = (result.text, copy.deepcopy(result.meta), result.body)
         self.logger.debug(f"[write] {md_path}: persisted nid/cid into frontmatter")

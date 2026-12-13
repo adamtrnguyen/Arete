@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 def deck_parents(name: str) -> list[str]:
@@ -42,6 +43,7 @@ class AnkiNote:
     content_hash: str | None = None
     arete_id: str | None = None
     render_key: str | None = None
+    media_deps: list[dict[str, Any]] | None = None
 
     def to_dict(self) -> dict:
         """The note as the content cache stores it."""

@@ -2,12 +2,15 @@ import logging
 import os
 import re
 import shutil
+import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, unquote
 
 from arete.application.utils.fs import file_md5
 from arete.application.utils.text import normalize_filename, split_markdown_code_segments
 from arete.domain.constants import MEDIA_DIR_NAMES
+from arete.domain.reconciliation import allow_media_copy
 
 # Image and wikilink patterns
 _MD_IMG_DEST = r'<[^>\r\n]+>(?:\s+(?:"[^"]*"|\'[^\']*\'))?|(?:[^()\\\r\n]|\\.|\([^()\r\n]*\))+'
@@ -37,18 +40,83 @@ def _media_target(dest_dir: Path, src: Path) -> tuple[str, bool]:
     return f"{stem}_{short}{suf}", False
 
 
-def _copy_to_anki_media(src: Path, anki_media_dir: Path, logger: logging.Logger) -> str | None:
+def snapshot_media_dep(src: Path, dest_name: str) -> dict[str, Any]:
+    """Capture an attachment's stat and digest so warm cache hits detect image-only edits."""
+    st = src.stat()
+    return {
+        "src": str(src),
+        "dest": dest_name,
+        "mtime_ns": st.st_mtime_ns,
+        "size": st.st_size,
+        "md5": file_md5(src),
+    }
+
+
+def _single_media_dep_fresh(dep: dict[str, Any], anki_media_dir: Path, now: float) -> bool:
+    """True iff one recorded attachment dependency is intact on disk and in `anki_media_dir`."""
+    src_str = dep.get("src")
+    dest_name = dep.get("dest")
+    mtime_ns = dep.get("mtime_ns")
+    size = dep.get("size")
+    md5 = dep.get("md5")
+    if not (
+        isinstance(src_str, str)
+        and isinstance(dest_name, str)
+        and isinstance(mtime_ns, int)
+        and isinstance(size, int)
+        and isinstance(md5, str)
+    ):
+        return False
+    if not (anki_media_dir / dest_name).is_file():
+        return False
+    src = Path(src_str)
     try:
-        anki_media_dir.mkdir(parents=True, exist_ok=True)
+        st = src.stat()
+    except OSError:
+        return False
+    if (st.st_mtime_ns, st.st_size) != (mtime_ns, size):
+        return False
+    # Guard same-tick / same-size overwrites on small or recently-modified files.
+    if size <= 1_048_576 or abs(now - st.st_mtime) < 2.0:
+        try:
+            return file_md5(src) == md5
+        except OSError:
+            return False
+    return True
+
+
+def media_deps_fresh(deps: list[dict[str, Any]] | None, anki_media_dir: Path) -> bool:
+    """True iff every recorded attachment dependency still matches disk and Anki's media dir."""
+    if not deps:
+        return True
+    now = time.time()
+    return all(
+        isinstance(dep, dict) and _single_media_dep_fresh(dep, anki_media_dir, now) for dep in deps
+    )
+
+
+def _copy_to_anki_media(
+    src: Path, anki_media_dir: Path, logger: logging.Logger, *, dry_run: bool = False
+) -> str | None:
+    try:
         media_name, present = _media_target(anki_media_dir, src)
         dest = anki_media_dir / media_name
-        # An identical file is left alone. A source that IS the destination still goes to
-        # copy2, which refuses it, so that embed keeps resolving as it always has.
-        if present and not os.path.samefile(src, dest):
+        # A source that IS the destination still fails as copy2 would (SameFileError),
+        # so that embed keeps resolving as it always has.
+        if present and os.path.samefile(src, dest):
+            if dry_run:
+                logger.warning(f"[media] failed to copy '{src}': source and destination match")
+                return None
+            shutil.copy2(src, dest)
+        if allow_media_copy(dry_run, True, present):
+            anki_media_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            logger.debug(f"[media] copied {src} → {dest}")
+        elif dry_run:
+            if not present:
+                logger.debug(f"[dry-run] [media] would copy {src} → {dest}")
+        else:
             logger.debug(f"[media] {dest} already holds {src}")
-            return media_name
-        shutil.copy2(src, dest)
-        logger.debug(f"[media] copied {src} → {dest}")
         return media_name
     except Exception as e:
         logger.warning(f"[media] failed to copy '{src}': {e}")
@@ -182,13 +250,20 @@ def _copy_first_existing(
     logger: logging.Logger,
     *,
     warn_on_copy_fail: bool = False,
+    dry_run: bool = False,
+    deps: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """Copy the first existing file in `candidates` into `anki_media_dir` and return its name."""
     for cand in candidates:
         if not (cand.exists() and cand.is_file()):
             continue
-        media_name = _copy_to_anki_media(cand, anki_media_dir, logger)
+        media_name = _copy_to_anki_media(cand, anki_media_dir, logger, dry_run=dry_run)
         if media_name:
+            if deps is not None:
+                try:
+                    deps.append(snapshot_media_dep(cand, media_name))
+                except OSError as e:
+                    logger.warning(f"[media] failed to snapshot '{cand}': {e}")
             return media_name
         if warn_on_copy_fail:
             logger.warning(f"[media] Copy failed for '{cand}'")
@@ -204,11 +279,19 @@ def transform_images_in_text(
     anki_media_dir: Path,
     logger: logging.Logger,
     name_index: dict[str, list[Path]] | None = None,
+    *,
+    dry_run: bool = False,
+    deps: list[dict[str, Any]] | None = None,
 ) -> str:
     def repl_wikilink(m: re.Match[str], raw: str) -> str:
         candidates = _resolve_candidate_paths(md_path, vault_root, raw, name_index=name_index)
         media_name = _copy_first_existing(
-            candidates, anki_media_dir, logger, warn_on_copy_fail=True
+            candidates,
+            anki_media_dir,
+            logger,
+            warn_on_copy_fail=True,
+            dry_run=dry_run,
+            deps=deps,
         )
         if media_name:
             return f"![]({media_name})"
@@ -223,7 +306,9 @@ def transform_images_in_text(
         candidates = _resolve_candidate_paths(
             md_path, vault_root, target_raw, name_index=name_index
         )
-        media_name = _copy_first_existing(candidates, anki_media_dir, logger)
+        media_name = _copy_first_existing(
+            candidates, anki_media_dir, logger, dry_run=dry_run, deps=deps
+        )
         if not media_name:
             return m.group(0)
         start = m.start(2) - m.start(0)
