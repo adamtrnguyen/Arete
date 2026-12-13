@@ -352,6 +352,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#cli-philosophy-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        CLI Philosophy &amp; Contract
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#commands-reference" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -583,6 +594,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#cli-philosophy-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        CLI Philosophy &amp; Contract
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#commands-reference" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -708,6 +730,22 @@ arete<span class="w"> </span>init
 <span class="nb">cd</span><span class="w"> </span>Arete
 uv<span class="w"> </span>sync
 </code></pre></div>
+<h2 id="cli-philosophy-contract">CLI Philosophy &amp; Contract</h2>
+<p>Arete serves both human terminal users and machine callers (the Obsidian plugin and coding agents). Every command follows one shared contract:</p>
+<ul>
+<li><strong>Stream separation:</strong> <code>stdout</code> carries data only (human report in plain mode, or <strong>one valid JSON value</strong> in JSON mode). Logs, warnings, progress bars, and errors go to <code>stderr</code>. JSON commands run library work inside <code>stdout_to_stderr()</code> so stray output cannot corrupt <code>stdout</code>.</li>
+<li><strong>Command tiers:</strong></li>
+<li><strong>User commands</strong> (<code>sync</code>, <code>queue</code>, <code>report</code>, <code>vault check</code>, <code>vault fix</code>, <code>graph check</code>): human-readable by default, with opt-in <code>--json</code>.</li>
+<li><strong>Plumbing commands</strong> (<code>anki *</code>, <code>graph export</code>, <code>config show</code>): JSON by default for programmatic consumers (<code>anki stats</code> also accepts <code>--no-json</code> for a terminal table).</li>
+<li><strong>Exit-code parity:</strong> <code>--json</code> changes output format, never semantics. Exit codes match across plain and JSON modes:</li>
+<li><code>0</code> — success / check passed</li>
+<li><code>1</code> — failure, failed check (<code>vault check</code>, <code>graph check</code>), or refused operation</li>
+<li><code>2</code> — invalid CLI usage or parameter value (e.g. invalid <code>--backend</code> or negative <code>--clear</code>)</li>
+<li><code>75</code> — sync lock held by another Arete process (<code>sync</code>, <code>vault format</code>)</li>
+<li><code>143</code> — terminated cleanly by <code>SIGTERM</code></li>
+<li><strong>Non-interactive safety:</strong> <code>--json</code> never prompts on <code>stdin</code> and never draws progress bars. Destructive prune never deletes without <code>--yes</code> or an interactive TTY confirmation.</li>
+<li><strong>Secret hygiene &amp; config paths:</strong> <code>arete config show</code> redacts <code>anki_connect_api_key</code> (<code>"***"</code>), and the API key is configured only via <code>ARETE_ANKI_CONNECT_API_KEY</code> or <code>config.toml</code> (never as a CLI flag, so secrets stay out of shell history and process lists). Default config/state paths live under <code>~/.config/arete</code> so GUI apps (Anki, Obsidian) and terminal runs always agree; global <code>--config PATH</code> overrides <code>config.toml</code> for any command.</li>
+</ul>
 <h2 id="commands-reference">Commands Reference</h2>
 <h3 id="root-commands">Root Commands</h3>
 <table>
@@ -725,6 +763,10 @@ uv<span class="w"> </span>sync
 <tr>
 <td style="text-align: left;"><code>arete -v &lt;cmd&gt;</code></td>
 <td style="text-align: left;">Enable <code>DEBUG</code> logging (<code>-v</code> sets verbosity 2, overriding <code>config.toml</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>arete --config PATH &lt;cmd&gt;</code></td>
+<td style="text-align: left;">Load TOML configuration from <code>PATH</code> instead of the default <code>config.toml</code>.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>arete sync</code></td>
@@ -771,15 +813,15 @@ uv<span class="w"> </span>sync
 <tbody>
 <tr>
 <td style="text-align: left;"><code>arete vault check PATH</code></td>
-<td style="text-align: left;">Validate a single file for arete compatibility (<code>--json</code>). Reports an Arete id declared by two cards of the file (case-insensitive). It cannot see ids shared between files: <code>arete graph check</code> reports them, and a sync refuses them.</td>
+<td style="text-align: left;">Validate a single file for arete compatibility (<code>--json</code>). Exits <code>1</code> when invalid in both plain and <code>--json</code> modes. Reports an Arete id declared by two cards of the file (case-insensitive). It cannot see ids shared between files: <code>arete graph check</code> reports them, and a sync refuses them.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>arete vault fix PATH</code></td>
-<td style="text-align: left;">Auto-fix common format errors in a file.</td>
+<td style="text-align: left;">Auto-fix common format errors in a file (<code>--json</code> outputs <code>{"changed", "still_has_errors"}</code>).</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>arete vault format [PATH]</code></td>
-<td style="text-align: left;">Normalize YAML frontmatter serialization.</td>
+<td style="text-align: left;">Normalize YAML frontmatter serialization (acquires the sync lock; exits <code>75</code> if a sync is running).</td>
 </tr>
 </tbody>
 </table>
