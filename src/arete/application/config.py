@@ -77,6 +77,7 @@ class AppConfig(BaseSettings):
     # Execution Settings
     backend: Literal["auto", "direct", "ankiconnect"] = "auto"
     anki_connect_url: str = DEFAULT_ANKI_CONNECT_URL
+    anki_connect_api_key: str | None = None
     default_deck: str = "Default"
 
     # Flags
@@ -122,6 +123,13 @@ class AppConfig(BaseSettings):
         if v is None or (isinstance(v, str) and not v.strip()):
             return None
         return Path(v).expanduser().resolve()
+
+    @field_validator("anki_connect_api_key", mode="before")
+    @classmethod
+    def normalize_api_key(cls, v: Any) -> str | None:
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return str(v)
 
     @field_validator("log_dir", mode="before")
     @classmethod

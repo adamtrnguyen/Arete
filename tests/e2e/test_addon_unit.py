@@ -1162,6 +1162,56 @@ def test_util_download_closes_http_client(tmp_path: Path):
     assert closed == [True]
 
 
+@pytest.mark.asyncio
+async def test_api_key_auth_enforced_and_empty_string_treated_as_unset(
+    tmp_path: Path, host: AddonHost, monkeypatch: pytest.MonkeyPatch
+):
+    from arete.infrastructure.adapters.anki_connect_client import (
+        AnkiConnectAuthError,
+        AnkiConnectClient,
+    )
+
+    # Empty string apiKey in config.json must behave identically to null (disabled).
+    (tmp_path / "config.json").write_text('{"apiKey": ""}', encoding="utf-8")
+    util_mod, _ = _load_util_module(tmp_path, lambda _name: {"apiKey": ""})
+    assert util_mod.setting("apiKey") is None
+
+    # Enforce apiKey="secret-key" on the real add-on handler.
+    addon_util = host._addon.handler.__globals__["util"]
+    monkeypatch.setattr(
+        addon_util,
+        "setting",
+        lambda key: 6 if key == "apiVersion" else "secret-key" if key == "apiKey" else None,
+    )
+
+    # Missing, wrong, or non-string keys are rejected.
+    assert "api key" in host._addon.handler({"action": "version", "version": 6})["error"]
+    assert (
+        "api key"
+        in host._addon.handler({"action": "version", "version": 6, "key": "wrong"})["error"]
+    )
+    assert (
+        "api key" in host._addon.handler({"action": "version", "version": 6, "key": 123})["error"]
+    )
+
+    # Client without key raises AnkiConnectAuthError on is_responsive().
+    unauth = AnkiConnectClient(url="http://addon-host:8765")
+    unauth._http_request = host.http  # type: ignore[method-assign]
+    with pytest.raises(AnkiConnectAuthError):
+        await unauth.is_responsive()
+
+    # Client with matching key passes is_responsive(), invoke(), and multi send_writes().
+    authed = AnkiConnectClient(url="http://addon-host:8765", api_key="secret-key")
+    authed._http_request = host.http  # type: ignore[method-assign]
+    assert await authed.is_responsive() is True
+    assert await authed.invoke("version") == 6
+    results = await authed.send_writes(
+        [("createDeck", {"deck": "AuthA"}), ("createDeck", {"deck": "AuthB"})],
+        results=True,
+    )
+    assert all(not isinstance(r, Exception) for r in results)
+
+
 def test_tier3_refresh_and_validation_hygiene(host: AddonHost):
     (nid_a, cid_a), _ = _seed(host, count=2)
     refreshes: list[bool] = []

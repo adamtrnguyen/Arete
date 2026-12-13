@@ -93,8 +93,17 @@ async def _ankiconnect_client_for(config: AppConfig) -> AnkiConnectClient | None
     if config.backend == "direct":
         return None
     client_cls = _resolve_connect_client_cls()
-    client = client_cls(url=config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL)
-    if config.backend == "ankiconnect" or await client.is_responsive():
+    url = config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL
+    api_key = config.anki_connect_api_key
+    client = client_cls(url=url, api_key=api_key) if api_key else client_cls(url=url)
+    if config.backend == "ankiconnect":
+        return client
+    try:
+        responsive = await client.is_responsive()
+    except Exception:
+        await client.close()
+        raise
+    if responsive:
         return client
     await client.close()
     return None
@@ -110,6 +119,7 @@ async def get_anki_bridge(config: AppConfig) -> AnkiBridge:
     return _resolve_direct_adapter_cls()(
         anki_base=config.anki_base,
         anki_connect_url=config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL,
+        anki_connect_api_key=config.anki_connect_api_key,
     )
 
 

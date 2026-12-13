@@ -20,6 +20,7 @@ import enum
 import functools
 import glob
 import hashlib
+import hmac
 import inspect
 import json
 import logging
@@ -107,6 +108,7 @@ def _addon_class() -> type:
         "base64": base64,
         "glob": glob,
         "hashlib": hashlib,
+        "hmac": hmac,
         "inspect": inspect,
         "json": json,
         "logging": logging,
@@ -206,8 +208,9 @@ class AddonHost:
         self._addon = addon
         self.actions: list[str] = []
 
-    async def http(self, payload: dict) -> Any:
+    async def http(self, payload: dict, *, timeout: float | None = None) -> Any:
         """Answer one AnkiConnect request with the add-on's own handler."""
+        del timeout
         await asyncio.sleep(0)  # a real transport yields, so concurrent callers interleave
         self.actions.append(payload.get("action", ""))
         if payload.get("action") == "multi":

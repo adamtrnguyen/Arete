@@ -83,12 +83,22 @@ def _unknown_text(action: str, how: str) -> str:
     return f"AnkiConnect '{action}' {how}: Anki may or may not have applied it"
 
 
+class AnkiConnectAuthError(RuntimeError):
+    """Raised when AnkiConnect is reachable but rejected authentication (API key)."""
+
+
 class AnkiConnectClient:
     """Async JSON-RPC transport for AnkiConnect with WSL bridging and resend-safety."""
 
-    def __init__(self, url: str = DEFAULT_ANKI_CONNECT_URL):
+    def __init__(
+        self,
+        url: str = DEFAULT_ANKI_CONNECT_URL,
+        *,
+        api_key: str | None = None,
+    ):
         """Initialize transport for `url`, auto-detecting WSL bridge if needed."""
         self.logger = logging.getLogger(__name__)
+        self.api_key: str | None = api_key or None
         self.use_windows_curl = False
         self._client: httpx.AsyncClient | None = None
         self._invoke_sem = asyncio.Semaphore(SYNC_CONCURRENCY)
@@ -140,23 +150,39 @@ class AnkiConnectClient:
             )
         return self._client
 
+    def _with_key(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.api_key is not None:
+            payload["key"] = self.api_key
+        return payload
+
     async def is_responsive(self) -> bool:
-        """Check if AnkiConnect is reachable and has the expected API version."""
+        """Check if AnkiConnect is reachable and has the expected API version.
+
+        Raises `AnkiConnectAuthError` when AnkiConnect is reachable (so Anki is open)
+        but rejected authentication, preventing `auto` mode from silently falling back
+        to direct SQLite access while Anki holds the collection lock.
+        """
         try:
-            payload = {"action": "version", "version": 6}
+            payload = self._with_key({"action": "version", "version": 6})
             data = await asyncio.wait_for(
                 self._http_request(payload, timeout=RESPONSIVENESS_TIMEOUT),
                 timeout=RESPONSIVENESS_TIMEOUT,
             )
-            if isinstance(data, dict):
-                return int(data.get("result") or 0) >= 6
-            return False
         except Exception:
             return False
+        if not isinstance(data, dict):
+            return False
+        err = data.get("error")
+        if isinstance(err, str) and "api key" in err.casefold():
+            raise AnkiConnectAuthError(
+                f"AnkiConnect at {self.url} rejected authentication: {err}. "
+                "Set anki_connect_api_key (or ARETE_ANKI_CONNECT_API_KEY)."
+            )
+        return int(data.get("result") or 0) >= 6
 
     async def probe(self, action: str, *, timeout: float = 0.5, **params: Any) -> bool:
         """Send one short-timeout action without retries; True if AnkiConnect succeeds."""
-        payload = {"action": action, "version": 6, "params": params}
+        payload = self._with_key({"action": action, "version": 6, "params": params})
         try:
             data = await asyncio.wait_for(
                 self._http_request(payload, timeout=timeout),
@@ -175,7 +201,7 @@ class AnkiConnectClient:
         allows. For any other action, a timeout, a dropped connection or an unreadable
         reply raises ``OutcomeUnknown``: Anki may have applied it.
         """
-        payload = {"action": action, "version": 6, "params": params}
+        payload = self._with_key({"action": action, "version": 6, "params": params})
         resend_safe = _is_resend_safe(action, params)
         for attempt in range(1, _ATTEMPTS + 1):
             try:
@@ -244,7 +270,7 @@ class AnkiConnectClient:
                 return [value if results else None]
             except Exception as e:
                 return [e]
-        actions = [{"action": a, "version": 6, "params": p} for a, p in writes]
+        actions = [self._with_key({"action": a, "version": 6, "params": p}) for a, p in writes]
         try:
             replies = await self.invoke("multi", actions=actions)
             if not isinstance(replies, list) or len(replies) != len(writes):

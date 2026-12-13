@@ -25,6 +25,7 @@ def _make_config(**overrides) -> MagicMock:
     config = MagicMock(spec=AppConfig)
     config.backend = overrides.get("backend", "auto")
     config.anki_connect_url = overrides.get("anki_connect_url", "http://127.0.0.1:8765")
+    config.anki_connect_api_key = overrides.get("anki_connect_api_key", None)
     config.anki_base = overrides.get("anki_base", Path("/fake/anki"))
     config.vault_root = overrides.get("vault_root", Path("/fake/vault"))
     config.root_input = overrides.get("root_input", Path("/fake/vault/note.md"))
@@ -268,3 +269,32 @@ def test_cli_and_factory_defer_heavy_imports():
 
     assert imported("arete.interface.cli", ("anki", "httpx", "yaml", "networkx")) == []
     assert imported("arete.composition.factory", ("anki", "httpx", "yaml", "networkx")) == []
+
+
+@pytest.mark.asyncio
+async def test_get_anki_bridge_auto_raises_on_auth_error_instead_of_falling_back_to_direct():
+    """Auto mode must fail loudly on AnkiConnect API key rejection instead of opening SQLite."""
+    from arete.infrastructure.adapters.anki_connect_client import AnkiConnectAuthError
+
+    config = _make_config(backend="auto")
+
+    async def reject_auth(_self, _payload, *, timeout=None):
+        return {"result": None, "error": "valid api key must be provided"}
+
+    with (
+        patch.object(AnkiConnectClient, "_http_request", new=reject_auth),
+        patch.object(AnkiConnectClient, "close", new_callable=AsyncMock) as mock_close,
+    ):
+        with pytest.raises(AnkiConnectAuthError, match="api key"):
+            await get_anki_bridge(config)
+        mock_close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_get_anki_bridge_passes_api_key_to_client():
+    """Configured anki_connect_api_key is forwarded to AnkiConnectClient."""
+    config = AppConfig(backend="ankiconnect", anki_connect_api_key="s3cr3t")
+    bridge = await get_anki_bridge(config)
+    assert isinstance(bridge, AnkiConnectAdapter)
+    assert bridge.client.api_key == "s3cr3t"
+    await bridge.close()

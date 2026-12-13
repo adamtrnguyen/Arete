@@ -24,10 +24,16 @@ from arete.infrastructure.anki.search import search_term
 class AnkiDirectAdapter(AnkiBridge):
     """Direct Python adapter for Anki using the 'anki' library."""
 
-    def __init__(self, anki_base: Path | None, anki_connect_url: str = DEFAULT_ANKI_CONNECT_URL):
+    def __init__(
+        self,
+        anki_base: Path | None,
+        anki_connect_url: str = DEFAULT_ANKI_CONNECT_URL,
+        anki_connect_api_key: str | None = None,
+    ):
         """Initialize with path to the Anki base directory."""
         self.anki_base = anki_base
         self.anki_connect_url = anki_connect_url
+        self.anki_connect_api_key = anki_connect_api_key
         self.logger = logging.getLogger(__name__)
         self._sync_lock = asyncio.Lock()
 
@@ -203,7 +209,7 @@ class AnkiDirectAdapter(AnkiBridge):
         await asyncio.sleep(BROWSE_INITIAL_DELAY)
 
         # 2. Poll AnkiConnect via the shared transport client (includes WSL curl support)
-        client = AnkiConnectClient(url=self.anki_connect_url)
+        client = AnkiConnectClient(url=self.anki_connect_url, api_key=self.anki_connect_api_key)
         try:
             for i in range(BROWSE_POLL_ATTEMPTS):
                 if await client.probe("guiBrowse", timeout=0.5, query=query):

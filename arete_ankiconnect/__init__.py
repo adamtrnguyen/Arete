@@ -14,6 +14,7 @@
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import contextlib
+import hmac
 import inspect
 import json
 import os
@@ -151,6 +152,12 @@ class AnkiConnect(
     def advance(self):
         self.server.advance()
 
+    @staticmethod
+    def _apiKeyMatches(provided, expected):
+        if not expected:
+            return provided is None
+        return isinstance(provided, str) and hmac.compare_digest(provided, expected)
+
     def handler(self, request):
         self.logEvent("request", request)
 
@@ -160,7 +167,7 @@ class AnkiConnect(
         key = request.get("key")
 
         try:
-            if key != util.setting("apiKey") and name != "requestPermission":
+            if name != "requestPermission" and not self._apiKeyMatches(key, util.setting("apiKey")):
                 raise Exception("valid api key must be provided")
 
             method = self.actions.get(name) if isinstance(name, str) else None

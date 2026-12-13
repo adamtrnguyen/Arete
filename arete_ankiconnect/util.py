@@ -103,6 +103,9 @@ def setting(key):
     else:
         raise Exception(f"setting {key} not found")
 
+    # Treat empty string apiKey identically to null/unset so blank config entries don't lock out.
+    if key == "apiKey" and value == "":
+        return None
     # A caller may mutate what it gets (CORS list, permission prompts); keep the cache intact.
     if isinstance(value, list | dict | set):
         return copy.deepcopy(value)
