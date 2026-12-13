@@ -92,6 +92,10 @@ Plugin must be reloaded (restart Anki) after code changes.
 | `just types` | Astral `ty` type checking |
 | `just layers` | Import-linter layer enforcement |
 | `just dead` | Vulture dead-code check |
+| `just deps` | Deptry dependency hygiene (unused, missing, or transitive runtime deps) |
+| `just security` | Supply-chain CVE audit (`uv audit` + `npm audit` on runtime deps; requires network) |
+| `just dupes` | Copy-paste duplication scan across Python and TypeScript (`jscpd`, on-demand) |
+| `just bench` | 7,000-note unchanged-sync benchmark (Dockerized Anki, on-demand) |
 | `just qa` | The gate: every check at once, every failure named, never rewrites a file (`docs/CONTRIBUTING.md`) |
 
 ### Typical Workflow
@@ -157,7 +161,8 @@ Same DDD layer structure as the Python backend: `domain/`, `infrastructure/`, `a
 | `just build-obsidian` | Type-check + production build |
 | `just test-obsidian` | Jest tests |
 | `just coverage-obsidian` | Jest with coverage; enforces the threshold in `jest.config.js` |
-| `just lint-obsidian` | ESLint |
+| `just lint-obsidian` | ESLint (includes complexity ceiling, `@microsoft/sdl`, `no-unsanitized`, custom `arete/*` rules) |
+| `just dead-obsidian` | Knip dead code, unused exports, and unused dependency check |
 | `just dev-plugin` | esbuild dev watcher (hot-reload) |
 
 ### Deploying a build

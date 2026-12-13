@@ -210,6 +210,13 @@ export default defineConfig([
 			'arete/no-literal-delay': 'error',
 			'arete/no-keystroke-save': 'error',
 			'arete/log-prefix': 'error',
+			complexity: ['error', 25],
+		},
+	},
+	{
+		files: ['src/domain/**/*.ts'],
+		rules: {
+			complexity: ['error', 15],
 		},
 	},
 	{

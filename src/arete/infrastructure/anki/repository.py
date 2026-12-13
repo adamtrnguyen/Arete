@@ -61,7 +61,7 @@ class AnkiRepository:
             if not data:
                 raise ValueError("Could not read global profile data from prefs21.db")
 
-            meta = pickle.loads(data[0])
+            meta = pickle.loads(data[0])  # noqa: S301 - Anki stores prefs21.db metadata as pickle
             last_profile = meta.get("last_loaded_profile_name")
 
             if not last_profile:

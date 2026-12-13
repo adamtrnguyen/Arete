@@ -231,83 +231,90 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function finiteOrZero(value: unknown): number {
+	return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function rebuildConceptCardStats(
+	rawStats: Record<string, unknown>,
+	algorithm: 'fsrs' | 'sm2',
+): Record<number, AnkiCardStats> {
+	const rebuilt: Record<number, AnkiCardStats> = {};
+	const noteFallback: Record<number, AnkiCardStats> = {};
+	for (const [key, stat] of Object.entries(rawStats)) {
+		if (!isPlainObject(stat)) continue;
+		const clean = stripLegacyCardStatFields(stat as unknown as AnkiCardStats);
+		if (typeof clean.cardId === 'number' && Number.isFinite(clean.cardId)) {
+			rebuilt[clean.cardId] = clean;
+			if (typeof clean.noteId === 'number' && Number.isFinite(clean.noteId)) {
+				const prev = noteFallback[clean.noteId];
+				if (!prev || shouldReplaceNoteFallback(prev, clean, algorithm)) {
+					noteFallback[clean.noteId] = clean;
+				}
+			}
+		} else {
+			const numKey = Number(key);
+			if (Number.isFinite(numKey)) rebuilt[numKey] = clean;
+		}
+	}
+	for (const [nidStr, stat] of Object.entries(noteFallback)) {
+		const nid = Number(nidStr);
+		if (!(nid in rebuilt)) rebuilt[nid] = stat;
+	}
+	return rebuilt;
+}
+
+function copyOptionalAggregateSums(entry: Record<string, unknown>, concept: ConceptStats): void {
+	const optionalFields = [
+		'sumDifficulty',
+		'countDifficulty',
+		'sumStability',
+		'countStability',
+		'sumRetrievability',
+		'countRetrievability',
+	] as const;
+	for (const field of optionalFields) {
+		const val = finiteOrUndefined(entry[field]);
+		if (val !== undefined) concept[field] = val;
+	}
+}
+
+function normalizeConceptEntry(
+	filePath: string,
+	entry: Record<string, unknown>,
+	algorithm: 'fsrs' | 'sm2',
+): ConceptStats {
+	const rawStats = isPlainObject(entry.cardStats) ? entry.cardStats : {};
+	const problematicCards = Array.isArray(entry.problematicCards)
+		? entry.problematicCards
+				.map(normalizeProblematicCard)
+				.filter((c): c is ProblematicCard => c !== null)
+		: [];
+	const concept: ConceptStats = {
+		filePath: typeof entry.filePath === 'string' ? entry.filePath : filePath,
+		fileName: typeof entry.fileName === 'string' ? entry.fileName : filePath,
+		primaryDeck: typeof entry.primaryDeck === 'string' ? entry.primaryDeck : 'Unknown',
+		totalCards: finiteOrZero(entry.totalCards),
+		problematicCardsCount: finiteOrZero(entry.problematicCardsCount),
+		problematicCards,
+		cardStats: rebuildConceptCardStats(rawStats, algorithm),
+		totalLapses: finiteOrZero(entry.totalLapses),
+		score: finiteOrZero(entry.score),
+	};
+	copyOptionalAggregateSums(entry, concept);
+	return concept;
+}
+
 /**
  * Coerce raw `statsCache` data loaded from `data.json` into a safe in-memory cache and
  * rebuild the `noteId` fallback entries that `serializeStatsCache` strips on save.
  */
 export function normalizeStatsCache(raw: unknown, algorithm: 'fsrs' | 'sm2' = 'fsrs'): StatsCache {
-	if (!isPlainObject(raw)) return { concepts: {} };
+	if (!isPlainObject(raw) || !isPlainObject(raw.concepts)) return { concepts: {} };
 	const concepts: Record<string, ConceptStats> = {};
-	if (isPlainObject(raw.concepts)) {
-		for (const [filePath, entry] of Object.entries(raw.concepts)) {
-			if (!isPlainObject(entry)) continue;
-			const rawStats = isPlainObject(entry.cardStats) ? entry.cardStats : {};
-			const rebuilt: Record<number, AnkiCardStats> = {};
-			const noteFallback: Record<number, AnkiCardStats> = {};
-			for (const [key, stat] of Object.entries(rawStats)) {
-				if (!isPlainObject(stat)) continue;
-				const clean = stripLegacyCardStatFields(stat as unknown as AnkiCardStats);
-				if (typeof clean.cardId === 'number' && Number.isFinite(clean.cardId)) {
-					rebuilt[clean.cardId] = clean;
-					if (typeof clean.noteId === 'number' && Number.isFinite(clean.noteId)) {
-						const prev = noteFallback[clean.noteId];
-						if (!prev || shouldReplaceNoteFallback(prev, clean, algorithm)) {
-							noteFallback[clean.noteId] = clean;
-						}
-					}
-				} else {
-					const numKey = Number(key);
-					if (Number.isFinite(numKey)) rebuilt[numKey] = clean;
-				}
-			}
-			for (const [nidStr, stat] of Object.entries(noteFallback)) {
-				const nid = Number(nidStr);
-				if (!(nid in rebuilt)) rebuilt[nid] = stat;
-			}
-			const problematicCards = Array.isArray(entry.problematicCards)
-				? entry.problematicCards
-						.map(normalizeProblematicCard)
-						.filter((c): c is ProblematicCard => c !== null)
-				: [];
-			const concept: ConceptStats = {
-				filePath: typeof entry.filePath === 'string' ? entry.filePath : filePath,
-				fileName: typeof entry.fileName === 'string' ? entry.fileName : filePath,
-				primaryDeck: typeof entry.primaryDeck === 'string' ? entry.primaryDeck : 'Unknown',
-				totalCards:
-					typeof entry.totalCards === 'number' && Number.isFinite(entry.totalCards)
-						? entry.totalCards
-						: 0,
-				problematicCardsCount:
-					typeof entry.problematicCardsCount === 'number' &&
-					Number.isFinite(entry.problematicCardsCount)
-						? entry.problematicCardsCount
-						: 0,
-				problematicCards,
-				cardStats: rebuilt,
-				totalLapses:
-					typeof entry.totalLapses === 'number' && Number.isFinite(entry.totalLapses)
-						? entry.totalLapses
-						: 0,
-				score:
-					typeof entry.score === 'number' && Number.isFinite(entry.score)
-						? entry.score
-						: 0,
-			};
-			const sumDifficulty = finiteOrUndefined(entry.sumDifficulty);
-			const countDifficulty = finiteOrUndefined(entry.countDifficulty);
-			const sumStability = finiteOrUndefined(entry.sumStability);
-			const countStability = finiteOrUndefined(entry.countStability);
-			const sumRetrievability = finiteOrUndefined(entry.sumRetrievability);
-			const countRetrievability = finiteOrUndefined(entry.countRetrievability);
-			if (sumDifficulty !== undefined) concept.sumDifficulty = sumDifficulty;
-			if (countDifficulty !== undefined) concept.countDifficulty = countDifficulty;
-			if (sumStability !== undefined) concept.sumStability = sumStability;
-			if (countStability !== undefined) concept.countStability = countStability;
-			if (sumRetrievability !== undefined) concept.sumRetrievability = sumRetrievability;
-			if (countRetrievability !== undefined)
-				concept.countRetrievability = countRetrievability;
-			concepts[filePath] = concept;
-		}
+	for (const [filePath, entry] of Object.entries(raw.concepts)) {
+		if (!isPlainObject(entry)) continue;
+		concepts[filePath] = normalizeConceptEntry(filePath, entry, algorithm);
 	}
 	return { concepts };
 }

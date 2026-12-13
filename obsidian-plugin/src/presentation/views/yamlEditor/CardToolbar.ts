@@ -1,5 +1,5 @@
 import { App, ExtraButtonComponent, Notice, setTooltip, TFile } from 'obsidian';
-import { difficultyOutOfTen, dueEpochSeconds, metricStates } from '@/domain/stats';
+import { AnkiCardStats, difficultyOutOfTen, dueEpochSeconds, metricStates } from '@/domain/stats';
 import { AretePluginSettings } from '@/domain/settings';
 import { debugLog } from '@/domain/debugLog';
 import { StatsService } from '@application/services/StatsService';
@@ -43,6 +43,71 @@ function addBadge(parent: HTMLElement, cls: string, text: string, tooltip?: stri
 	if (tooltip) setTooltip(badge, tooltip);
 }
 
+function renderDueBadge(statsContainer: HTMLElement, due: number): void {
+	const dueEpoch = dueEpochSeconds(due);
+	if (dueEpoch === null) return;
+	const dueDate = new Date(dueEpoch * 1000);
+	const diffDays = Math.ceil((dueDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+	const dueText =
+		diffDays < 0 ? `${Math.abs(diffDays)}d ago` : diffDays === 0 ? 'Today' : `${diffDays}d`;
+	addBadge(
+		statsContainer,
+		'arete-stat-badge mod-muted',
+		dueText,
+		`Due: ${dueDate.toLocaleDateString()}`,
+	);
+}
+
+function renderToolbarStatBadges(
+	leftGroup: HTMLElement,
+	stats: AnkiCardStats,
+	settings: CardToolbarContext['settings'],
+): void {
+	const statsContainer = leftGroup.createDiv({ cls: 'arete-toolbar-stats' });
+	const states = metricStates(stats, settings);
+
+	if (settings.stats_algorithm === 'fsrs') {
+		if (stats.difficulty != null) {
+			const scaled = difficultyOutOfTen(stats.difficulty).toFixed(1);
+			addBadge(
+				statsContainer,
+				`arete-stat-badge ${flagClass(states.difficulty) ?? 'mod-success'}`,
+				`D: ${scaled}`,
+				`FSRS difficulty: ${scaled}/10`,
+			);
+		} else {
+			addBadge(
+				statsContainer,
+				'arete-stat-badge mod-muted',
+				'D: ?',
+				'FSRS difficulty not available',
+			);
+		}
+	} else if (stats.ease != null && stats.ease > 0) {
+		const ease = Math.round(stats.ease / 10);
+		const easeFlag = flagClass(states.ease);
+		addBadge(
+			statsContainer,
+			easeFlag ? `arete-stat-badge ${easeFlag}` : 'arete-stat-badge',
+			`E: ${ease}%`,
+			`SM-2 ease: ${ease}%`,
+		);
+	} else {
+		addBadge(statsContainer, 'arete-stat-badge mod-muted', 'E: ?', 'SM-2 ease not available');
+	}
+
+	if (stats.lapses > 0) {
+		const lapseFlag = flagClass(states.lapses);
+		addBadge(
+			statsContainer,
+			lapseFlag ? `arete-stat-badge ${lapseFlag}` : 'arete-stat-badge',
+			`${stats.lapses}L`,
+			`Lapses: ${stats.lapses}`,
+		);
+	}
+	renderDueBadge(statsContainer, stats.due);
+}
+
 export function renderCardToolbar(container: HTMLElement, ctx: CardToolbarContext): void {
 	container.empty();
 
@@ -55,82 +120,9 @@ export function renderCardToolbar(container: HTMLElement, ctx: CardToolbarContex
 		const cache = ctx.statsService.getCache().concepts[activeFile.path];
 		const stats = (cid && cache?.cardStats?.[cid]) || (nid && cache?.cardStats?.[nid]) || null;
 		if (stats) {
-			const statsContainer = leftGroup.createDiv({ cls: 'arete-toolbar-stats' });
-			const algo = ctx.settings.stats_algorithm;
-			// The same cut-offs as the gutter, dashboard and card stats modal.
-			const states = metricStates(stats, ctx.settings);
-
-			if (algo === 'fsrs') {
-				if (stats.difficulty != null) {
-					// difficulty is stored 0..1; scale only to display it
-					addBadge(
-						statsContainer,
-						`arete-stat-badge ${flagClass(states.difficulty) ?? 'mod-success'}`,
-						`D: ${difficultyOutOfTen(stats.difficulty).toFixed(1)}`,
-						`FSRS difficulty: ${difficultyOutOfTen(stats.difficulty).toFixed(1)}/10`,
-					);
-				} else {
-					addBadge(
-						statsContainer,
-						'arete-stat-badge mod-muted',
-						'D: ?',
-						'FSRS difficulty not available',
-					);
-				}
-			} else {
-				if (stats.ease != null && stats.ease > 0) {
-					const ease = Math.round(stats.ease / 10);
-					const easeFlag = flagClass(states.ease);
-					addBadge(
-						statsContainer,
-						easeFlag ? `arete-stat-badge ${easeFlag}` : 'arete-stat-badge',
-						`E: ${ease}%`,
-						`SM-2 ease: ${ease}%`,
-					);
-				} else {
-					addBadge(
-						statsContainer,
-						'arete-stat-badge mod-muted',
-						'E: ?',
-						'SM-2 ease not available',
-					);
-				}
-			}
-
-			if (stats.lapses > 0) {
-				const lapseFlag = flagClass(states.lapses);
-				addBadge(
-					statsContainer,
-					lapseFlag ? `arete-stat-badge ${lapseFlag}` : 'arete-stat-badge',
-					`${stats.lapses}L`,
-					`Lapses: ${stats.lapses}`,
-				);
-			}
-
-			const dueEpoch = dueEpochSeconds(stats.due);
-			if (dueEpoch !== null) {
-				const dueDate = new Date(dueEpoch * 1000);
-				const now = new Date();
-				const diffDays = Math.ceil(
-					(dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24),
-				);
-				let dueText: string;
-				if (diffDays < 0) dueText = `${Math.abs(diffDays)}d ago`;
-				else if (diffDays === 0) dueText = 'Today';
-				else dueText = `${diffDays}d`;
-
-				addBadge(
-					statsContainer,
-					'arete-stat-badge mod-muted',
-					dueText,
-					`Due: ${dueDate.toLocaleDateString()}`,
-				);
-			}
+			renderToolbarStatBadges(leftGroup, stats, ctx.settings);
 		} else {
-			leftGroup.createDiv({
-				cls: 'arete-stat-badge mod-muted',
-				text: 'No data',
-			});
+			leftGroup.createDiv({ cls: 'arete-stat-badge mod-muted', text: 'No data' });
 		}
 	} else if (activeFile) {
 		addBadge(

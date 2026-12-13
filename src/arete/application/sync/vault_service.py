@@ -273,7 +273,7 @@ class VaultService:
                         )
                     continue
                 assert meta is not None
-                file_hash = hashlib.md5(text.encode("utf-8")).hexdigest()
+                file_hash = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
                 self.cache.set_file_meta(
                     md_path, file_hash, meta, mtime=st.st_mtime, size=st.st_size
                 )

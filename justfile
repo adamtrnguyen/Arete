@@ -13,7 +13,7 @@ PLUGIN     := "obsidian-plugin"
 RELEASE    := "release_artifacts"
 
 # pytest-xdist workers for the container-free suites. 6 is the fastest inside `just qa`
-# (15 checks share the machine); override with ARETE_TEST_WORKERS.
+# (16 checks share the machine); override with ARETE_TEST_WORKERS.
 WORKERS    := env("ARETE_TEST_WORKERS", "6")
 
 # Every suite that needs no container. `test` and `coverage` both read this, so the
@@ -96,6 +96,10 @@ layers:
 # Dead code: vulture, configured in [tool.vulture]
 dead:
     uv run vulture
+
+# Dependency hygiene: unused, missing, or transitive runtime deps (deptry)
+deps:
+    uv run deptry {{SRC}}
 
 # Check that generated docs match the code
 @check-docs:
@@ -193,7 +197,7 @@ verify: qa
 qa:
     #!/usr/bin/env bash
     set -uo pipefail
-    names=(lint fmt-check types layers dead test check-docs check-versions lint-obsidian fmt-check-obsidian lint-deps-obsidian dead-obsidian min-app-version-obsidian types-obsidian test-obsidian)
+    names=(lint fmt-check types layers dead deps test check-docs check-versions lint-obsidian fmt-check-obsidian lint-deps-obsidian dead-obsidian min-app-version-obsidian types-obsidian test-obsidian)
     logs=$(mktemp -d "${TMPDIR:-/tmp}/qa.XXXXXX")
     trap 'rm -rf "$logs"' EXIT
     echo "== qa: ${#names[@]} checks, concurrent (${names[*]}); output replayed in that order =="
@@ -212,6 +216,26 @@ qa:
         exit 1
     fi
     echo "QA passed: ${names[*]}."
+
+# --- Diagnostics & Audits (on-demand; outside `qa`) ---
+
+# Supply-chain CVE audit for runtime deps (requires network; runs in CI + release).
+# orjson 3.11.9 is pulled transitively by anki==26.8.1 and not imported by Arete;
+# --ignore-until-fixed re-enables each advisory the moment an upstream fix ships.
+security:
+    uv audit --locked --no-dev --preview-features audit-command \
+        --ignore-until-fixed PYSEC-2026-4403 \
+        --ignore-until-fixed PYSEC-2026-4405 \
+        --ignore-until-fixed PYSEC-2026-4406
+    {{NPM}} audit --omit=dev --audit-level=high
+
+# Copy-paste duplication scan across Python and TypeScript source trees
+dupes:
+    npx --yes jscpd --min-tokens 80 --ignore "**/tests/**,**/coverage/**,**/node_modules/**" {{SRC}} {{ADDON}} {{PLUGIN}}/src
+
+# 7,000-note unchanged-sync wall-time benchmark (requires Dockerized Anki)
+bench *args:
+    ARETE_BENCH=1 {{PYTEST}} {{TESTS}}/integration/test_sync_benchmark.py -s {{args}}
 
 # Locally, run `just test-integration` on its own: the integration conftest starts its
 # own container and tears it down after. docker-up / wait-for-anki / docker-down below

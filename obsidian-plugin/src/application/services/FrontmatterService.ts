@@ -95,6 +95,53 @@ function applyBlockScalarStyle(node: unknown, parentKey?: string): void {
 	}
 }
 
+function preserveScalarPresentation(
+	existingValue: unknown,
+	nextNode: unknown,
+	key: string,
+	nextVal: unknown,
+): void {
+	if (!isScalar(existingValue) || !isScalar(nextNode)) return;
+	if (typeof nextVal === 'string') {
+		if (existingValue.type === Scalar.BLOCK_LITERAL && !PRESERVE_PLAIN_KEYS.has(key)) {
+			nextNode.type = Scalar.BLOCK_LITERAL;
+		} else if (
+			!shouldUseBlockScalar(nextVal) &&
+			(existingValue.type === Scalar.QUOTE_SINGLE ||
+				existingValue.type === Scalar.QUOTE_DOUBLE)
+		) {
+			nextNode.type = existingValue.type;
+		}
+	}
+	if (existingValue.comment) nextNode.comment = existingValue.comment;
+}
+
+function updateExistingPair(
+	doc: Document,
+	existingPair: { value: unknown },
+	key: string,
+	nextVal: unknown,
+): void {
+	const currentVal =
+		existingPair.value && typeof (existingPair.value as any).toJSON === 'function'
+			? (existingPair.value as any).toJSON()
+			: existingPair.value;
+	if (deepEqual(currentVal, nextVal)) return;
+
+	if (
+		isMap(existingPair.value) &&
+		nextVal !== null &&
+		typeof nextVal === 'object' &&
+		!Array.isArray(nextVal)
+	) {
+		syncYamlMap(doc, existingPair.value, nextVal as Record<string, unknown>);
+		return;
+	}
+	const nextNode = createStyledYamlNode(doc, nextVal, key);
+	preserveScalarPresentation(existingPair.value, nextNode, key, nextVal);
+	existingPair.value = nextNode;
+}
+
 /**
  * Update a `YAMLMap` node in place from `nextData` so untouched keys keep their exact
  * AST nodes (comments, quoting style, block scalar chomping) intact.
@@ -123,43 +170,7 @@ export function syncYamlMap(
 			(item) => isPair(item) && isScalar(item.key) && String(item.key.value) === key,
 		);
 		if (existingPair && isPair(existingPair)) {
-			const currentVal =
-				existingPair.value && typeof (existingPair.value as any).toJSON === 'function'
-					? (existingPair.value as any).toJSON()
-					: existingPair.value;
-			if (deepEqual(currentVal, nextVal)) {
-				continue;
-			}
-			// Recursively sync nested maps (e.g., `anki`, `deps`) to preserve their comments/quoting.
-			if (
-				isMap(existingPair.value) &&
-				nextVal !== null &&
-				typeof nextVal === 'object' &&
-				!Array.isArray(nextVal)
-			) {
-				syncYamlMap(doc, existingPair.value, nextVal as Record<string, unknown>);
-				continue;
-			}
-			const nextNode = createStyledYamlNode(doc, nextVal, key);
-			// Keep an existing scalar's quote/block style when editing a string in place.
-			if (isScalar(existingPair.value) && isScalar(nextNode) && typeof nextVal === 'string') {
-				if (
-					existingPair.value.type === Scalar.BLOCK_LITERAL &&
-					!PRESERVE_PLAIN_KEYS.has(key)
-				) {
-					nextNode.type = Scalar.BLOCK_LITERAL;
-				} else if (
-					!shouldUseBlockScalar(nextVal) &&
-					(existingPair.value.type === Scalar.QUOTE_SINGLE ||
-						existingPair.value.type === Scalar.QUOTE_DOUBLE)
-				) {
-					nextNode.type = existingPair.value.type;
-				}
-			}
-			if (existingPair.value && isScalar(existingPair.value) && isScalar(nextNode)) {
-				if (existingPair.value.comment) nextNode.comment = existingPair.value.comment;
-			}
-			existingPair.value = nextNode;
+			updateExistingPair(doc, existingPair, key, nextVal);
 		} else {
 			mapNode.set(key, createStyledYamlNode(doc, nextVal, key));
 		}

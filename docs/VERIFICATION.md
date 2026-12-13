@@ -80,3 +80,15 @@ Run `just verification` from the checkout. `just qa` runs all Z3 proofs, Hypothe
 | End-to-end invariant regressions | [test_invariants_e2e.py](../tests/verification/test_invariants_e2e.py) | All 20 audit failure reproductions across `direct` and `addon` |
 
 Outside the formal proofs: Anki's compiled Rust scheduler internals, OS/hardware crashes mid-SQLite commit, Windows-only `msvcrt` file locking on non-Windows hosts, and concurrent profile switches between cross-process `--confirm-plan` calls. Keep boundary, crash-window, and adapter-contract tests alongside `tests/verification/`.
+
+## Static assurance, ratchets, and on-demand diagnostics
+
+Beyond formal proofs and property tests, `just qa` enforces symmetric static gates on both Python and TypeScript:
+
+- **Architecture & dead code**: `import-linter` + `scripts/gen_architecture.py --check` + `vulture` on Python; `dependency-cruiser` + `check:min-app-version` + `knip` on TypeScript.
+- **Dependency hygiene**: `deptry` (`just deps`) on Python; `knip` (`just dead-obsidian`) on TypeScript.
+- **Static security**: Ruff expanded Bandit `S` rules on Python (`pyproject.toml`); `@microsoft/sdl` and `no-unsanitized` via `eslint-plugin-obsidianmd` on TypeScript.
+- **Complexity ceilings**: Ruff `C901 <= 10` on Python; ESLint `complexity <= 15` (`src/domain/`) and `<= 25` (`src/`) on TypeScript.
+- **Coverage ratchets**: `pytest-cov` `fail_under = 92` (`just coverage`); Jest `branches/functions >= 82%`, `lines/statements >= 88%` (`just coverage-obsidian`).
+- **Supply-chain CVE audit**: `just security` runs `uv audit --locked --no-dev` and `npm --prefix obsidian-plugin audit --omit=dev --audit-level=high` (wired into CI on PR/push/weekly schedule and into `release.yml`; kept out of `just qa` so local pre-push stays offline).
+- **On-demand diagnostics**: `just dupes` (copy-paste scan via `npx --yes jscpd`), `just bench` (7,000-note Docker sync benchmark), mutation testing (`uv run --with mutmut mutmut` on `src/arete/domain/` + `arete_ankiconnect/web.py`; `npx @stryker-mutator/core` on `obsidian-plugin/src/domain/`), and profiling (`uvx py-spy` / `scalene` / `memray` for Python; `.agents/skills/gui-test` for the live Obsidian plugin).

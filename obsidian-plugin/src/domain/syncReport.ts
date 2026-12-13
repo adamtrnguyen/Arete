@@ -30,6 +30,19 @@ export interface SyncReport {
 	prune: PruneReport | null;
 }
 
+function parsePruneReport(prune: any): PruneReport | null {
+	if (!prune || typeof prune !== 'object') return null;
+	return {
+		plan_digest: typeof prune.plan_digest === 'string' ? prune.plan_digest : undefined,
+		status: String(prune.status ?? ''),
+		message: String(prune.message ?? ''),
+		notes: Array.isArray(prune.notes) ? prune.notes : [],
+		decks: Array.isArray(prune.decks) ? prune.decks : [],
+		note_count: Number(prune.note_count) || 0,
+		deck_count: Number(prune.deck_count) || 0,
+	};
+}
+
 /** The report a sync printed, or null when stdout is not one (an older CLI, a crash). */
 export function parseSyncReport(stdout: string): SyncReport | null {
 	let value: any;
@@ -39,22 +52,13 @@ export function parseSyncReport(stdout: string): SyncReport | null {
 		return null;
 	}
 	if (!value || typeof value !== 'object' || typeof value.ok !== 'boolean') return null;
-	const prune = value.prune && typeof value.prune === 'object' ? value.prune : null;
 	return {
 		ok: value.ok,
 		generated: Number(value.generated) || 0,
 		changed: Number(value.changed) || 0,
 		errors: Number(value.errors) || 0,
 		message: typeof value.message === 'string' && value.message ? value.message : null,
-		prune: prune && {
-			plan_digest: typeof prune.plan_digest === 'string' ? prune.plan_digest : undefined,
-			status: String(prune.status ?? ''),
-			message: String(prune.message ?? ''),
-			notes: Array.isArray(prune.notes) ? prune.notes : [],
-			decks: Array.isArray(prune.decks) ? prune.decks : [],
-			note_count: Number(prune.note_count) || 0,
-			deck_count: Number(prune.deck_count) || 0,
-		},
+		prune: parsePruneReport(value.prune),
 	};
 }
 

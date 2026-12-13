@@ -11,10 +11,10 @@ module.exports = {
 	collectCoverageFrom: ['src/**/*.ts'],
 	coverageThreshold: {
 		global: {
-			branches: 70,
-			functions: 70,
-			lines: 80,
-			statements: 80,
+			branches: 82,
+			functions: 82,
+			lines: 88,
+			statements: 88,
 		},
 	},
 	moduleNameMapper: {

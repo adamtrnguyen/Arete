@@ -50,6 +50,9 @@ jobs:
       run: npm ci --legacy-peer-deps
       working-directory: obsidian-plugin
 
+    - name: Audit runtime dependencies (Python + npm)
+      run: uv run just security
+
     # One recipe builds every artifact, here and on a laptop, so the two cannot
     # drift. It verifies (lint, types, import contracts, generated docs, version
     # agreement, both test suites), builds the wheel, the plugin and the Anki

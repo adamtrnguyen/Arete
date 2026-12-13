@@ -143,7 +143,7 @@ class MediaActions:
         if skipHash is None:
             skip = False
         else:
-            m = hashlib.md5()
+            m = hashlib.md5(usedforsecurity=False)
             m.update(mediaData)
             skip = skipHash == m.hexdigest()
 

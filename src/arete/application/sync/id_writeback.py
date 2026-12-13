@@ -261,7 +261,7 @@ def _scalar(value: str, style: str | None = "insert") -> str:
         return json.dumps(value)
     if style != "'":
         safe = _PLAIN.fullmatch(value) is not None and (
-            len(value) > 5 or yaml.load(value, Loader=UniqueKeyLoader) == value
+            len(value) > 5 or yaml.load(value, Loader=UniqueKeyLoader) == value  # noqa: S506 - SafeLoader subclass
         )
         if safe or (style in (None, "") and value.isdigit()):
             return value

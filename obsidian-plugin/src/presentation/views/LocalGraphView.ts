@@ -336,6 +336,42 @@ export class LocalGraphView extends ItemView {
 		return null;
 	}
 
+	private resolveTargetFilePath(): string | null {
+		if (this.currentFilePath) return this.currentFilePath;
+		const activeFile = this.app.workspace.getActiveFile();
+		if (activeFile && activeFile.extension === 'md') {
+			this.currentFilePath = activeFile.path;
+			return activeFile.path;
+		}
+		const fallback = this.getFallbackFile();
+		if (fallback) {
+			this.currentFilePath = fallback.path;
+			debugLog('[Arete] Using fallback file:', fallback.path);
+			return fallback.path;
+		}
+		return null;
+	}
+
+	private resolveTargetCardId(filePath: string, cards: any[]): string | null {
+		let targetCardId = this.centeredCardId || this.plugin.getCardContext(filePath) || null;
+		const cardExists = Boolean(targetCardId && cards.find((c: any) => c.id === targetCardId));
+		if (cardExists && targetCardId) {
+			this.plugin.setCardContext(filePath, targetCardId);
+			return targetCardId;
+		}
+		const contextId = this.plugin.getCardContext(filePath);
+		if (contextId && cards.find((c: any) => c.id === contextId)) {
+			return contextId;
+		}
+		const firstCard = cards.find((c: any) => c.id);
+		if (!firstCard) return null;
+		const firstId = String(firstCard.id);
+		this.centeredCardId = firstId;
+		this.plugin.setCardContext(filePath, firstId);
+		debugLog('[Arete] Defaulting to first card:', firstId);
+		return firstId;
+	}
+
 	async refresh() {
 		debugLog('[Arete] Refreshing...');
 		const canvas = this.container.querySelector('.arete-graph-canvas') as HTMLElement;
@@ -348,28 +384,7 @@ export class LocalGraphView extends ItemView {
 		if (canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
 		const seq = ++this.refreshSeq;
 
-		// 1. Get Data Resolution Strategy
-		// Priority:
-		// 1. Explicit / persisted currentFilePath (updated by setContext, clicks, and active-leaf-change)
-		// 2. Active File (if markdown)
-		// 3. Fallback to any open markdown file
-
-		let targetPath: string | null = this.currentFilePath;
-		if (!targetPath) {
-			const activeFile = this.app.workspace.getActiveFile();
-			if (activeFile && activeFile.extension === 'md') {
-				targetPath = activeFile.path;
-				this.currentFilePath = targetPath;
-			} else {
-				const fallback = this.getFallbackFile();
-				if (fallback) {
-					targetPath = fallback.path;
-					this.currentFilePath = targetPath;
-					debugLog('[Arete] Using fallback file:', targetPath);
-				}
-			}
-		}
-
+		const targetPath = this.resolveTargetFilePath();
 		if (!targetPath) {
 			debugLog('[Arete] No active file resolveable');
 			this.renderEmpty(canvas, 'No active file selected.');
@@ -386,7 +401,7 @@ export class LocalGraphView extends ItemView {
 
 		const cache = this.app.metadataCache.getFileCache(file);
 		const cards = cache?.frontmatter?.arete === true ? cache.frontmatter.cards : undefined;
-		const filePath = targetPath; // Alias for consistent usage below
+		const filePath = targetPath;
 
 		if (!cards || !Array.isArray(cards) || cards.length === 0) {
 			debugLog('[Arete] No cards found in frontmatter');
@@ -395,41 +410,7 @@ export class LocalGraphView extends ItemView {
 		}
 		debugLog('[Arete] Found cards:', cards.length);
 
-		// determine center card:
-		let targetCardId = this.centeredCardId;
-
-		// 1. Check central context first if no explicit target set
-		if (!targetCardId && this.plugin.getCardContext(filePath)) {
-			targetCardId = this.plugin.getCardContext(filePath) || null;
-		}
-
-		// Verify if targetCardId still exists in file
-		const cardExists = targetCardId && cards.find((c: any) => c.id === targetCardId);
-
-		if (!cardExists) {
-			// 2. Check context again (maybe file changed but context is fresh?)
-			const contextId = this.plugin.getCardContext(filePath);
-			if (contextId && cards.find((c: any) => c.id === contextId)) {
-				targetCardId = contextId;
-			} else {
-				// 3. Fallback to first card
-				const firstCard = cards.find((c: any) => c.id);
-				targetCardId = null; // never fall back to another file's card
-				if (firstCard) {
-					const firstId = String(firstCard.id);
-					targetCardId = firstId;
-					// Update context to match default
-					this.centeredCardId = firstId;
-					this.plugin.setCardContext(filePath, firstId);
-					debugLog('[Arete] Defaulting to first card:', firstId);
-				}
-			}
-		} else {
-			// If we found a valid target, ensure context is synced
-			if (targetCardId) {
-				this.plugin.setCardContext(filePath, targetCardId);
-			}
-		}
+		const targetCardId = this.resolveTargetCardId(filePath, cards);
 
 		if (!targetCardId) {
 			// Ids are assigned on first sync, and the graph is keyed by id.

@@ -82,157 +82,137 @@ export class StatsService {
 		}
 	}
 
-	async refreshStats(): Promise<ConceptStats[]> {
-		const files = this.app.vault.getMarkdownFiles();
+	private scanVaultCardNids(): {
+		nidMap: Map<number, { file: TFile; index: number; front: string }>;
+		conceptMap: Record<string, ConceptStats>;
+		conceptDeckCounts: Record<string, Record<string, number>>;
+	} {
 		const nidMap = new Map<number, { file: TFile; index: number; front: string }>();
 		const conceptMap: Record<string, ConceptStats> = {};
-		const conceptDeckCounts: Record<string, Record<string, number>> = {}; // filePath -> { deckName: count }
+		const conceptDeckCounts: Record<string, Record<string, number>> = {};
 
-		// 1. Scan Vault
-		for (const file of files) {
+		for (const file of this.app.vault.getMarkdownFiles()) {
 			const cache = this.app.metadataCache.getFileCache(file);
-			if (cache?.frontmatter?.arete === true && cache.frontmatter.cards) {
-				const cards = cache.frontmatter.cards;
-				const yamlDeck = cache.frontmatter.deck; // Custom YAML field
+			const cards = cache?.frontmatter?.arete === true ? cache.frontmatter.cards : undefined;
+			if (!Array.isArray(cards) || cards.length === 0) continue;
 
-				if (Array.isArray(cards) && cards.length > 0) {
-					// Initialize map entry with YAML deck if present
-					conceptMap[file.path] = {
-						filePath: file.path,
-						fileName: file.name,
-						primaryDeck: yamlDeck || 'Unknown', // Prioritize YAML
-						totalCards: 0,
-						problematicCardsCount: 0,
-						problematicCards: [],
-						cardStats: {}, // Init empty
-						totalLapses: 0,
-						score: 0,
-						// Init raw sums
-						sumDifficulty: 0,
-						countDifficulty: 0,
-						sumStability: 0,
-						countStability: 0,
-						sumRetrievability: 0,
-						countRetrievability: 0,
-					};
-					conceptDeckCounts[file.path] = {};
+			conceptMap[file.path] = {
+				filePath: file.path,
+				fileName: file.name,
+				primaryDeck: cache?.frontmatter?.deck || 'Unknown',
+				totalCards: 0,
+				problematicCardsCount: 0,
+				problematicCards: [],
+				cardStats: {},
+				totalLapses: 0,
+				score: 0,
+				sumDifficulty: 0,
+				countDifficulty: 0,
+				sumStability: 0,
+				countStability: 0,
+				sumRetrievability: 0,
+				countRetrievability: 0,
+			};
+			conceptDeckCounts[file.path] = {};
 
-					cards.forEach((card: any, index: number) => {
-						if (!card) return; // Skip null/malformed cards
+			cards.forEach((card: any, index: number) => {
+				if (!card) return;
+				const nid = parseAnkiId(card.anki?.nid);
+				if (nid === null) return;
+				nidMap.set(nid, {
+					file,
+					index,
+					front: formatYamlScalar(card.Front) ?? formatYamlScalar(card.Text) ?? 'Unknown',
+				});
+			});
+		}
+		return { nidMap, conceptMap, conceptDeckCounts };
+	}
 
-						const nid = parseAnkiId(card.anki?.nid);
+	private recordCardStat(
+		concept: ConceptStats,
+		deckCounts: Record<string, number>,
+		stat: AnkiCardStats,
+		front: string,
+	): void {
+		stat.front = front;
+		concept.cardStats[stat.cardId] = stat;
+		const existing = concept.cardStats[stat.noteId];
+		if (!existing || shouldReplaceNoteFallback(existing, stat, this.settings.stats_algorithm)) {
+			concept.cardStats[stat.noteId] = stat;
+		}
+		concept.totalCards++;
+		concept.totalLapses += stat.lapses;
+		if (stat.difficulty != null) {
+			concept.sumDifficulty = (concept.sumDifficulty || 0) + stat.difficulty;
+			concept.countDifficulty = (concept.countDifficulty || 0) + 1;
+		}
+		if (stat.stability != null) {
+			concept.sumStability = (concept.sumStability || 0) + stat.stability;
+			concept.countStability = (concept.countStability || 0) + 1;
+		}
+		if (stat.retrievability != null) {
+			concept.sumRetrievability = (concept.sumRetrievability || 0) + stat.retrievability;
+			concept.countRetrievability = (concept.countRetrievability || 0) + 1;
+		}
+		const deck = stat.deckName || 'Default';
+		deckCounts[deck] = (deckCounts[deck] || 0) + 1;
+		if (this.isProblematicCard(stat)) {
+			concept.problematicCardsCount++;
+			concept.problematicCards.push({
+				front,
+				cardId: stat.cardId,
+				noteId: stat.noteId,
+				lapses: stat.lapses,
+				ease: stat.ease,
+				difficulty: stat.difficulty,
+			});
+		}
+	}
 
-						if (nid !== null) {
-							nidMap.set(nid, {
-								file,
-								index,
-								front:
-									formatYamlScalar(card.Front) ??
-									formatYamlScalar(card.Text) ??
-									'Unknown',
-							});
-						}
-					});
-				}
+	private pickPrimaryDeck(decks: Record<string, number>): string {
+		let maxCount = 0;
+		let primary = 'Unknown';
+		for (const deck in decks) {
+			if (decks[deck] > maxCount) {
+				maxCount = decks[deck];
+				primary = deck;
 			}
 		}
+		return primary;
+	}
 
+	async refreshStats(): Promise<ConceptStats[]> {
+		const { nidMap, conceptMap, conceptDeckCounts } = this.scanVaultCardNids();
 		if (nidMap.size === 0) {
 			debugLog('[Arete] No linked Anki cards found in vault.');
 			this.cache.concepts = {};
 			return [];
 		}
 
-		// 2. Fetch from Anki
-		const nids = Array.from(nidMap.keys());
-		const cardStats = await this.fetchAnkiCardStats(nids);
-
-		// 3. Process fetched stats
+		const cardStats = await this.fetchAnkiCardStats(Array.from(nidMap.keys()));
 		for (const stat of cardStats) {
 			const meta = nidMap.get(stat.noteId);
 			if (!meta) continue;
-
 			const concept = conceptMap[meta.file.path];
 			if (!concept) continue;
-
-			// Store by Card ID (Precise)
-			stat.front = meta.front;
-			concept.cardStats[stat.cardId] = stat;
-
-			// Store by Note ID (Fallback/Merged) - handle multiple cards per Note ID
-			const existing = concept.cardStats[stat.noteId];
-			if (
-				!existing ||
-				shouldReplaceNoteFallback(existing, stat, this.settings.stats_algorithm)
-			) {
-				concept.cardStats[stat.noteId] = stat;
-			}
-
-			concept.totalCards++;
-			concept.totalLapses += stat.lapses;
-			// Accumulate FSRS sums for tree aggregation
-			if (stat.difficulty !== undefined && stat.difficulty !== null) {
-				concept.sumDifficulty = (concept.sumDifficulty || 0) + stat.difficulty;
-				concept.countDifficulty = (concept.countDifficulty || 0) + 1;
-			}
-			if (stat.stability !== undefined && stat.stability !== null) {
-				concept.sumStability = (concept.sumStability || 0) + stat.stability;
-				concept.countStability = (concept.countStability || 0) + 1;
-			}
-			if (stat.retrievability !== undefined && stat.retrievability !== null) {
-				concept.sumRetrievability = (concept.sumRetrievability || 0) + stat.retrievability;
-				concept.countRetrievability = (concept.countRetrievability || 0) + 1;
-			}
-
-			// Track Deck (pick primary later if not set by YAML)
-			const deck = stat.deckName || 'Default';
-			if (!conceptDeckCounts[meta.file.path][deck]) {
-				conceptDeckCounts[meta.file.path][deck] = 0;
-			}
-			conceptDeckCounts[meta.file.path][deck]++;
-
-			// Check if problematic using the shared domain thresholds
-			if (this.isProblematicCard(stat)) {
-				concept.problematicCardsCount++;
-				concept.problematicCards.push({
-					front: meta.front,
-					cardId: stat.cardId,
-					noteId: stat.noteId,
-					lapses: stat.lapses,
-					ease: stat.ease,
-					difficulty: stat.difficulty,
-				});
-			}
+			this.recordCardStat(concept, conceptDeckCounts[meta.file.path], stat, meta.front);
 		}
 
-		// Finalize Scores and Primary Deck
 		const results: ConceptStats[] = [];
 		for (const key in conceptMap) {
 			const c = conceptMap[key];
 			if (c.totalCards > 0) {
 				c.score = c.problematicCardsCount / c.totalCards;
-
-				// Determine Primary Deck if not already set by YAML
 				if (c.primaryDeck === 'Unknown') {
-					const decks = conceptDeckCounts[key];
-					let maxCount = 0;
-					let primary = 'Unknown';
-					for (const deck in decks) {
-						if (decks[deck] > maxCount) {
-							maxCount = decks[deck];
-							primary = deck;
-						}
-					}
-					c.primaryDeck = primary;
+					c.primaryDeck = this.pickPrimaryDeck(conceptDeckCounts[key]);
 				}
 			}
 			results.push(c);
 		}
 
-		// Update Cache
 		this.cache.concepts = conceptMap;
-
-		return results.sort((a, b) => b.score - a.score); // Sort by problematic score desc
+		return results.sort((a, b) => b.score - a.score);
 	}
 
 	getAggregatedStats(concepts: ConceptStats[]): StatsNode {

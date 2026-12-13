@@ -114,7 +114,7 @@ def iter_markdown_files(
 
 
 def file_md5(p: Path) -> str:
-    h = hashlib.md5()
+    h = hashlib.md5(usedforsecurity=False)
     with open(p, "rb") as f:
         for chunk in iter(lambda: f.read(8192), b""):
             h.update(chunk)

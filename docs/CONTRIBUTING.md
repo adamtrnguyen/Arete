@@ -21,12 +21,14 @@ the fixers are `just fix`.
 | Types (ty) | `just types` |
 | Import contracts | `just layers` |
 | Dead code (vulture) | `just dead` |
+| Dependency hygiene (deptry) | `just deps` |
 | Python tests | `just test` |
 | Generated docs | `just check-docs` |
 | Version agreement | `just check-versions` |
 | Plugin lint | `just lint-obsidian` |
 | Plugin format | `just fmt-check-obsidian` |
 | Plugin import rules | `just lint-deps-obsidian` |
+| Plugin dead code (knip) | `just dead-obsidian` |
 | Plugin min app version | `just min-app-version-obsidian` |
 | Plugin types | `just types-obsidian` |
 | Plugin tests | `just test-obsidian` |
@@ -68,6 +70,11 @@ cd obsidian-plugin && npm install --legacy-peer-deps
 | Plugin tests | `just test-obsidian` (no coverage) |
 | Plugin coverage | `just coverage-obsidian` (enforces the threshold) |
 | Plugin lint | `just lint-obsidian` |
+| Plugin dead code | `just dead-obsidian` |
+| Python dependency hygiene | `just deps` |
+| Supply-chain CVE audit | `just security` (network; runs in CI + release) |
+| Duplication scan | `just dupes` (on-demand `jscpd`) |
+| 7,000-note sync benchmark | `just bench` (on-demand, requires Docker) |
 
 ## Testing
 

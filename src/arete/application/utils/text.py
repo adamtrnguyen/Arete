@@ -396,7 +396,7 @@ def _flow_scalar_has_question_mark(root: Any) -> bool:
 
 def _load_yaml(raw: str) -> Any:
     if _FastUniqueKeyLoader is None or _PURE_PYTHON_ONLY.search(raw) is not None:
-        return yaml.load(raw, Loader=UniqueKeyLoader)
+        return yaml.load(raw, Loader=UniqueKeyLoader)  # noqa: S506 - SafeLoader subclass
     loader = _FastUniqueKeyLoader(raw)
     try:
         node = loader.get_single_node()
@@ -408,7 +408,7 @@ def _load_yaml(raw: str) -> Any:
         pass
     finally:
         loader.dispose()
-    return yaml.load(raw, Loader=UniqueKeyLoader)
+    return yaml.load(raw, Loader=UniqueKeyLoader)  # noqa: S506 - SafeLoader subclass
 
 
 def compose_yaml(raw: str) -> yaml.Node | None:
@@ -639,7 +639,9 @@ def card_content_hash(
         "nid": nid,
         "cid": None if nid else cid,
     }
-    return hashlib.md5(json.dumps(payload, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return hashlib.md5(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"), usedforsecurity=False
+    ).hexdigest()
 
 
 def _fence_spec(line: str) -> tuple[str, int, str] | None:

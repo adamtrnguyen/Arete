@@ -58,6 +58,7 @@ dev = [
     "vulture>=2.16",
     "pytest-xdist>=3.8.0",
     "z3-solver>=5.5.0.0",
+    "deptry>=0.25.1",
 ]
 docs = [
     "zensical>=0.0.24",
@@ -125,7 +126,44 @@ exclude = [
 # C901: mccabe complexity
 # D: pydocstyle (documentation)
 # FIX: flake8-fixme (TODO detection)
-select = ["E", "F", "I", "B", "C4", "UP", "W", "TID252", "C901", "D", "FIX", "S110", "S112"]
+# S: flake8-bandit high-signal security rules (eval/exec/shell/TLS/YAML/pickle/weak-hash/try-except-pass)
+select = [
+    "E",
+    "F",
+    "I",
+    "B",
+    "C4",
+    "UP",
+    "W",
+    "TID252",
+    "C901",
+    "D",
+    "FIX",
+    "S102",
+    "S103",
+    "S104",
+    "S105",
+    "S106",
+    "S107",
+    "S108",
+    "S110",
+    "S112",
+    "S113",
+    "S201",
+    "S202",
+    "S301",
+    "S307",
+    "S310",
+    "S314",
+    "S324",
+    "S501",
+    "S506",
+    "S507",
+    "S508",
+    "S509",
+    "S602",
+    "S605",
+]
 ignore = ["D100", "D101", "D102", "D103", "D104"]
 
 [tool.ruff.lint.pydocstyle]
@@ -133,7 +171,11 @@ ignore = ["D100", "D101", "D102", "D103", "D104"]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["E501"]
+"tests/**/*.py" = ["E501", "S105", "S106", "S107", "S108", "S310", "S324", "S506"]
+"tests/e2e/addon_host.py" = ["S102"]
+"tests/integration/conftest.py" = ["S103", "S104"]
+"scripts/setup_anki_data.py" = ["S103"]
+"scripts/wait_for_anki.py" = ["S104"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
@@ -162,7 +204,13 @@ min_confidence = 80
 # pydantic-settings' settings_customise_sources (config.py) and a context manager's __exit__.
 ignore_names = ["dotenv_settings", "file_secret_settings", "exc_type", "exc_val", "exc_tb"]
 
+[tool.deptry]
+known_first_party = ["arete"]
+
+[tool.deptry.package_module_name_map]
+zensical = "zensical"
+
 [tool.coverage.report]
-fail_under = 85
+fail_under = 92
 show_missing = true
 omit = ["tests/*"]

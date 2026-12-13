@@ -5,6 +5,10 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  schedule:
+    # Weekly supply-chain vulnerability audit (Mondays 09:00 UTC)
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,6 +16,7 @@ permissions:
 jobs:
   test:
     name: Test (Python ${{ matrix.python-version }} on ${{ matrix.os }})
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -43,6 +48,7 @@ jobs:
 
   lint:
     name: Lint & Type Check
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -73,6 +79,9 @@ jobs:
     - name: Dead code
       run: uv run just dead
 
+    - name: Dependency hygiene (deptry)
+      run: uv run just deps
+
     - name: Formal verification (Z3 + Hypothesis)
       run: uv run just verification
 
@@ -84,6 +93,7 @@ jobs:
 
   plugin:
     name: Obsidian Plugin (Build & Test on ${{ matrix.os }})
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -147,6 +157,7 @@ jobs:
 
   integration:
     name: Integration Tests (${{ matrix.network_mode }})
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -204,3 +215,29 @@ jobs:
         else
           uv run just docker-down docker/docker-compose.yml
         fi
+
+  security:
+    name: Supply-Chain Security Audit
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v10.4.0
+      with:
+        enable-cache: true
+
+    - name: Set up Python
+      run: uv python install 3.12
+
+    - name: Install dependencies
+      run: uv sync --dev
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '26'
+        cache: 'npm'
+        cache-dependency-path: obsidian-plugin/package-lock.json
+
+    - name: Audit runtime dependencies (Python + npm)
+      run: uv run just security
