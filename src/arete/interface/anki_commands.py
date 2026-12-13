@@ -1,25 +1,26 @@
-"""Anki card management and debugging commands."""
+"""Anki card management and debugging commands (JSON plumbing surface)."""
+
+from __future__ import annotations
 
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from typing import Annotated, Any
 
 import typer
 
 from arete.domain.constants import DEFAULT_QUEUE_DECK
 from arete.domain.interfaces import AnkiBridge
-from arete.interface._common import (
-    _resolve_with_overrides,
-    get_verbose_override,
-    stdout_to_stderr,
+from arete.interface._common import make_typer, resolve_cli_config, stdout_to_stderr
+from arete.interface._options import (
+    OUTPUT_PANEL,
+    AnkiBaseOption,
+    AnkiConnectUrlOption,
+    BackendOption,
 )
 
-anki_app = typer.Typer(
-    name="anki",
-    help="Anki card management and debugging.",
-    no_args_is_help=True,
-)
+anki_app = make_typer(name="anki", help="Anki card management and debugging.")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -27,7 +28,7 @@ anki_app = typer.Typer(
 
 
 def _parse_json_int_list(raw: str, flag: str) -> list[int]:
-    """Parse a JSON array of integers, exiting 1 with a clear error otherwise."""
+    """Parse a JSON array of non-negative integers, exiting 1 with a clear error otherwise."""
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as e:
@@ -42,15 +43,21 @@ def _parse_json_int_list(raw: str, flag: str) -> list[int]:
             typer.secho(f"Invalid {flag}: all items must be integers", fg="red", err=True)
             raise typer.Exit(1)
         try:
-            out.append(int(item))
+            value = int(item)
         except ValueError as e:
             typer.secho(f"Invalid {flag}: all items must be integers", fg="red", err=True)
             raise typer.Exit(1) from e
+        if value < 0:
+            typer.secho(
+                f"Invalid {flag}: all items must be non-negative integers", fg="red", err=True
+            )
+            raise typer.Exit(1)
+        out.append(value)
     return out
 
 
 def _parse_int_list(raw: str, flag: str) -> list[int]:
-    """Parse comma-separated or JSON list of integer IDs."""
+    """Parse comma-separated or JSON list of non-negative integer IDs."""
     stripped = raw.strip()
     if not stripped:
         return []
@@ -111,10 +118,11 @@ def _run_or_exit(coro):
 
 
 def _run_anki_action(
+    ctx: typer.Context,
     action_fn: Callable[[AnkiBridge], Awaitable[Any]],
     *,
     result_key: str | None = "ok",
-    **config_kwargs,
+    **config_kwargs: Any,
 ) -> None:
     """Run an async bridge action with standard config/bridge setup and JSON output.
 
@@ -123,8 +131,9 @@ def _run_anki_action(
     """
     from arete.composition.factory import opened_anki_bridge
 
+    config = resolve_cli_config(ctx, **config_kwargs)
+
     async def _run():
-        config = _resolve_with_overrides(**config_kwargs)
         async with opened_anki_bridge(config) as anki:
             return await action_fn(anki)
 
@@ -142,17 +151,18 @@ def anki_stats(
     ctx: typer.Context,
     nids: Annotated[str, typer.Option(help="Comma-separated list of Note IDs (or JSON list).")],
     json_output: Annotated[
-        bool, typer.Option("--json/--no-json", help="Output results as JSON.")
+        bool,
+        typer.Option(
+            "--json/--no-json",
+            help="Output results as JSON.",
+            rich_help_panel=OUTPUT_PANEL,
+        ),
     ] = True,
-    backend: Annotated[
-        str | None, typer.Option(help="Force backend (auto|ankiconnect|direct)")
-    ] = None,
-    anki_connect_url: Annotated[str | None, typer.Option(help="AnkiConnect URL Override")] = None,
-    anki_base: Annotated[str | None, typer.Option(help="Anki Base Directory Override")] = None,
+    backend: BackendOption = None,
+    anki_connect_url: AnkiConnectUrlOption = None,
+    anki_base: AnkiBaseOption = None,
 ):
     """Fetch card statistics for the given Note IDs."""
-    from dataclasses import asdict
-
     nids_list = _parse_int_list(nids, "--nids")
 
     if not nids_list:
@@ -162,14 +172,14 @@ def anki_stats(
             typer.echo("No valid NIDs provided.")
         return
 
-    async def run():
-        config = _resolve_with_overrides(
-            verbose=get_verbose_override(ctx),
-            backend=backend,
-            anki_connect_url=anki_connect_url,
-            anki_base=anki_base,
-        )
+    config = resolve_cli_config(
+        ctx,
+        backend=backend,
+        anki_connect_url=anki_connect_url,
+        anki_base=anki_base,
+    )
 
+    async def run():
         from arete.composition.factory import opened_stats_service
 
         async with opened_stats_service(config) as service:
@@ -196,14 +206,16 @@ def anki_stats(
 
 @anki_app.command("suspend")
 def suspend_cards(
+    ctx: typer.Context,
     cids: Annotated[str, typer.Option(help="Comma-separated list of Card IDs (or JSON list).")],
-    backend: Annotated[str | None, typer.Option(help="Force backend")] = None,
-    anki_connect_url: Annotated[str | None, typer.Option(help="AnkiConnect URL Override")] = None,
-    anki_base: Annotated[str | None, typer.Option(help="Anki Base Directory Override")] = None,
+    backend: BackendOption = None,
+    anki_connect_url: AnkiConnectUrlOption = None,
+    anki_base: AnkiBaseOption = None,
 ):
     """Suspend cards by CID."""
     cids_list = _parse_int_list(cids, "--cids")
     _run_anki_action(
+        ctx,
         lambda anki: anki.suspend_cards(cids_list),
         backend=backend,
         anki_connect_url=anki_connect_url,
@@ -213,14 +225,16 @@ def suspend_cards(
 
 @anki_app.command("unsuspend")
 def unsuspend_cards(
+    ctx: typer.Context,
     cids: Annotated[str, typer.Option(help="Comma-separated list of Card IDs (or JSON list).")],
-    backend: Annotated[str | None, typer.Option(help="Force backend")] = None,
-    anki_connect_url: Annotated[str | None, typer.Option(help="AnkiConnect URL Override")] = None,
-    anki_base: Annotated[str | None, typer.Option(help="Anki Base Directory Override")] = None,
+    backend: BackendOption = None,
+    anki_connect_url: AnkiConnectUrlOption = None,
+    anki_base: AnkiBaseOption = None,
 ):
     """Unsuspend cards by CID."""
     cids_list = _parse_int_list(cids, "--cids")
     _run_anki_action(
+        ctx,
         lambda anki: anki.unsuspend_cards(cids_list),
         backend=backend,
         anki_connect_url=anki_connect_url,
@@ -230,13 +244,15 @@ def unsuspend_cards(
 
 @anki_app.command("model-css")
 def model_css(
+    ctx: typer.Context,
     model: Annotated[str, typer.Argument(help="Model Name")],
-    backend: Annotated[str | None, typer.Option(help="Force backend")] = None,
-    anki_connect_url: Annotated[str | None, typer.Option(help="AnkiConnect URL Override")] = None,
-    anki_base: Annotated[str | None, typer.Option(help="Anki Base Directory Override")] = None,
+    backend: BackendOption = None,
+    anki_connect_url: AnkiConnectUrlOption = None,
+    anki_base: AnkiBaseOption = None,
 ):
     """Get CSS styling for a model."""
     _run_anki_action(
+        ctx,
         lambda anki: anki.get_model_styling(model),
         result_key="css",
         backend=backend,
@@ -247,13 +263,15 @@ def model_css(
 
 @anki_app.command("model-templates")
 def model_templates(
+    ctx: typer.Context,
     model: Annotated[str, typer.Argument(help="Model Name")],
-    backend: Annotated[str | None, typer.Option(help="Force backend")] = None,
-    anki_connect_url: Annotated[str | None, typer.Option(help="AnkiConnect URL Override")] = None,
-    anki_base: Annotated[str | None, typer.Option(help="Anki Base Directory Override")] = None,
+    backend: BackendOption = None,
+    anki_connect_url: AnkiConnectUrlOption = None,
+    anki_base: AnkiBaseOption = None,
 ):
     """Get templates for a model."""
     _run_anki_action(
+        ctx,
         lambda anki: anki.get_model_templates(model),
         result_key=None,
         backend=backend,
@@ -264,11 +282,12 @@ def model_templates(
 
 @anki_app.command("browse")
 def anki_browse(
+    ctx: typer.Context,
     query: Annotated[str | None, typer.Option(help="Search query (e.g. 'nid:123')")] = None,
     nid: Annotated[int | None, typer.Option(help="Jump to Note ID")] = None,
-    backend: Annotated[str | None, typer.Option(help="Force backend")] = None,
-    anki_connect_url: Annotated[str | None, typer.Option(help="AnkiConnect URL Override")] = None,
-    anki_base: Annotated[str | None, typer.Option(help="Anki Base Directory Override")] = None,
+    backend: BackendOption = None,
+    anki_connect_url: AnkiConnectUrlOption = None,
+    anki_base: AnkiBaseOption = None,
 ):
     """Open Anki browser."""
     if not query and not nid:
@@ -277,6 +296,7 @@ def anki_browse(
 
     final_query = query or f"nid:{nid}"
     _run_anki_action(
+        ctx,
         lambda anki: anki.gui_browse(final_query),
         backend=backend,
         anki_connect_url=anki_connect_url,
@@ -286,12 +306,14 @@ def anki_browse(
 
 @anki_app.command("decks")
 def anki_decks(
-    backend: Annotated[str | None, typer.Option(help="Force backend")] = None,
-    anki_connect_url: Annotated[str | None, typer.Option(help="AnkiConnect URL Override")] = None,
-    anki_base: Annotated[str | None, typer.Option(help="Anki Base Directory Override")] = None,
+    ctx: typer.Context,
+    backend: BackendOption = None,
+    anki_connect_url: AnkiConnectUrlOption = None,
+    anki_base: AnkiBaseOption = None,
 ):
     """Print every deck name as JSON: {"decks": [...]}."""
     _run_anki_action(
+        ctx,
         lambda anki: anki.get_deck_names(),
         result_key="decks",
         backend=backend,
@@ -302,6 +324,7 @@ def anki_decks(
 
 @anki_app.command("queue-deck")
 def anki_queue_deck(
+    ctx: typer.Context,
     ids: Annotated[
         str, typer.Option(help="Arete ids in queue order: a JSON list or comma-separated.")
     ],
@@ -312,9 +335,9 @@ def anki_queue_deck(
             "--reschedule/--no-reschedule", help="Let reviews in the deck count (Anki's setting)."
         ),
     ] = True,
-    backend: Annotated[str | None, typer.Option(help="Force backend")] = None,
-    anki_connect_url: Annotated[str | None, typer.Option(help="AnkiConnect URL Override")] = None,
-    anki_base: Annotated[str | None, typer.Option(help="Anki Base Directory Override")] = None,
+    backend: BackendOption = None,
+    anki_connect_url: AnkiConnectUrlOption = None,
+    anki_base: AnkiBaseOption = None,
 ):
     """Fill a filtered deck with the cards of the given Arete ids, in order.
 
@@ -329,6 +352,7 @@ def anki_queue_deck(
         return {"ok": made.ok, "message": made.message}
 
     _run_anki_action(
+        ctx,
         make,
         result_key=None,
         backend=backend,

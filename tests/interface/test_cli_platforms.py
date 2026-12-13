@@ -53,7 +53,7 @@ def test_config_open_linux():
 
 
 def test_logs_darwin():
-    with patch("arete.interface.cli.resolve_config") as mock_conf:
+    with patch("arete.interface._common.resolve_config") as mock_conf:
         mock_config = MagicMock()
         mock_config.log_dir = Path("/tmp/logs")
         mock_conf.return_value = mock_config
@@ -68,7 +68,7 @@ def test_logs_darwin():
 
 
 def test_logs_mkdir_and_open_win32():
-    with patch("arete.interface.cli.resolve_config") as mock_conf:
+    with patch("arete.interface._common.resolve_config") as mock_conf:
         mock_conf.return_value.log_dir.exists.return_value = False
 
         with patch("sys.platform", "win32"), patch("os.startfile", create=True) as mock_start:
@@ -79,7 +79,7 @@ def test_logs_mkdir_and_open_win32():
 
 
 def test_logs_linux():
-    with patch("arete.interface.cli.resolve_config") as mock_conf:
+    with patch("arete.interface._common.resolve_config") as mock_conf:
         mock_conf.return_value.log_dir.exists.return_value = True
 
         with patch("sys.platform", "linux"), patch("subprocess.run") as mock_run:
@@ -89,7 +89,7 @@ def test_logs_linux():
 
 
 def test_logs_missing_opener_exits_1_cleanly():
-    with patch("arete.interface.cli.resolve_config") as mock_conf:
+    with patch("arete.interface._common.resolve_config") as mock_conf:
         mock_conf.return_value.log_dir = Path("/tmp/logs")
         with (
             patch("sys.platform", "linux"),
@@ -98,3 +98,27 @@ def test_logs_missing_opener_exits_1_cleanly():
             result = runner.invoke(app, ["logs"])
             assert result.exit_code == 1
             assert "xdg-open not found" in result.stderr
+
+
+def test_logs_nonzero_opener_exit_fails_cleanly():
+    with patch("arete.interface._common.resolve_config") as mock_conf:
+        mock_conf.return_value.log_dir = Path("/tmp/logs")
+        with (
+            patch("sys.platform", "linux"),
+            patch("subprocess.run", return_value=MagicMock(returncode=2)),
+        ):
+            result = runner.invoke(app, ["logs"])
+            assert result.exit_code == 1
+            assert "status 2" in result.stderr
+
+
+def test_logs_win32_startfile_oserror_exits_1_cleanly():
+    with patch("arete.interface._common.resolve_config") as mock_conf:
+        mock_conf.return_value.log_dir = Path("/tmp/logs")
+        with (
+            patch("sys.platform", "win32"),
+            patch("os.startfile", side_effect=OSError("no association"), create=True),
+        ):
+            result = runner.invoke(app, ["logs"])
+            assert result.exit_code == 1
+            assert "no association" in result.stderr

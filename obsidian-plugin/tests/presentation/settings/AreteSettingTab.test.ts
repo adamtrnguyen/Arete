@@ -123,6 +123,18 @@ describe('AreteSettingTab Interaction Tests', () => {
 		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
 	});
 
+	test('AnkiConnect API key setting uses password input and updates correctly', async () => {
+		settingTab.display();
+		const setting = findSettingByName('AnkiConnect API key');
+		expect(setting).toBeDefined();
+		expect(setting.mockText.inputEl.type).toBe('password');
+
+		setting.mockText._onChange('my-api-key');
+		expect(plugin.settings.anki_connect_api_key).toBe('my-api-key');
+		settingTab.hide();
+		expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+	});
+
 	test('Anki Media Directory setting updates correctly', async () => {
 		settingTab.display();
 		const setting = findSettingByName('Media directory');

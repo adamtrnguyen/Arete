@@ -18,7 +18,7 @@ runner = CliRunner()
 
 def _sync(config, *args: str):
     """Run `arete sync <args> --json` with `config`; return (exit code, report, stderr)."""
-    with patch("arete.interface.cli._resolve_with_overrides", return_value=config):
+    with patch("arete.interface.sync_commands.resolve_cli_config", return_value=config):
         result = runner.invoke(app, ["sync", str(config.root_input), "--json", *args])
     return result.exit_code, json.loads(result.stdout), result.stderr
 

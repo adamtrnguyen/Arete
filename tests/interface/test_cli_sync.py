@@ -186,7 +186,7 @@ def test_sync_command_clear_cache(mock_resolve_config, mock_run_sync):
 @patch("arete.interface._common.resolve_config")
 def test_only_yes_confirms_a_prune(mock_resolve_config, mock_run_sync, tmp_path):
     """--force re-sends cards; --yes is the one flag that confirms a prune."""
-    from arete.interface.cli import _confirm_prune_at_prompt
+    from arete.interface.sync_commands import _confirm_prune_at_prompt
 
     mock_resolve_config.return_value = MagicMock()
     mock_run_sync.return_value = None
@@ -207,7 +207,7 @@ def _json_sync(execute, *args: str, keep_going: bool = False):
     """Run `arete sync --json <args>` with execute_sync replaced; return the result."""
     config = MagicMock(keep_going=keep_going)
     with (
-        patch("arete.interface.cli._resolve_with_overrides", return_value=config),
+        patch("arete.interface.sync_commands.resolve_cli_config", return_value=config),
         patch("arete.composition.orchestrator.execute_sync", execute),
     ):
         return runner.invoke(app, ["sync", ".", "--json", *args])
@@ -218,9 +218,17 @@ def test_json_never_prompts_and_passes_yes_through():
 
     execute = AsyncMock(return_value=RunStats(1, 1, 0))
     _json_sync(execute, "--prune")
-    assert execute.call_args.kwargs == {"confirm_prune": False, "prompt": None}
+    assert execute.call_args.kwargs == {
+        "confirm_prune": False,
+        "prompt": None,
+        "progress_tracker": None,
+    }
     _json_sync(execute, "--prune", "--yes")
-    assert execute.call_args.kwargs == {"confirm_prune": True, "prompt": None}
+    assert execute.call_args.kwargs == {
+        "confirm_prune": True,
+        "prompt": None,
+        "progress_tracker": None,
+    }
 
 
 def test_json_stdout_holds_the_report_alone():
@@ -274,7 +282,7 @@ def test_json_a_run_that_stops_early_still_prints_its_reason(caplog):
 
 
 def test_the_prompt_accepts_only_yes():
-    from arete.interface.cli import _confirm_prune_at_prompt
+    from arete.interface.sync_commands import _confirm_prune_at_prompt
 
     for answer, expected in [("yes", True), (" YES ", True), ("y", False), ("", False)]:
         with patch("builtins.input", return_value=answer):

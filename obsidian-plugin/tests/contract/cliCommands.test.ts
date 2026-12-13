@@ -37,12 +37,30 @@ interface Cli {
 	commands: Map<string, Command>; // 'sync', 'anki stats', ...
 }
 
+/** Read reusable `Name = Annotated[...]` option aliases from `_options.py`. */
+function readOptionAliases(): Map<string, string> {
+	const optionsPath = path.join(iface, '_options.py');
+	const aliases = new Map<string, string>();
+	if (!fs.existsSync(optionsPath)) return aliases;
+	const src = fs.readFileSync(optionsPath, 'utf8');
+	const defRe = /^(\w+)\s*=\s*(Annotated\[[\s\S]*?\n\])/gm;
+	for (const m of src.matchAll(defRe)) {
+		aliases.set(m[1], m[2]);
+	}
+	return aliases;
+}
+
 /** The parameters of a Typer function: one chunk per `    name: ...` parameter. */
-function parseParams(block: string): Command {
+function parseParams(block: string, aliases: Map<string, string>): Command {
 	const cmd: Command = { options: new Set(), flags: new Set(), args: 0 };
 	const chunks = block.split(/\n(?= {4}\w+:)/).filter((c) => /^\s*\w+:/.test(c));
-	for (const chunk of chunks) {
-		const name = chunk.trim().split(':')[0];
+	for (const rawChunk of chunks) {
+		const name = rawChunk.trim().split(':')[0];
+		let chunk = rawChunk;
+		const aliasMatch = rawChunk.match(/^\s*\w+:\s*(\w+Option)\b/);
+		if (aliasMatch && aliases.has(aliasMatch[1])) {
+			chunk = rawChunk.replace(aliasMatch[1], aliases.get(aliasMatch[1])!);
+		}
 		if (/typer\.Context/.test(chunk)) continue;
 		if (/typer\.Argument\(/.test(chunk)) {
 			cmd.args++;
@@ -68,6 +86,7 @@ function parseParams(block: string): Command {
 
 /** The command tree the Typer apps register: `cli.py` and the `*_commands.py` modules it mounts. */
 function readCli(): Cli {
+	const aliases = readOptionAliases();
 	const files = fs.readdirSync(iface).filter((f) => f === 'cli.py' || f.endsWith('_commands.py'));
 	const sources = files.map((f) => fs.readFileSync(path.join(iface, f), 'utf8'));
 	const all = sources.join('\n');
@@ -82,15 +101,21 @@ function readCli(): Cli {
 		root: { options: new Set(), flags: new Set(), args: 0 },
 		commands: new Map(),
 	};
-	// The parameters run to the `)` that ends the signature: the one followed by `:` and a
-	// newline, so `def init():` does not swallow the next function's parameters.
+	// Every top-level function signature across cli.py and *_commands.py, for `app.command("x")(fn)`.
+	const fnParams = new Map<string, string>();
+	const fnRe = /^def (\w+)\(((?:[^)]|\)(?!(?:\s*->[^:\n]*)?:\s*\n))*)\)(?:\s*->[^:\n]*)?:\s*\n/gm;
+	for (const m of all.matchAll(fnRe)) {
+		fnParams.set(m[1], m[2]);
+	}
+
+	// Decorated commands & callbacks: `@group.command(...)` / `@app.callback(...)`.
 	const decorated =
 		/@(\w+)\.(command|callback)\(([^)]*)\)\s*\ndef (\w+)\(((?:[^)]|\)(?!(?:\s*->[^:\n]*)?:\s*\n))*)\)(?:\s*->[^:\n]*)?:\s*\n/g;
 	for (const m of all.matchAll(decorated)) {
 		const [, owner, kind, decoratorArgs, fn, params] = m;
 		const group = mount.get(owner);
 		if (group === undefined) continue;
-		const parsed = parseParams(params);
+		const parsed = parseParams(params, aliases);
 		if (kind === 'callback') {
 			if (group === '') cli.root = parsed;
 			continue;
@@ -98,6 +123,16 @@ function readCli(): Cli {
 		const explicit = decoratorArgs.match(/^\s*"([\w-]+)"/);
 		const name = explicit ? explicit[1] : fn.replace(/_/g, '-');
 		cli.commands.set(group ? `${group} ${name}` : name, parsed);
+	}
+
+	// Imperative registrations in cli.py: `app.command("sync")(sync)`.
+	const imperative = /(\w+)\.command\(\s*"([\w-]+)"\s*\)\(\s*(\w+)\s*\)/g;
+	for (const m of all.matchAll(imperative)) {
+		const [, owner, name, fn] = m;
+		const group = mount.get(owner);
+		const params = fnParams.get(fn);
+		if (group === undefined || params === undefined) continue;
+		cli.commands.set(group ? `${group} ${name}` : name, parseParams(params, aliases));
 	}
 	return cli;
 }

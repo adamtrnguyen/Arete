@@ -100,7 +100,7 @@ export class AreteClient
 
 	/** The resolved dependency graph; resolution happens in Python only. */
 	async fetchGraph(vaultRoot: string): Promise<GraphExport> {
-		return this.runCLI(['graph', 'export', vaultRoot]);
+		return this.runCLI(['graph', 'export', '--', vaultRoot]);
 	}
 
 	async getDeckNames(): Promise<string[]> {
@@ -172,7 +172,7 @@ export class AreteClient
 	/** Run `arete <args>`; resolve with the JSON it prints, reject on any other outcome. */
 	private async runCLI(args: string[]): Promise<any> {
 		const command = `arete ${args.slice(0, 2).join(' ')}`;
-		const resolved = resolvePythonCommand(this.settings);
+		const resolved = resolvePythonCommand(this.settings, this.vaultRoot || undefined);
 		const finalArgs = [...resolved.args, ...args];
 
 		debugLog(`[Arete] Spawning: ${resolved.cmd} ${finalArgs.join(' ')}`);

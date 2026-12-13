@@ -1,5 +1,7 @@
 """Vault maintenance commands: validate, fix, format."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -8,17 +10,10 @@ from typing import Annotated
 import typer
 
 from arete.application.config import VaultRootUnknown
-from arete.interface._common import (
-    _resolve_with_overrides,
-    get_verbose_override,
-    stdout_to_stderr,
-)
+from arete.interface._common import make_typer, resolve_cli_config, stdout_to_stderr
+from arete.interface._options import DryRunOption, JsonOption
 
-vault_app = typer.Typer(
-    name="vault",
-    help="Vault maintenance: validate, fix, format.",
-    no_args_is_help=True,
-)
+vault_app = make_typer(name="vault", help="Vault maintenance: validate, fix, format.")
 
 
 # ---------------------------------------------------------------------------
@@ -29,24 +24,26 @@ vault_app = typer.Typer(
 @vault_app.command("check")
 def check(
     path: Annotated[Path, typer.Argument(help="Path to the markdown file to check.")],
-    json_output: Annotated[bool, typer.Option("--json", help="Output results as JSON.")] = False,
+    json_output: JsonOption = False,
 ):
     """Validate a single file for arete compatibility.
 
-    Check YAML syntax and required fields.
+    Check YAML syntax and required fields. Exits 1 when validation fails or
+    the path is missing/invalid (in both plain and --json modes).
     """
     from arete.application.validation import validate_arete_file
 
-    # Missing file or directory is always a hard error (exit 1 regardless of output mode)
-    if not path.exists():
-        result = validate_arete_file(path)
+    target = path.expanduser()
+
+    if not target.exists():
+        result = validate_arete_file(target)
         if json_output:
             typer.echo(json.dumps(asdict(result)))
         else:
             typer.secho("File not found.", fg="red", err=True)
         raise typer.Exit(1)
 
-    if path.is_dir():
+    if target.is_dir():
         msg = "Path is a directory, expected a markdown file."
         if json_output:
             payload = {"ok": False, "errors": [{"line": 0, "message": msg}], "stats": {}}
@@ -57,11 +54,13 @@ def check(
 
     if json_output:
         with stdout_to_stderr():
-            result = validate_arete_file(path)
+            result = validate_arete_file(target)
         typer.echo(json.dumps(asdict(result)))
+        if not result.ok:
+            raise typer.Exit(1)
         return
 
-    result = validate_arete_file(path)
+    result = validate_arete_file(target)
     if result.ok:
         typer.secho("✅ Valid arete file!", fg="green")
         typer.echo(f"  Deck: {result.stats['deck']}")
@@ -81,31 +80,35 @@ def check(
 @vault_app.command("fix")
 def fix(
     path: Annotated[Path, typer.Argument(help="Path to the markdown file to fix.")],
+    json_output: JsonOption = False,
 ):
     """Attempt to automatically fix common format errors in a file."""
-    from arete.application.utils.fs import read_text_and_newline, replace_text
-    from arete.application.utils.text import apply_fixes
-    from arete.application.validation import validate_arete_file
+    from arete.application.validation import fix_arete_file
 
-    if not path.exists():
+    target = path.expanduser()
+
+    if not target.exists():
         typer.secho("File not found.", fg="red", err=True)
         raise typer.Exit(1)
 
-    if path.is_dir():
+    if target.is_dir():
         typer.secho("Path is a directory, expected a markdown file.", fg="red", err=True)
         raise typer.Exit(1)
 
-    content, newline = read_text_and_newline(path)
-    fixed_content = apply_fixes(content)
+    if json_output:
+        with stdout_to_stderr():
+            outcome = fix_arete_file(target)
+        typer.echo(json.dumps(asdict(outcome)))
+        return
 
-    if fixed_content == content:
+    outcome = fix_arete_file(target)
+    if not outcome.changed:
         typer.secho("✅ No fixable issues found.", fg="green")
-        if not validate_arete_file(path).ok:
+        if outcome.still_has_errors:
             typer.secho(
                 "  (Note: File still has validation errors that cannot be auto-fixed)", fg="yellow"
             )
     else:
-        replace_text(path, fixed_content, newline)
         typer.secho("✨ File auto-fixed!", fg="green")
         typer.echo("  Normalized YAML frontmatter.")
 
@@ -117,30 +120,30 @@ def format_cmd(
         Path | None,
         typer.Argument(help="Path to vault or file. Defaults to config."),
     ] = None,
-    dry_run: Annotated[
-        bool | None,
-        typer.Option("--dry-run/--no-dry-run", help="Preview changes without saving."),
-    ] = None,
+    dry_run: DryRunOption = None,
 ):
     """[bold blue]Format[/bold blue] YAML frontmatter in your vault.
 
     Normalize serialization to use stripped block scalars (|-).
     """
-    from arete.composition.factory import opened_vault_service
+    from arete.composition.orchestrator import (
+        EXIT_SYNC_LOCKED,
+        SyncLocked,
+        opened_locked_vault_service,
+    )
 
-    if path is not None and not path.exists():
+    if path is not None and not path.expanduser().exists():
         typer.secho(f"Error: path not found: {path}", fg="red", err=True)
         raise typer.Exit(1)
 
-    config = _resolve_with_overrides(
-        root_input=path,
-        dry_run=dry_run,
-        verbose=get_verbose_override(ctx),
-    )
+    config = resolve_cli_config(ctx, root_input=path, dry_run=dry_run)
     try:
-        with opened_vault_service(config) as vault:
+        with opened_locked_vault_service(config) as vault:
             typer.echo(f"✨ Formatting vault: {vault.root}")
             count = vault.format_vault(dry_run=config.dry_run)
+    except SyncLocked as e:
+        typer.secho(f"Error: {e}", fg="red", err=True)
+        raise typer.Exit(EXIT_SYNC_LOCKED) from e
     except VaultRootUnknown as e:
         typer.secho(f"Error: {e}", fg="red", err=True)
         raise typer.Exit(1) from e

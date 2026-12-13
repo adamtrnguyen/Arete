@@ -4,6 +4,7 @@ export interface AretePluginSettings {
 	backend: 'auto' | 'direct' | 'ankiconnect';
 	workers: number;
 	anki_connect_url: string;
+	anki_connect_api_key: string;
 	anki_media_dir: string;
 	renderer_mode: 'obsidian' | 'anki';
 	stats_algorithm: 'sm2' | 'fsrs';
@@ -33,6 +34,7 @@ export const DEFAULT_SETTINGS: AretePluginSettings = {
 	backend: 'auto',
 	workers: 4,
 	anki_connect_url: 'http://localhost:8765',
+	anki_connect_api_key: '',
 	anki_media_dir: '',
 	renderer_mode: 'obsidian',
 	stats_algorithm: 'fsrs', // Default to FSRS
@@ -112,6 +114,7 @@ export function normalizeSettings(raw: unknown): AretePluginSettings {
 			: d.backend,
 		workers: finiteInRange(o.workers, d.workers, 1, 64, true),
 		anki_connect_url: str(o.anki_connect_url, d.anki_connect_url),
+		anki_connect_api_key: str(o.anki_connect_api_key, d.anki_connect_api_key),
 		anki_media_dir: str(o.anki_media_dir, d.anki_media_dir),
 		renderer_mode: RENDERER_MODES.has(o.renderer_mode as AretePluginSettings['renderer_mode'])
 			? (o.renderer_mode as AretePluginSettings['renderer_mode'])

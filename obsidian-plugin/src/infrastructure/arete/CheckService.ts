@@ -26,8 +26,8 @@ export class CheckService implements FileChecker {
 	}
 
 	async getCheckResult(filePath: string): Promise<any> {
-		const resolved = resolvePythonCommand(this.settings);
-		const args = [...resolved.args, 'vault', 'check', filePath, '--json'];
+		const resolved = resolvePythonCommand(this.settings, vaultBasePath(this.app) || undefined);
+		const args = [...resolved.args, 'vault', 'check', '--json', '--', filePath];
 		const res = await this.processes.exec(resolved, args);
 
 		if (res.spawnError) throw res.spawnError;
@@ -45,11 +45,13 @@ export class CheckService implements FileChecker {
 	}
 
 	async runFix(filePath: string): Promise<void> {
-		const resolved = resolvePythonCommand(this.settings);
+		const resolved = resolvePythonCommand(this.settings, vaultBasePath(this.app) || undefined);
 		const res = await this.processes.exec(resolved, [
 			...resolved.args,
 			'vault',
 			'fix',
+			'--json',
+			'--',
 			filePath,
 		]);
 
@@ -64,11 +66,13 @@ export class CheckService implements FileChecker {
 			return;
 		}
 		if (res.code === 0 && !res.signal) {
-			new Notice(
-				/no fixable issues found/i.test(res.stdout)
-					? 'No fixable issues found.'
-					: 'File auto-fixed.',
-			);
+			try {
+				const outcome = parseJsonStdout(res.stdout, 'arete vault fix');
+				new Notice(outcome?.changed ? 'File auto-fixed.' : 'No fixable issues found.');
+			} catch (e) {
+				console.error('[Arete] Fix failed:', e);
+				new Notice('Fix failed, check the developer console.');
+			}
 			return;
 		}
 		console.error('[Arete] Fix failed:', res.stderr || res.signal || `exit ${res.code}`);
@@ -120,13 +124,18 @@ export class CheckService implements FileChecker {
 	/** Ask AnkiConnect for its version and tell the user whether it answered. */
 	async testAnkiConnect() {
 		try {
+			const payload: Record<string, unknown> = { action: 'version', version: 6 };
+			const apiKey = (this.settings.anki_connect_api_key || '').trim();
+			if (apiKey) payload.key = apiKey;
 			const response = await requestUrl({
 				url: this.settings.anki_connect_url,
 				method: 'POST',
-				body: JSON.stringify({ action: 'version', version: 6 }),
+				body: JSON.stringify(payload),
 				contentType: 'application/json',
 			});
-			if (response.json?.result) {
+			if (response.json?.error) {
+				new Notice(`AnkiConnect returned an error: ${response.json.error}`, 6000);
+			} else if (response.json?.result) {
 				new Notice(`AnkiConnect v${response.json.result} is connected.`, 3000);
 			} else {
 				new Notice('AnkiConnect responded, but its version is unknown.', 5000);

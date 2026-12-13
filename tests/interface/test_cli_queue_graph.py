@@ -365,7 +365,9 @@ def test_graph_check_json_is_machine_readable_and_still_fails_a_bad_vault(tmp_pa
     v.mkdir()
     _note(v / "N.md", "Math", [("arete_A", ["arete_gone"])])
     result = runner.invoke(app, ["graph", "check", str(v), "--json"])
+    assert result.exit_code == 1
     data = json.loads(result.stdout)
+    assert data["ok"] is False
     assert data["total_nodes"] == 1
     assert data["unresolved_refs"][0]["missing_refs"] == ["arete_gone"]
 

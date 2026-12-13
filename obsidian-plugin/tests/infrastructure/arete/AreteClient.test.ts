@@ -114,12 +114,22 @@ describe('AreteClient: one `arete` process per call, JSON on stdout', () => {
 			expect(areteArgs()).toEqual(['anki', 'model-templates', ...BACKEND, '--', '-Custom']);
 		});
 
-		it('fetchGraph runs `graph export <vault>` with no backend flags', async () => {
+		it('fetchGraph runs `graph export -- <vault>` with no backend flags', async () => {
 			const child = cli();
 			const promise = client.fetchGraph('/my vault');
 			reply(child, '{"nodes": []}');
 			await expect(promise).resolves.toEqual({ nodes: [] });
-			expect(areteArgs()).toEqual(['graph', 'export', '/my vault']);
+			expect(areteArgs()).toEqual(['graph', 'export', '--', '/my vault']);
+		});
+
+		it('falls back to vaultRoot as cwd when project_root is empty', async () => {
+			settings.project_root = '';
+			client = new AreteClient(settings, '/my-vault');
+			const child = cli();
+			const promise = client.getDeckNames();
+			reply(child, '{"decks": []}');
+			await promise;
+			expect((spawn as jest.Mock).mock.calls[0][2].cwd).toBe('/my-vault');
 		});
 
 		it('getDeckNames returns the decks, or none when the call fails', async () => {

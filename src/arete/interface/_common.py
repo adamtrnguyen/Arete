@@ -1,58 +1,142 @@
-"""Shared utilities for all CLI submodules."""
+"""Shared CLI runtime utilities: typed state, config boundary, streams, and OS launcher."""
+
+from __future__ import annotations
 
 import contextlib
 import io
-import logging
+import os
+import subprocess
 import sys
-from collections.abc import Generator
+import tomllib
+from collections.abc import Callable, Generator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import typer
+from pydantic import ValidationError
 
 from arete.application.config import AppConfig, resolve_config
+from arete.application.utils.logging import configure_stderr_logging
 
 
-def _resolve_with_overrides(**kwargs) -> AppConfig:
-    """Build config from keyword overrides, filtering out None values."""
-    return resolve_config({k: v for k, v in kwargs.items() if v is not None})
+@dataclass(frozen=True)
+class CliState:
+    """Global options captured once in the root CLI callback."""
+
+    verbose: int | None = None
+    config_file: Path | None = None
 
 
-def get_verbose_override(ctx: typer.Context) -> int | None:
-    """Return the explicit CLI verbosity override from the root callback, or None."""
+def make_typer(*, name: str | None = None, help: str) -> typer.Typer:
+    """Build a Typer app with Arete's standard CLI defaults.
+
+    `pretty_exceptions_show_locals=False` ensures unexpected crashes never dump
+    `AppConfig` or API keys in Rich traceback frames.
+    """
+    return typer.Typer(
+        name=name,
+        help=help,
+        no_args_is_help=True,
+        rich_markup_mode="rich",
+        pretty_exceptions_show_locals=False,
+    )
+
+
+def get_cli_state(ctx: typer.Context | None) -> CliState:
+    """Return the `CliState` stored by the root callback, or defaults if absent."""
     cur = ctx
     while cur is not None:
-        if isinstance(cur.obj, dict) and "verbose" in cur.obj:
-            return cur.obj["verbose"]
+        if isinstance(cur.obj, CliState):
+            return cur.obj
         cur = cur.parent
-    return None
-
-
-class _DynamicStderrHandler(logging.StreamHandler):
-    """StreamHandler that always targets the current `sys.stderr`."""
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.stream = sys.stderr
-        super().emit(record)
+    return CliState()
 
 
 def configure_cli_logging(verbose_count: int) -> None:
-    """Attach a single stderr handler on the `arete` logger without duplicating sync logs.
+    """Configure stderr logging for CLI invocations (1 + count: 0 -> INFO, >=1 -> DEBUG)."""
+    configure_stderr_logging(1 + verbose_count)
 
-    Non-sync commands log through this handler (INFO by default, DEBUG when `-v` is passed).
-    `arete sync` calls `setup_logging()`, which replaces handlers on `logging.getLogger("arete")`
-    with its console + file handlers, so keeping the default handler on `arete` (not root)
-    avoids duplicate log lines while keeping propagation intact for pytest `caplog`.
+
+def _format_config_error(exc: Exception) -> str:
+    """Render a configuration/TOML/validation error as a concise, user-readable message."""
+    if isinstance(exc, ValidationError):
+        parts = []
+        for err in exc.errors():
+            loc = ".".join(str(p) for p in err.get("loc", ()))
+            msg = err.get("msg", "invalid value")
+            parts.append(f"{loc}: {msg}" if loc else msg)
+        return "Invalid configuration: " + "; ".join(parts)
+    if isinstance(exc, tomllib.TOMLDecodeError):
+        return f"Invalid TOML in config file: {exc}"
+    return str(exc)
+
+
+def resolve_cli_config(
+    ctx: typer.Context | None = None,
+    *,
+    detect_anki: bool = False,
+    on_error: Callable[[str], None] | None = None,
+    **overrides: Any,
+) -> AppConfig:
+    """Resolve `AppConfig` from global `CliState` + command overrides with clean error handling.
+
+    Applies resolved `config.verbose` to the stderr logger so `config.toml` and
+    `ARETE_VERBOSE` take effect consistently across every command.
     """
-    level = logging.DEBUG if verbose_count > 0 else logging.INFO
-    arete_logger = logging.getLogger("arete")
-    arete_logger.setLevel(level)
-    if not arete_logger.handlers:
-        handler = _DynamicStderrHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(message)s"))
-        arete_logger.addHandler(handler)
-    for handler in arete_logger.handlers:
-        if isinstance(handler, _DynamicStderrHandler):
-            handler.stream = sys.stderr
-        handler.setLevel(level)
+    state = get_cli_state(ctx)
+    if "verbose" not in overrides and state.verbose is not None:
+        overrides["verbose"] = state.verbose
+    filtered = {k: v for k, v in overrides.items() if v is not None}
+
+    kwargs: dict[str, Any] = {}
+    if state.config_file is not None:
+        kwargs["config_file"] = state.config_file
+    if detect_anki:
+        kwargs["detect_anki"] = True
+
+    try:
+        config = resolve_config(filtered, **kwargs)
+    except (ValidationError, tomllib.TOMLDecodeError, OSError) as exc:
+        msg = _format_config_error(exc)
+        typer.secho(f"Error: {msg}", fg="red", err=True)
+        if on_error is not None:
+            on_error(msg)
+        raise typer.Exit(1) from exc
+
+    if isinstance(getattr(config, "verbose", None), int):
+        configure_stderr_logging(config.verbose)
+    return config
+
+
+def open_in_os(target: Path) -> None:
+    """Open a file or directory using the platform's default handler."""
+    try:
+        if sys.platform == "darwin":
+            proc = subprocess.run(["open", str(target)])
+        elif sys.platform == "win32":
+            os.startfile(str(target))  # type: ignore[attr-defined]
+            return
+        else:
+            proc = subprocess.run(["xdg-open", str(target)])
+    except FileNotFoundError as e:
+        typer.secho(
+            f"Error: could not open '{target}' ({e.filename} not found).",
+            fg="red",
+            err=True,
+        )
+        raise typer.Exit(1) from e
+    except OSError as e:
+        typer.secho(f"Error: could not open '{target}': {e}", fg="red", err=True)
+        raise typer.Exit(1) from e
+
+    if isinstance(proc.returncode, int) and proc.returncode != 0:
+        typer.secho(
+            f"Error: could not open '{target}' (opener exited with status {proc.returncode}).",
+            fg="red",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @contextlib.contextmanager

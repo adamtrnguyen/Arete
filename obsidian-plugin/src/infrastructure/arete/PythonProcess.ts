@@ -72,6 +72,10 @@ export function resolvePythonCommand(
 	const cmd = win && rawCmd === 'python3' ? 'python' : rawCmd;
 	const args = parts.slice(1);
 	const env: Record<string, string | undefined> = Object.assign({}, process.env);
+	const apiKey = (settings.anki_connect_api_key || '').trim();
+	if (apiKey) {
+		env['ARETE_ANKI_CONNECT_API_KEY'] = apiKey;
+	}
 
 	// Add "-m arete" unless the command already reaches arete.
 	// The check must include `cmd`, not only `args`: with python_path set to the

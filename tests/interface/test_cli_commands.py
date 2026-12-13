@@ -69,10 +69,11 @@ def test_init_command_exits_1_on_wizard_failure(mock_wizard):
 # --- Config ---
 
 
-@patch("arete.interface.cli.resolve_config")
+@patch("arete.interface._common.resolve_config")
 def test_config_show_command(mock_resolve_config):
     """Test config show command displays JSON."""
     mock_config = MagicMock()
+    mock_config.verbose = 1
     mock_config.model_dump.return_value = {
         "root_input": str(Path("/tmp/vault")),
         "backend": "auto",

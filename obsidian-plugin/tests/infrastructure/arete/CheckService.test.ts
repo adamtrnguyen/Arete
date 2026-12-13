@@ -119,17 +119,18 @@ describe('CheckService', () => {
 		await expect(promise).rejects.toThrow('arete vault check was stopped (SIGTERM).');
 	});
 
-	test('runFix spawns vault fix command (success)', async () => {
+	test('runFix spawns vault fix --json command (changed)', async () => {
 		const mockChild = createMockChildProcess();
 		(spawn as jest.Mock).mockReturnValue(mockChild);
 
 		const promise = service.runFix('test.md');
+		mockChild.stdout.emit('data', '{"changed": true, "still_has_errors": false}\n');
 		mockChild.emit('close', 0);
 		await promise;
 
 		expect(spawn).toHaveBeenCalledWith(
 			'python3',
-			expect.arrayContaining(['vault', 'fix', 'test.md']),
+			expect.arrayContaining(['vault', 'fix', '--json', '--', 'test.md']),
 			expect.any(Object),
 		);
 		expect(Notice).toHaveBeenCalledWith('File auto-fixed.');
@@ -170,11 +171,25 @@ describe('CheckService', () => {
 		(spawn as jest.Mock).mockReturnValue(mockChild);
 
 		const promise = service.runFix('test.md');
-		mockChild.stdout.emit('data', 'No fixable issues found.\n');
+		mockChild.stdout.emit('data', '{"changed": false, "still_has_errors": false}\n');
 		mockChild.emit('close', 0, null);
 		await promise;
 
 		expect(Notice).toHaveBeenCalledWith('No fixable issues found.');
+	});
+
+	test('runFix reports failure cleanly when exit 0 prints non-JSON', async () => {
+		const errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		const mockChild = createMockChildProcess();
+		(spawn as jest.Mock).mockReturnValue(mockChild);
+
+		const promise = service.runFix('test.md');
+		mockChild.stdout.emit('data', 'not json');
+		mockChild.emit('close', 0, null);
+		await promise;
+
+		expect(Notice).toHaveBeenCalledWith('Fix failed, check the developer console.');
+		errSpy.mockRestore();
 	});
 
 	test('testConfig runs the resolved command with --help, without a shell', async () => {
@@ -257,6 +272,24 @@ describe('CheckService', () => {
 			expect(Notice).toHaveBeenCalledWith(
 				'AnkiConnect responded, but its version is unknown.',
 				5000,
+			);
+		});
+
+		test('includes api key in request payload when configured and reports API errors', async () => {
+			service.settings.anki_connect_api_key = 'secret-key';
+			(requestUrl as jest.Mock).mockResolvedValue({
+				json: { result: null, error: 'valid api key must be provided' },
+			});
+			await service.testAnkiConnect();
+			const call = (requestUrl as jest.Mock).mock.calls[0][0];
+			expect(JSON.parse(call.body)).toEqual({
+				action: 'version',
+				version: 6,
+				key: 'secret-key',
+			});
+			expect(Notice).toHaveBeenCalledWith(
+				'AnkiConnect returned an error: valid api key must be provided',
+				6000,
 			);
 		});
 

@@ -141,6 +141,15 @@ describe('resolvePythonCommand', () => {
 		expect(emptyQuoted.cmd).toBe('python3');
 		expect(emptyQuoted.args).toEqual(['-m', 'arete']);
 	});
+
+	test('anki_connect_api_key is passed via ARETE_ANKI_CONNECT_API_KEY env var, not argv', () => {
+		const res = resolvePythonCommand({
+			...baseSettings,
+			anki_connect_api_key: '  my-secret  ',
+		});
+		expect(res.env['ARETE_ANKI_CONNECT_API_KEY']).toBe('my-secret');
+		expect(res.args.join(' ')).not.toContain('my-secret');
+	});
 });
 
 describe('AreteProcesses', () => {

@@ -5,7 +5,9 @@ from pathlib import Path
 
 import typer
 
+from arete.application.config import default_config_path
 from arete.application.utils.common import detect_anki_paths
+from arete.application.utils.fs import replace_text
 
 _BACKEND_CHOICES = {
     "": "auto",
@@ -25,11 +27,12 @@ def run_init_wizard(
     home_dir: Path | None = None,
 ) -> bool:
     """Interactive setup wizard. Returns True on success/cancel, False on write error."""
-    typer.echo("Welcome to arete Configuration Wizard!")
-    typer.echo("This will verify your setup and create a ~/.config/arete/config.toml file.")
-    typer.echo("")
-
     home = home_dir or Path.home()
+    target_path = default_config_path(home_dir)
+
+    typer.echo("Welcome to arete Configuration Wizard!")
+    typer.echo(f"This will verify your setup and create {target_path}.")
+    typer.echo("")
 
     try:
         # 1. Vault Root
@@ -66,7 +69,6 @@ backend = {json.dumps(backend)}
 verbose = 1
 """
 
-        target_path = home / ".config/arete/config.toml"
         target_path.parent.mkdir(parents=True, exist_ok=True)
 
         if target_path.exists():
@@ -79,8 +81,7 @@ verbose = 1
         return True
 
     try:
-        with open(target_path, "w", encoding="utf-8") as f:
-            f.write(config_content)
+        replace_text(target_path, config_content)
         typer.secho(f"\nConfiguration saved to {target_path}", fg="green")
         typer.echo("You can now run 'arete sync' without specifying media/vault flags.")
         return True

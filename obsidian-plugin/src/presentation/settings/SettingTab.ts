@@ -210,6 +210,19 @@ export class AreteSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
+			.setName('AnkiConnect API key')
+			.setDesc('Optional API key for AnkiConnect requests')
+			.addText((text) => {
+				text.inputEl.type = 'password';
+				text.setPlaceholder('Optional')
+					.setValue(this.plugin.settings.anki_connect_api_key)
+					.onChange((value) => {
+						this.plugin.settings.anki_connect_api_key = value;
+						this.saveSoon();
+					});
+			});
+
+		new Setting(containerEl)
 			.setName('Media directory')
 			.setDesc('Custom path for Anki media uploads (optional)')
 			.addText((text) =>

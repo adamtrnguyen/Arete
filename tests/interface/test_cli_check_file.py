@@ -133,7 +133,7 @@ def test_check_file_json_output_failure(tmp_path):
     f.write_text("---\ndeck: D\n  bad: i\n---\n", encoding="utf-8")
 
     result = runner.invoke(app, ["vault", "check", str(f), "--json"])
-    assert result.exit_code == 0
+    assert result.exit_code == 1
 
     data = json.loads(result.stdout)
     assert data["ok"] is False
@@ -189,7 +189,7 @@ def test_check_file_generic_exception(tmp_path):
         side_effect=Exception("Generic Error"),
     ):
         result = runner.invoke(app, ["vault", "check", str(f), "--json"])
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Generic Error" in result.stdout
 
 
@@ -220,7 +220,9 @@ def test_check_file_duplicate_id_json(tmp_path):
     f = tmp_path / "dup.md"
     f.write_text(_DUP.format(dup="arete_01ARZ3NDEKTSV4RRFFQ69G5FAV"), encoding="utf-8")
 
-    data = json.loads(runner.invoke(app, ["vault", "check", str(f), "--json"]).stdout)
+    res = runner.invoke(app, ["vault", "check", str(f), "--json"])
+    assert res.exit_code == 1
+    data = json.loads(res.stdout)
     assert data["ok"] is False
     (err,) = data["errors"]
     assert err["line"] == 11
