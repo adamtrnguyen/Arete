@@ -9,7 +9,7 @@
  * - Preserves exact CRLF / LF line endings and byte offsets for AST range mapping.
  */
 
-export interface ClosedFrontmatter {
+interface ClosedFrontmatter {
 	status: 'closed';
 	bom: string;
 	eol: '\n' | '\r\n';
@@ -27,7 +27,7 @@ export interface ClosedFrontmatter {
 	afterClose: string;
 }
 
-export interface UnclosedFrontmatter {
+interface UnclosedFrontmatter {
 	status: 'unclosed';
 	bom: string;
 	eol: '\n' | '\r\n';

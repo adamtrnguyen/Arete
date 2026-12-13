@@ -23,7 +23,7 @@ export interface FileChecker {
 }
 
 /** One card of a study queue, in study order. */
-export interface StudyQueueItem {
+interface StudyQueueItem {
 	position: number;
 	id: string;
 	title: string;

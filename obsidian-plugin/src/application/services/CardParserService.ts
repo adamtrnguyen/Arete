@@ -12,7 +12,7 @@ import { parseAnkiId, splitFrontmatter } from '@/domain/frontmatter';
 
 export type CardFieldRole = 'q' | 'a' | 'deps' | 'meta' | 'field';
 
-export interface CardAstSpan {
+interface CardAstSpan {
 	kind: 'key' | 'value';
 	role: CardFieldRole;
 	/** 0-based character offset in the full document string. */
@@ -21,7 +21,7 @@ export interface CardAstSpan {
 	to: number;
 }
 
-export interface CardRange {
+interface CardRange {
 	index: number;
 	startLine: number;
 	endLine: number;
@@ -37,7 +37,7 @@ export interface ParseResult {
 }
 
 /** Shared immutable result for documents with no cards and no closed frontmatter. */
-export const NO_CARDS_NO_FRONTMATTER: ParseResult = Object.freeze({
+const NO_CARDS_NO_FRONTMATTER: ParseResult = Object.freeze({
 	ranges: Object.freeze([]) as unknown as CardRange[],
 	frontmatterEndLine: null,
 	hasCards: false,

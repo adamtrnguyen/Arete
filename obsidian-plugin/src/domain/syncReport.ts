@@ -1,5 +1,5 @@
 /** One Anki note prune deletes, or would delete. */
-export interface PruneNote {
+interface PruneNote {
 	nid: number;
 	arete_id: string;
 	deck: string;

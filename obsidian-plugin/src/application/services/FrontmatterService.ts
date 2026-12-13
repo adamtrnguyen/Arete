@@ -35,7 +35,7 @@ function normalizeYamlValue(value: unknown): unknown {
 }
 
 /** Whether a card field string should use `|-` literal block style (matches Python `_LiteralDumper`). */
-export function shouldUseBlockScalar(value: string): boolean {
+function shouldUseBlockScalar(value: string): boolean {
 	return (
 		value.includes('\n') || value.includes('\\') || value.includes('$') || value.includes('{{')
 	);
