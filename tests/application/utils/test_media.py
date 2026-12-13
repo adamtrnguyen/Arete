@@ -272,3 +272,39 @@ def test_transform_images_skips_code_and_handles_markdown_titles(tmp_path, logge
     assert 'Visible: ![](real.png) and ![cap](titled.png "My Title")' in out
     assert (anki_media / "real.png").exists()
     assert (anki_media / "titled.png").exists()
+
+
+def test_wikilink_image_is_not_reprocessed_as_markdown_image(tmp_path, logger):
+    """Regression: ![[sub/a.png]] must not be hijacked by a conflicting vault/a.png."""
+    vault = tmp_path / "vault"
+    sub = vault / "sub"
+    sub.mkdir(parents=True)
+    md_path = vault / "note.md"
+    anki_media = tmp_path / "anki_media"
+
+    (vault / "a.png").write_bytes(b"root-image-bytes")
+    (sub / "a.png").write_bytes(b"subdir-image-bytes")
+
+    out = transform_images_in_text("![[sub/a.png]]", md_path, vault, anki_media, logger)
+
+    assert out == "![](a.png)"
+    assert (anki_media / "a.png").read_bytes() == b"subdir-image-bytes"
+    assert list(anki_media.iterdir()) == [anki_media / "a.png"]
+
+
+def test_markdown_image_handles_parentheses_and_angle_brackets(tmp_path, logger):
+    vault = tmp_path / "vault"
+    sub = vault / "sub"
+    sub.mkdir(parents=True)
+    md_path = vault / "note.md"
+    anki_media = tmp_path / "anki_media"
+
+    (vault / "fig (1).png").write_bytes(b"fig1")
+    (sub / "plot (2).png").write_bytes(b"plot2")
+
+    src = '![first](fig (1).png) and ![second](<sub/plot (2).png> "Chart (v2)")'
+    out = transform_images_in_text(src, md_path, vault, anki_media, logger)
+
+    assert out == '![first](fig (1).png) and ![second](plot (2).png "Chart (v2)")'
+    assert (anki_media / "fig (1).png").read_bytes() == b"fig1"
+    assert (anki_media / "plot (2).png").read_bytes() == b"plot2"

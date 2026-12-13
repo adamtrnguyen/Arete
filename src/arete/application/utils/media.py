@@ -10,8 +10,10 @@ from arete.application.utils.text import normalize_filename, split_markdown_code
 from arete.domain.constants import MEDIA_DIR_NAMES
 
 # Image and wikilink patterns
+_MD_IMG_DEST = r'<[^>\r\n]+>(?:\s+(?:"[^"]*"|\'[^\']*\'))?|(?:[^()\\\r\n]|\\.|\([^()\r\n]*\))+'
 WIKILINK_IMG_RE = re.compile(r"!\[\[([^\]]+)\]\]")  # ![[path|...]]
-MARKDOWN_IMG_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")  # ![](path)
+MARKDOWN_IMG_RE = re.compile(rf"!\[[^\]]*\]\(({_MD_IMG_DEST})\)")  # ![](path)
+_COMBINED_IMG_RE = re.compile(rf"!\[\[([^\]]+)\]\]|!\[[^\]]*\]\(({_MD_IMG_DEST})\)")
 WIKILINK_RE = re.compile(r"(?<!!)\[\[([^\]]+)\]\]")  # [[Target]] or [[Target|display]]
 _MD_IMG_TITLE_RE = re.compile(r'^(.*?)\s+("[^"]*"|\'[^\']*\')$')
 
@@ -203,8 +205,7 @@ def transform_images_in_text(
     logger: logging.Logger,
     name_index: dict[str, list[Path]] | None = None,
 ) -> str:
-    def repl_wikilink(m: re.Match) -> str:
-        raw = m.group(1)
+    def repl_wikilink(m: re.Match[str], raw: str) -> str:
         candidates = _resolve_candidate_paths(md_path, vault_root, raw, name_index=name_index)
         media_name = _copy_first_existing(
             candidates, anki_media_dir, logger, warn_on_copy_fail=True
@@ -214,8 +215,8 @@ def transform_images_in_text(
         logger.warning(f"[media] missing file for embed '{raw}' in {md_path}")
         return m.group(0)
 
-    def repl_markdown_img(m: re.Match) -> str:
-        raw = m.group(1).strip()
+    def repl_markdown_img(m: re.Match[str], raw_group: str) -> str:
+        raw = raw_group.strip()
         target_raw, title_suffix = _split_markdown_image_target(raw)
         if re.match(r"^[a-z]+://", target_raw, flags=re.I):
             return m.group(0)
@@ -225,13 +226,17 @@ def transform_images_in_text(
         media_name = _copy_first_existing(candidates, anki_media_dir, logger)
         if not media_name:
             return m.group(0)
-        start = m.start(1) - m.start(0)
-        end = m.end(1) - m.start(0)
+        start = m.start(2) - m.start(0)
+        end = m.end(2) - m.start(0)
         return m.group(0)[:start] + media_name + title_suffix + m.group(0)[end:]
 
+    def _repl_any(m: re.Match[str]) -> str:
+        if m.group(1) is not None:
+            return repl_wikilink(m, m.group(1))
+        return repl_markdown_img(m, m.group(2))
+
     def _transform_plain(segment: str) -> str:
-        out = WIKILINK_IMG_RE.sub(repl_wikilink, segment)
-        return MARKDOWN_IMG_RE.sub(repl_markdown_img, out)
+        return _COMBINED_IMG_RE.sub(_repl_any, segment)
 
     return "".join(
         seg if is_code else _transform_plain(seg)
