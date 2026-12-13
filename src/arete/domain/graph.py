@@ -60,6 +60,7 @@ class DependencyGraph:
     skipped_files: list[tuple[str, str]] = field(default_factory=list)  # (path, error) not parsed
     duplicate_ids: dict[str, list[str]] = field(default_factory=dict)  # id -> files using it
     _by_key: dict[str, str] = field(default_factory=dict, repr=False)
+    _indexed_nodes: int = field(default=0, repr=False)
     _graph: nx.DiGraph = field(default_factory=_new_digraph, repr=False)
 
     @property
@@ -75,17 +76,18 @@ class DependencyGraph:
         found = self._by_key.get(folded)
         if found is not None and found in self.nodes:
             return found
-        # Fallback if a caller mutated `nodes` directly without calling `add_node`.
-        for nid in self.nodes:
-            if nid.casefold() == folded:
-                self._by_key[folded] = nid
-                return nid
-        return None
+        if self._indexed_nodes == len(self.nodes):
+            return None
+        # Sync index once if a caller mutated `nodes` directly without calling `add_node`.
+        self._by_key = {nid.casefold(): nid for nid in self.nodes}
+        self._indexed_nodes = len(self.nodes)
+        return self._by_key.get(folded)
 
     def add_node(self, node: CardNode) -> None:
         """Add a card node to the graph."""
         self.nodes[node.id] = node
         self._by_key[node.id.casefold()] = node.id
+        self._indexed_nodes = len(self.nodes)
         self._graph.add_node(node.id)
         if node.id not in self.related:
             self.related[node.id] = []

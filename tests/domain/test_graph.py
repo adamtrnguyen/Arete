@@ -323,3 +323,31 @@ class TestDependencyGraphEdgeCount:
         g.add_related("B", "C")  # should NOT count
 
         assert g.edge_count == 2
+
+
+class TestDependencyGraphCanonicalId:
+    def test_negative_lookups_are_o1_without_scanning_nodes(self):
+        class CountingDict(dict):
+            def __init__(self):
+                super().__init__()
+                self.iterations = 0
+
+            def __iter__(self):
+                self.iterations += 1
+                return super().__iter__()
+
+        nodes = CountingDict()
+        g = DependencyGraph(nodes=nodes)
+        for i in range(50):
+            g.add_node(_make_node(f"arete_{i:026d}"))
+
+        assert g.canonical_id("ARETE_" + "0" * 26) == "arete_" + "0" * 26
+        for i in range(50):
+            assert g.canonical_id(f"Note_{i:04d}") is None
+        assert nodes.iterations == 0
+
+    def test_direct_nodes_mutation_syncs_index_once(self):
+        g = DependencyGraph()
+        g.nodes["arete_CustomId"] = _make_node("arete_CustomId")
+        assert g.canonical_id("ARETE_CUSTOMID") == "arete_CustomId"
+        assert g.canonical_id("missing_ref") is None
