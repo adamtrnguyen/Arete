@@ -18,7 +18,11 @@ from arete.application.sync.prune import PruneConfirm, PruneReport, prune_orphan
 from arete.application.sync.vault_service import VaultService, card_needs_id_write
 from arete.application.utils.common import sanitize
 from arete.application.utils.logging import RunRecorder
-from arete.application.utils.media import FilenameIndex, transform_wikilinks_to_uri
+from arete.application.utils.media import (
+    WIKILINK_IMG_RE,
+    FilenameIndex,
+    transform_wikilinks_to_uri,
+)
 from arete.application.utils.text import card_content_hash
 from arete.domain.constants import ARETE_CARD_KEYS, CONSUMER_BATCH_SIZE
 from arete.domain.identity import first_field_key
@@ -28,53 +32,90 @@ from arete.domain.ownership import group_duplicate_ids
 
 
 def _first_field_value(card: dict[str, Any], model: str) -> str:
-    """Best-effort raw first field of a vault card dict for upfront front reservation."""
+    """Best-effort first field of a vault card or cached note fields dict."""
     mlow = model.lower()
-    if mlow == "basic":
-        return sanitize(card.get("Front") or "")
-    if mlow == "cloze":
-        return sanitize(card.get("Text") or "")
+    if mlow in ("basic", "cloze"):
+        wanted = "front" if mlow == "basic" else "text"
+        for k, v in card.items():
+            if k.casefold() == wanted:
+                return sanitize(v)
+        return ""
     for k, v in card.items():
         if k not in ARETE_CARD_KEYS:
             return sanitize(v)
     return ""
 
 
+def _card_front_key(
+    path: Path,
+    idx: int,
+    card: dict[str, Any],
+    model: str,
+    *,
+    fresh: bool,
+    parser: MarkdownParser,
+    cache: ContentCache | None,
+    duplicate_nids: set[str],
+) -> str:
+    """First-field identity key, reusing the hot render cache on warm files."""
+    if not fresh and cache is not None and not parser.ignore_cache:
+        cached = parser._cached_render(path, idx, card, cache, duplicate_nids)
+        if cached is not None:
+            return first_field_key(_first_field_value(cached.fields, cached.model))
+    raw_front = _first_field_value(card, model)
+    if not raw_front:
+        return ""
+    # Strip obsidian image embeds so `vault_claims` matches `MarkdownParser` (where
+    # `transform_images_in_text` turns them into `<img>` tags stripped by `first_field_key`).
+    cleaned = WIKILINK_IMG_RE.sub("", raw_front)
+    return first_field_key(
+        markdown_to_anki_html(transform_wikilinks_to_uri(cleaned, parser.vault_root.name))
+    )
+
+
 def vault_claims(
     compatible: list[tuple[Path, dict[str, Any], bool]],
     parser: MarkdownParser,
     default_deck: str = "Default",
+    cache: ContentCache | None = None,
 ) -> VaultClaims:
     """Every nid, Arete id, and nid-bound front the scanned files declare, for `NoteSync`."""
     owners: dict[int, set[str | None]] = {}
     ids: set[str] = set()
     nid_fronts: dict[tuple[str, str, str], list[tuple[str, int, Path, int]]] = {}
-    for path, meta, _fresh in compatible:
+    for path, meta, fresh in compatible:
         file_model = sanitize(meta.get("model") or "Basic") or "Basic"
         file_deck = sanitize(meta.get("deck", "")) or default_deck
-        for idx, card in enumerate(meta.get("cards") or [], start=1):
+        cards = meta.get("cards") or []
+        duplicate_nids = parser._find_duplicate_nids(cards)
+        for idx, card in enumerate(cards, start=1):
             card_id = parser.declared_id(card)
             key = card_id.casefold() if card_id else None
             if key:
                 ids.add(key)
             raw = parser.extract_raw_nid(card) if isinstance(card, dict) else None
-            if raw and raw.isdigit():
-                nid = int(raw)
-                owners.setdefault(nid, set()).add(key)
-                if isinstance(card, dict):
-                    model = sanitize(card.get("model") or file_model) or file_model
-                    deck = sanitize(card.get("deck") or file_deck) or default_deck
-                    raw_front = _first_field_value(card, model)
-                    if raw_front:
-                        fkey = first_field_key(
-                            markdown_to_anki_html(
-                                transform_wikilinks_to_uri(raw_front, parser.vault_root.name)
-                            )
-                        )
-                        if fkey:
-                            nid_fronts.setdefault(
-                                (model.casefold(), deck.casefold(), fkey), []
-                            ).append((f"{path.name} #{idx}", nid, path, idx))
+            if not (raw and raw.isdigit()):
+                continue
+            nid = int(raw)
+            owners.setdefault(nid, set()).add(key)
+            if not isinstance(card, dict) or raw in duplicate_nids or raw in parser.contested_nids:
+                continue
+            model = sanitize(card.get("model") or file_model) or file_model
+            deck = sanitize(card.get("deck") or file_deck) or default_deck
+            fkey = _card_front_key(
+                path,
+                idx,
+                card,
+                model,
+                fresh=fresh,
+                parser=parser,
+                cache=cache,
+                duplicate_nids=duplicate_nids,
+            )
+            if fkey:
+                nid_fronts.setdefault((model.casefold(), deck.casefold(), fkey), []).append(
+                    (f"{path.name} #{idx}", nid, path, idx)
+                )
     return VaultClaims(
         {nid: frozenset(o) for nid, o in owners.items()},
         frozenset(ids),
@@ -657,7 +698,7 @@ async def run_pipeline(
         )
         _detect_vault_conflicts(compatible, parser, recorder, failed_files)
 
-        scanned = vault_claims(compatible, parser, default_deck=config.default_deck)
+        scanned = vault_claims(compatible, parser, default_deck=config.default_deck, cache=cache)
         note_sync = note_sync_factory(anki_bridge, scanned, logger, dry_run=config.dry_run)
         await note_sync.prefetch(scanned.nid_owners, vault_models(compatible))
 

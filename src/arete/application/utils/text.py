@@ -674,8 +674,37 @@ def _find_closing_backticks(text: str, start: int, run_len: int) -> int:
     return -1
 
 
+def _next_plain_stop(text: str, start: int, n: int) -> int:
+    """Index of the end of the next plain-text chunk (next backtick or after next newline)."""
+    next_nl = text.find("\n", start)
+    next_bt = text.find("`", start)
+    if next_nl == -1:
+        return next_bt if next_bt != -1 else n
+    if next_bt != -1 and next_bt < next_nl:
+        return next_bt
+    return next_nl + 1
+
+
+def _fence_line_step(
+    text: str, start: int, n: int, fence: tuple[str, int] | None
+) -> tuple[bool, int, tuple[str, int] | None]:
+    """Check a line starting at `start` for fenced-code continuation, close, or open."""
+    line_end = text.find("\n", start)
+    line_end = n if line_end == -1 else line_end
+    next_i = line_end + (1 if line_end < n else 0)
+    spec = _fence_spec(text[start:line_end])
+    if fence is not None:
+        closed = bool(spec and spec[0] == fence[0] and spec[1] >= fence[1] and not spec[2].strip())
+        return True, next_i, None if closed else fence
+    if spec is not None and not (spec[0] == "`" and "`" in spec[2]):
+        return True, next_i, (spec[0], spec[1])
+    return False, start, None
+
+
 def split_markdown_code_segments(text: str) -> list[tuple[bool, str]]:
     """Split markdown text into `(is_code, segment)` runs preserving fences and inline code."""
+    if "`" not in text and "~" not in text:
+        return [(False, text)] if text else []
     segments: list[tuple[bool, str]] = []
     plain: list[str] = []
     i, n = 0, len(text)
@@ -688,20 +717,12 @@ def split_markdown_code_segments(text: str) -> list[tuple[bool, str]]:
 
     while i < n:
         if i == 0 or text[i - 1] == "\n":
-            line_end = text.find("\n", i)
-            line_end = n if line_end == -1 else line_end
-            next_i = line_end + (1 if line_end < n else 0)
-            spec = _fence_spec(text[i:line_end])
-            if fence is not None:
+            is_fence, next_i, next_fence = _fence_line_step(text, i, n, fence)
+            if is_fence:
+                if fence is None:
+                    flush_plain()
                 segments.append((True, text[i:next_i]))
-                if spec and spec[0] == fence[0] and spec[1] >= fence[1] and not spec[2].strip():
-                    fence = None
-                i = next_i
-                continue
-            if spec is not None and not (spec[0] == "`" and "`" in spec[2]):
-                flush_plain()
-                fence = (spec[0], spec[1])
-                segments.append((True, text[i:next_i]))
+                fence = next_fence
                 i = next_i
                 continue
 
@@ -717,8 +738,9 @@ def split_markdown_code_segments(text: str) -> list[tuple[bool, str]]:
             i = end
             continue
 
-        plain.append(text[i])
-        i += 1
+        stop = _next_plain_stop(text, i, n)
+        plain.append(text[i:stop])
+        i = stop
 
     flush_plain()
     return segments

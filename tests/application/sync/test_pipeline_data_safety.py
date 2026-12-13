@@ -384,3 +384,51 @@ async def test_vault_claims_matches_wikilink_fronts_and_null_models(tmp_path):
     assert not res.ok
     assert "duplicate first field" in (res.error or "")
     assert "b_existing.md #1" in (res.error or "")
+
+
+def test_vault_claims_uses_content_cache_on_warm_files_and_skips_duplicate_nids(
+    tmp_path, monkeypatch
+):
+    """Warm files read rendered first fields from cache without re-rendering Markdown.
+
+    Same-file copied NIDs are excluded from nid_fronts and lowercase front keys match.
+    """
+    import json
+
+    from arete.application.sync import pipeline
+    from arete.application.sync.pipeline import vault_claims
+    from arete.application.utils.text import parse_frontmatter
+
+    md = tmp_path / "warm.md"
+    md.write_text(
+        f"---\narete: true\ndeck: Math\nmodel: Basic\ncards:\n"
+        f"  - id: {ID_A1}\n    Front: Cached Q\n    Back: A\n    anki:\n      nid: 100\n---\n"
+    )
+    dup_md = tmp_path / "dup.md"
+    dup_md.write_text(
+        f"---\narete: true\ndeck: Math\nmodel: Basic\ncards:\n"
+        f"  - id: {ID_A2}\n    front: Same Q\n    Back: A1\n    anki:\n      nid: 200\n"
+        f"  - id: arete_01J000000000000000000000A3\n    front: Same Q\n    Back: A2\n    anki:\n      nid: 200\n---\n"
+    )
+    parser = MarkdownParser(tmp_path, tmp_path / "media", ignore_cache=False, logger=LOG)
+    cache = ContentCache(tmp_path / "c.db")
+    meta_warm, _ = parse_frontmatter(md.read_text())
+    [note], _, _ = parser.parse_file(md, meta_warm, cache, is_fresh=True)
+    cache.set_notes([(md, 1, note.content_hash, json.dumps(note.to_dict()))])
+
+    renders = 0
+    orig = pipeline.markdown_to_anki_html
+
+    def counting(txt: str) -> str:
+        nonlocal renders
+        renders += 1
+        return orig(txt)
+
+    monkeypatch.setattr(pipeline, "markdown_to_anki_html", counting)
+
+    meta_dup, _ = parse_frontmatter(dup_md.read_text())
+    claims = vault_claims([(md, meta_warm, False), (dup_md, meta_dup, True)], parser, cache=cache)
+
+    assert renders == 0  # warm card came from cache; dup-nid cards skipped nid_fronts
+    assert any(entries[0][1] == 100 for entries in claims.nid_fronts.values())
+    assert not any(e[1] == 200 for entries in claims.nid_fronts.values() for e in entries)
