@@ -171,8 +171,16 @@ def _driven_actions(host: AddonHost, tmp_path: Path) -> list[tuple[str, dict[str
 
 
 def test_driven_actions_print_no_deprecation_warning(
-    host: AddonHost, deprecations: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    host: AddonHost,
+    deprecations: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ):
+    addon_util = host._addon.handler.__globals__["util"]
+    monkeypatch.setattr(
+        addon_util, "setting", lambda key: True if key == "allowPackageFileAccess" else None
+    )
     called: dict[str, list[str]] = {}
     for action, params in _driven_actions(host, tmp_path):
         before = len(deprecations)
