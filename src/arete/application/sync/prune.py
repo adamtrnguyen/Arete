@@ -118,32 +118,6 @@ async def _fetch_prune_snapshot(
     )
 
 
-async def plan_prune(
-    bridge: PrunePort,
-    valid_nids: set[str],
-    declared_ids: Collection[str],
-    valid_decks: set[str],
-    logger: logging.Logger,
-) -> PruneReport:
-    """Work out what prune would delete. Reads Anki; changes nothing."""
-    snap = await _fetch_prune_snapshot(bridge, valid_nids, declared_ids, valid_decks)
-    if snap is None:
-        return PruneReport("clean", "No non-default decks found.")
-    plan = plan_prune_pure(snap)
-    for deck, count in plan.claimed_in_kept_decks:
-        logger.warning(
-            f"[prune] keeping deck {deck!r}: it holds {count} note(s) the vault "
-            "still claims. Run 'arete sync --force' to move them back."
-        )
-    return PruneReport(
-        status="clean",
-        decks=list(plan.decks),
-        notes=[OrphanNote(nid, aid, deck) for nid, aid, deck in plan.orphan_notes],
-        empty_decks_not_deleted=list(plan.empty_decks_not_deleted),
-        decks_kept=list(plan.decks_kept),
-    )
-
-
 def _log_preview(report: PruneReport, valid_nids: int, valid_decks: int, log: logging.Logger):
     log.warning("\n" + "=" * 40)
     log.warning("PRUNE SUMMARY")

@@ -46,6 +46,8 @@ def _is_localhost_origin(origin: str) -> bool:
         "https://localhost",
         "http://127.0.0.1",
         "https://127.0.0.1",
+        "http://[::1]",
+        "https://[::1]",
     }:
         return True
     for prefix in (
@@ -53,6 +55,8 @@ def _is_localhost_origin(origin: str) -> bool:
         "https://localhost:",
         "http://127.0.0.1:",
         "https://127.0.0.1:",
+        "http://[::1]:",
+        "https://[::1]:",
     ):
         if origin.startswith(prefix):
             port = origin[len(prefix) :]
@@ -103,7 +107,13 @@ def _parse_header_block(header_block: bytes) -> tuple[bytes | None, dict[bytes, 
         if b":" not in line:
             continue
         key, value = line.split(b":", 1)
-        headers[bytes(key.strip().lower())] = bytes(value.strip())
+        norm_key = bytes(key.strip().lower())
+        norm_val = bytes(value.strip())
+        if norm_key == b"transfer-encoding":
+            raise _HttpParseError("501 Not Implemented", "Transfer-Encoding is not supported")
+        if norm_key == b"content-length" and norm_key in headers:
+            raise _HttpParseError("400 Bad Request", "duplicate Content-Length header")
+        headers[norm_key] = norm_val
     return method, headers
 
 

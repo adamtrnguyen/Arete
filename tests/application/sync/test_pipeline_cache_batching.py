@@ -81,7 +81,6 @@ def sync(root: Path, anki: FakeAnki, cache: ContentCache) -> None:
         "anki_media_dir": root / "media",
         "dry_run": False,
         "workers": 1,
-        "queue_size": 1000,
         "prune": False,
         "force": False,
     }
@@ -190,7 +189,6 @@ def test_warm_noop_sync_skips_writeback_file_reads(root: Path, tmp_path: Path):
         "anki_media_dir": root / "media",
         "dry_run": False,
         "workers": 1,
-        "queue_size": 1000,
         "prune": False,
         "force": False,
     }

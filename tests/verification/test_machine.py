@@ -11,9 +11,12 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
 
+from arete.application.sync.note_sync import NoteSync
 from arete.application.sync.vault_service import VaultService
+from arete.domain.models import AnkiNote, WorkItem
 from arete.domain.reconciliation import allow_field_write, allow_queue_card, choose_tagged
 from tests.e2e.sync_harness import edit_vault, make_backend, run_sync, sync_config
+from tests.fakes.note_store import FakeNoteStore
 from tests.verification.model import Inventory, field_write_valid, reconcile, select_queue_cards
 
 
@@ -321,3 +324,122 @@ def test_randomized_direct_addon_equivalence(actions):
     finally:
         direct.teardown()
         addon.teardown()
+
+
+def _apply_external_anki_action(
+    m: SyncMachine, op: str, manual_nids: set[int], leech_nids: set[int], step_idx: int
+) -> None:
+    if op == "add_manual":
+        nid = m.db.add_note("Basic", "Lab", {"Front": f"ext-manual-{step_idx}", "Back": "m"}, [])
+        manual_nids.add(nid)
+    elif op == "add_leech" and 0 in m.ids:
+        m.db.add_tag(m.ids[0], "leech")
+        leech_nids.add(m.ids[0])
+    elif op == "move_external" and 1 in m.ids:
+        m.db.move(m.ids[1], "External")
+    elif op == "edit_field" and 0 in m.ids:
+        m.db.set_field(m.ids[0], "Back", f"external-edit-{step_idx}")
+    elif op == "delete_claimed" and 1 in m.ids:
+        nid = m.ids.pop(1)
+        leech_nids.discard(nid)
+        with m.db.collection() as col:
+            col.remove_notes([nid])
+
+
+@pytest.mark.parametrize("backend", ["direct", "addon"])
+@settings(max_examples=6, deadline=None)
+@given(
+    ops=st.lists(
+        st.sampled_from(
+            ["add_manual", "add_leech", "move_external", "edit_field", "delete_claimed"]
+        ),
+        min_size=2,
+        max_size=5,
+    )
+)
+def test_external_anki_mutations_preserve_safety_and_heal(backend, ops):
+    """Simulate an outside actor mutating Anki between syncs/prunes on a real collection."""
+    m = SyncMachine(backend)
+    manual_nids = {m.manual, m.default}
+    leech_nids: set[int] = set()
+    try:
+        m.preview()
+        for step_idx, op in enumerate(ops):
+            _apply_external_anki_action(m, op, manual_nids, leech_nids, step_idx)
+            m.write("normal")
+            cfg = sync_config(m.root, m.vault, m.db, prune=True, dry_run=False)
+            stats, _ = asyncio.run(run_sync(m.db, cfg, confirm_prune=m.digest or False))
+            assert stats.total_errors == 0
+
+            notes = {n.nid: n for n in m.db.notes()}
+            # Refresh ids for any externally-deleted card that sync just healed/recreated.
+            for i in m.claims:
+                matching = [nid for nid, n in notes.items() if tag(i) in n.tags]
+                assert len(matching) == 1, f"expected unique note for claimed card {i}"
+                m.ids[i] = matching[0]
+                assert all(c.home_deck == "Lab" for c in notes[matching[0]].cards)
+            assert manual_nids <= set(notes), "external manual/Default notes must never be pruned"
+            for lnid in leech_nids:
+                assert "leech" in {t.casefold() for t in notes[lnid].tags}
+            if stats.prune and stats.prune.status == "unconfirmed":
+                m.digest = stats.prune.to_dict()["plan_digest"]
+    finally:
+        m.teardown()
+
+
+@settings(max_examples=80, deadline=None)
+@given(
+    n_cards=st.integers(min_value=1, max_value=6),
+    lose_mask=st.lists(st.booleans(), min_size=6, max_size=6),
+    adopt_lookup_fails=st.booleans(),
+)
+def test_hypothesis_lost_create_reply_crash_recovery_never_duplicates(
+    n_cards, lose_mask, adopt_lookup_fails
+):
+    """Lost `create_notes` replies (`OutcomeUnknown`) never produce duplicate notes on retry."""
+    store = FakeNoteStore()
+    lost_aids = {tag(i) for i in range(n_cards) if lose_mask[i]}
+    store.lose = lambda note: any(t in lost_aids for t in note.tags)
+    if adopt_lookup_fails:
+        store.fail = lambda op, _key: (
+            RuntimeError("transient read drop") if op == "find_by_arete_ids" else None
+        )
+
+    def make_items(assigned_nids: dict[int, str]) -> list[WorkItem]:
+        items: list[WorkItem] = []
+        for i in range(n_cards):
+            aid = tag(i)
+            note = AnkiNote(
+                model="Basic",
+                deck="Lab",
+                fields={"Front": f"Q-{i}", "Back": f"A-{i}"},
+                tags=[aid],
+                source_file=Path("vault/c.md"),
+                source_index=i + 1,
+                nid=assigned_nids.get(i),
+                arete_id=aid,
+            )
+            items.append(WorkItem(note=note, source_file=note.source_file, source_index=i + 1))
+        return items
+
+    # Run 1: Anki commits notes, selected replies drop (`OutcomeUnknown`).
+    res1 = asyncio.run(NoteSync(store).sync_notes(make_items({})))
+    assigned = {i: r.new_nid for i, r in enumerate(res1) if r.ok and r.new_nid}
+
+    # Run 2: transient fault cleared; retry with whatever nids survived run 1.
+    store.lose = lambda _note: False
+    store.fail = lambda _op, _key: None
+    res2 = asyncio.run(NoteSync(store).sync_notes(make_items(assigned)))
+    assert all(r.ok and r.new_nid for r in res2)
+    assert len(store.notes) == n_cards
+    for i, r in enumerate(res2):
+        aid = tag(i)
+        matching = [nid for nid, n in store.notes.items() if aid in n.tags]
+        assert matching == [int(r.new_nid or "0")]
+
+    # Run 3: idempotent fixed point (zero creates/changes).
+    assigned2 = {i: r.new_nid for i, r in enumerate(res2) if r.new_nid}
+    writes_before = store.calls["create_notes"] + store.calls["apply_changes"]
+    res3 = asyncio.run(NoteSync(store).sync_notes(make_items(assigned2)))
+    assert all(r.ok and r.changed is False for r in res3)
+    assert store.calls["create_notes"] + store.calls["apply_changes"] == writes_before

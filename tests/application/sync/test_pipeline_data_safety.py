@@ -127,7 +127,6 @@ def sync(root: Path, anki: FakeAnki, cache: ContentCache, **overrides) -> None:
         "anki_media_dir": root / "media",
         "dry_run": False,
         "workers": 1,
-        "queue_size": 10,
         "prune": False,
         "force": True,
     }

@@ -97,10 +97,13 @@ export function fsrsRetrievability(
 	stability: number,
 	decay: number = DEFAULT_FSRS6_DECAY,
 ): number {
-	if (stability <= 0) return 0;
-	const d = decay > 0 ? decay : DEFAULT_FSRS6_DECAY;
+	if (!Number.isFinite(stability) || stability <= 0 || !Number.isFinite(daysElapsed)) return 0;
+	const t = Math.max(0, daysElapsed);
+	if (t === 0) return 1;
+	const d = Number.isFinite(decay) && decay > 0 ? decay : DEFAULT_FSRS6_DECAY;
 	const factor = Math.pow(0.9, -1 / d) - 1;
-	return Math.pow(1 + (factor * Math.max(0, daysElapsed)) / stability, -d);
+	const r = Math.pow(1 + (factor * t) / stability, -d);
+	return Number.isFinite(r) ? Math.min(1, Math.max(0, r)) : 0;
 }
 
 /**
@@ -112,10 +115,20 @@ export function fsrsIntervalForRetention(
 	retention: number,
 	decay: number = DEFAULT_FSRS6_DECAY,
 ): number {
-	if (stability <= 0 || retention <= 0 || retention >= 1) return 0;
-	const d = decay > 0 ? decay : DEFAULT_FSRS6_DECAY;
+	if (
+		!Number.isFinite(stability) ||
+		stability <= 0 ||
+		!Number.isFinite(retention) ||
+		retention <= 0 ||
+		retention >= 1
+	) {
+		return 0;
+	}
+	const d = Number.isFinite(decay) && decay > 0 ? decay : DEFAULT_FSRS6_DECAY;
 	const factor = Math.pow(0.9, -1 / d) - 1;
-	return (stability / factor) * (Math.pow(retention, -1 / d) - 1);
+	if (!Number.isFinite(factor) || factor <= 0) return 0;
+	const ivl = (stability / factor) * (Math.pow(retention, -1 / d) - 1);
+	return Number.isFinite(ivl) && ivl > 0 ? ivl : 0;
 }
 
 /**
@@ -163,11 +176,19 @@ export function shouldReplaceNoteFallback(
 	algorithm: 'fsrs' | 'sm2',
 ): boolean {
 	if (algorithm === 'fsrs') {
-		if (candidate.difficulty !== undefined) {
-			if (existing.difficulty === undefined) return true;
-			if (candidate.difficulty > existing.difficulty) return true;
+		const candDiff =
+			candidate.difficulty !== undefined && Number.isFinite(candidate.difficulty)
+				? candidate.difficulty
+				: undefined;
+		const existDiff =
+			existing.difficulty !== undefined && Number.isFinite(existing.difficulty)
+				? existing.difficulty
+				: undefined;
+		if (candDiff !== undefined) {
+			if (existDiff === undefined) return true;
+			if (candDiff > existDiff) return true;
 		}
-		return candidate.lapses > existing.lapses && candidate.difficulty === existing.difficulty;
+		return candidate.lapses > existing.lapses && candDiff === existDiff;
 	}
 	if (candidate.ease < existing.ease) return true;
 	return candidate.lapses > existing.lapses && candidate.ease === existing.ease;

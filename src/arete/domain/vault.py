@@ -89,8 +89,3 @@ class VaultSnapshot:
 
     files: tuple[ScannedFile, ...]
     unreadable: tuple[tuple[Path, str], ...]
-
-    @property
-    def is_complete(self) -> bool:
-        """True iff every directory and Arete file in the vault was read cleanly."""
-        return not self.unreadable

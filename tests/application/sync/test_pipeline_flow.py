@@ -54,7 +54,7 @@ def _pipeline_fakes() -> tuple[
 @pytest.mark.asyncio
 async def test_run_pipeline_success(tmp_path):
     vault, parser, bridge, cache, _note = _pipeline_fakes()
-    config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
+    config = AppConfig.model_construct(vault_root=tmp_path, workers=1, prune=False)
 
     stats = await run_pipeline(
         config=config,
@@ -76,7 +76,7 @@ async def test_run_pipeline_success(tmp_path):
 async def test_run_pipeline_no_files(tmp_path):
     _vault, parser, bridge, cache, _note = _pipeline_fakes()
     empty_vault = FakePipelineVault([])
-    config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
+    config = AppConfig.model_construct(vault_root=tmp_path, workers=1, prune=False)
 
     stats = await run_pipeline(
         config,
@@ -95,9 +95,7 @@ async def test_run_pipeline_no_files(tmp_path):
 async def test_run_pipeline_dry_run_never_writes(tmp_path):
     """--dry-run plans through a read-only NoteSync, mutates no cache, persists no nid."""
     vault, parser, bridge, cache, _note = _pipeline_fakes()
-    config = AppConfig.model_construct(
-        vault_root=tmp_path, queue_size=10, workers=1, prune=False, dry_run=True
-    )
+    config = AppConfig.model_construct(vault_root=tmp_path, workers=1, prune=False, dry_run=True)
 
     stats = await run_pipeline(
         config,
@@ -121,7 +119,7 @@ async def test_run_pipeline_refreshes_hot_cache_with_nid(tmp_path):
     """After a real sync the cached note carries the nid Anki assigned."""
     vault, parser, bridge, cache, note = _pipeline_fakes()
     note.content_hash = "abc123"
-    config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
+    config = AppConfig.model_construct(vault_root=tmp_path, workers=1, prune=False)
 
     await run_pipeline(
         config,
@@ -156,7 +154,7 @@ async def test_run_pipeline_partial_sync_failure(tmp_path):
             )
         ]
     )
-    config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
+    config = AppConfig.model_construct(vault_root=tmp_path, workers=1, prune=False)
 
     stats = await run_pipeline(
         config,

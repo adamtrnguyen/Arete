@@ -3,6 +3,7 @@
 This is a pure computation module with no I/O.
 """
 
+import math
 import time
 from dataclasses import dataclass, field
 
@@ -17,12 +18,17 @@ def _resolve_decay(card: CardStatsAggregate, deck_params: dict | None = None) ->
     """Resolve the FSRS forgetting-curve decay exponent `d` for a card.
 
     Precedence:
-    1. Per-card `card.fsrs.decay` (Anki 26 / FSRS-6), if positive.
-    2. Deck FSRS-6 parameter `weights[20]`, if `len(weights) >= 21` and positive.
+    1. Per-card `card.fsrs.decay` (Anki 26 / FSRS-6), if finite and positive.
+    2. Deck FSRS-6 parameter `weights[20]`, if `len(weights) >= 21`, finite and positive.
     3. FSRS-4.5 / FSRS-5 fixed decay `0.5`, if `len(weights) in (17, 19)`.
     4. FSRS-6 default decay `0.1542`.
     """
-    if card.fsrs and card.fsrs.decay is not None and card.fsrs.decay > 0:
+    if (
+        card.fsrs
+        and card.fsrs.decay is not None
+        and math.isfinite(card.fsrs.decay)
+        and card.fsrs.decay > 0
+    ):
         return float(card.fsrs.decay)
 
     weights = (deck_params or {}).get("weights") or []
@@ -30,6 +36,7 @@ def _resolve_decay(card: CardStatsAggregate, deck_params: dict | None = None) ->
         len(weights) >= 21
         and isinstance(weights[20], (int, float))
         and not isinstance(weights[20], bool)
+        and math.isfinite(weights[20])
         and weights[20] > 0
     ):
         return float(weights[20])
@@ -43,12 +50,18 @@ def _resolve_desired_retention(card: CardStatsAggregate, deck_params: dict | Non
     if (
         card.fsrs
         and card.fsrs.desired_retention is not None
+        and math.isfinite(card.fsrs.desired_retention)
         and 0.0 < card.fsrs.desired_retention < 1.0
     ):
         return float(card.fsrs.desired_retention)
 
     deck_dr = (deck_params or {}).get("desired_retention")
-    if isinstance(deck_dr, (int, float)) and not isinstance(deck_dr, bool) and 0.0 < deck_dr < 1.0:
+    if (
+        isinstance(deck_dr, (int, float))
+        and not isinstance(deck_dr, bool)
+        and math.isfinite(deck_dr)
+        and 0.0 < deck_dr < 1.0
+    ):
         return float(deck_dr)
     return DEFAULT_RETENTION
 
@@ -56,14 +69,29 @@ def _resolve_desired_retention(card: CardStatsAggregate, deck_params: dict | Non
 def _forgetting_curve(days_elapsed: float, stability: float, decay: float) -> float:
     """FSRS-6 power-law retrievability: `R(t, S) = (1 + factor * t / S)^(-d)`."""
     t = max(0.0, days_elapsed)
-    factor = 0.9 ** (-1.0 / decay) - 1.0
-    return (1.0 + factor * t / stability) ** (-decay)
+    if t == 0.0:
+        return 1.0
+    try:
+        factor = 0.9 ** (-1.0 / decay) - 1.0
+        result = (1.0 + factor * t / stability) ** (-decay)
+    except OverflowError:
+        return 0.0
+    if not math.isfinite(result):
+        return 0.0
+    return min(1.0, max(0.0, result))
 
 
 def _predicted_interval(stability: float, desired_retention: float, decay: float) -> float:
     """FSRS-6 inverse forgetting curve: interval (days) where `R(t, S) == desired_retention`."""
-    factor = 0.9 ** (-1.0 / decay) - 1.0
-    return (stability / factor) * (desired_retention ** (-1.0 / decay) - 1.0)
+    try:
+        factor = 0.9 ** (-1.0 / decay) - 1.0
+        if not math.isfinite(factor) or factor <= 0.0:
+            return 0.0
+        num = desired_retention ** (-1.0 / decay) - 1.0
+        result = (stability / factor) * num
+    except OverflowError:
+        return 0.0
+    return result if math.isfinite(result) and result > 0.0 else 0.0
 
 
 @dataclass
@@ -179,7 +207,7 @@ class MetricsCalculator:
         if not card.fsrs or not card.last_review:
             return None
 
-        if card.fsrs.stability <= 0:
+        if not math.isfinite(card.fsrs.stability) or card.fsrs.stability <= 0:
             return None
 
         now_epoch = int(time.time())
@@ -189,7 +217,7 @@ class MetricsCalculator:
 
     def _compute_lapse_rate(self, card: CardStatsAggregate) -> float | None:
         """Compute lapse rate as lapses / total reviews."""
-        if card.reps == 0:
+        if card.reps <= 0 or card.lapses < 0:
             return None
         return card.lapses / card.reps
 
@@ -205,24 +233,22 @@ class MetricsCalculator:
         recent = reviews[-10:]
 
         # Stability values when the reviews carry them.
-        stabilities = [r.stability for r in recent if r.stability is not None]
+        stabilities = [
+            r.stability for r in recent if r.stability is not None and math.isfinite(r.stability)
+        ]
 
         if len(stabilities) >= 2:
             mean = sum(stabilities) / len(stabilities)
-            variance = sum((s - mean) ** 2 for s in stabilities) / len(stabilities)
-            return variance
+            return sum((s - mean) ** 2 for s in stabilities) / len(stabilities)
 
         # Without stability history: the raw variance of the intervals. It is not
         # normalized, so it is on a different scale from the stability variance.
-        intervals = [r.interval for r in recent]
+        intervals = [r.interval for r in recent if math.isfinite(r.interval)]
         if len(intervals) < 2:
             return None
 
         mean = sum(intervals) / len(intervals)
-        if mean == 0:
-            return 0.0
-        variance = sum((i - mean) ** 2 for i in intervals) / len(intervals)
-        return variance
+        return sum((i - mean) ** 2 for i in intervals) / len(intervals)
 
     def _compute_schedule_adherence(
         self, card: CardStatsAggregate, deck_params: dict | None = None
@@ -235,7 +261,12 @@ class MetricsCalculator:
         1.0 means perfect adherence to FSRS scheduling.
         < 1.0 means early review. > 1.0 means late review.
         """
-        if not card.fsrs or card.fsrs.stability <= 0 or card.interval == 0:
+        if (
+            not card.fsrs
+            or not math.isfinite(card.fsrs.stability)
+            or card.fsrs.stability <= 0
+            or card.interval <= 0
+        ):
             return None
 
         decay = _resolve_decay(card, deck_params)
@@ -243,7 +274,8 @@ class MetricsCalculator:
         predicted = _predicted_interval(card.fsrs.stability, desired_retention, decay)
         if predicted <= 0:
             return None
-        return card.interval / predicted
+        ratio = card.interval / predicted
+        return ratio if math.isfinite(ratio) else None
 
     def _compute_days_overdue(self, card: CardStatsAggregate) -> int | None:
         """Compute days overdue (negative if not yet due)."""
@@ -311,7 +343,7 @@ class MetricsCalculator:
         reviews was `< 10%` of stability (producing `R > 0.98`). Never uses `now - last_review`,
         which would falsely flag every normal mature card right after an on-schedule review.
         """
-        if not card.fsrs or card.fsrs.stability < 90:
+        if not card.fsrs or not math.isfinite(card.fsrs.stability) or card.fsrs.stability < 90:
             return False
 
         reviews = card.reviews or []

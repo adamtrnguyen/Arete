@@ -51,14 +51,31 @@ Run `just verification` from the checkout. `just qa` runs all Z3 proofs, Hypothe
 - `allow_queue_card(deck_isolated, in_scope_deck, taken, max_cards)` enforces `(¬deck_isolated ∨ in_scope_deck) ∧ taken < max_cards`.
 - Both `AnkiDirectAdapter` and `AnkiConnectAdapter` scope `get_card_ids_for_arete_ids` with `deck:` when `--deck` is set without `--cross-deck`, and `create_queue_deck` caps Anki card IDs to `max_cards`.
 
+### 8. FSRS statistics math & Obsidian plugin domain (`metrics_calculator.py`, `obsidian-plugin/src/domain/`)
+
+- Z3 proves the overlearning gate (`stability >= 90`, non-empty reviews, non-negative gap), 4-tier decay resolution precedence (`card.fsrs.decay` > `weights[20]` > FSRS-5 `0.5` > `0.1542`), ratio bounds (`press_fatigue ∈ [0, 1]`, `lapse_rate >= 0`), and `cardState` severity monotonicity (worsening judged metrics never improves state; modal-only metrics never alter `cardState.state`).
+- Hypothesis fuzzes `_forgetting_curve`, `_predicted_interval`, and `MetricsCalculator.enrich` for exact inverse identity (`R(predicted_interval(S, r, d), S, d) == r`), anchor values (`R(0, S) = 1`, `R(S, S) = 0.9`), monotonicity, overflow/NaN resilience, and non-negative variance.
+- Deterministic property-based tests in [domain.properties.test.ts](../obsidian-plugin/tests/domain/domain.properties.test.ts) verify lossless `splitFrontmatter` reconstruction, FSRS inverse/monotonicity laws, `cardState` monotonicity, `shouldReplaceNoteFallback` strict weak ordering, `statsCache` serialize/normalize idempotence, math-safe `renderCloze`, and `parseSyncReport` / `pendingPrune` contracts.
+
+### 9. Bundled AnkiConnect HTTP add-on (`arete_ankiconnect/web.py`, `util.py`, `__init__.py`)
+
+- Z3 proves CORS/origin dispatch isolation, API-key authentication policy (`_apiKeyMatches`), bounded SSRF redirect + streaming byte-cap enforcement, and HTTP framing rejection of duplicate `Content-Length`, `Transfer-Encoding`, negative lengths, and oversized headers/bodies.
+- Hypothesis fuzzes raw HTTP framing prefixes and smuggling headers (`WebClient.parseRequest`), CRLF header sanitization, JSON request validation (`_validate_request`), arbitrary IPv4/IPv6/mapped-IPv4 SSRF addresses (`_isPublicIp`, `validateDownloadUrl`), and `.apkg`/`.colpkg` path validation (`validatePackagePath`).
+
+### 10. External Anki mutations and crash recovery (`test_machine.py`)
+
+- Randomized external-actor traces mutate real SQLite Anki collections between syncs and prunes (adding manual notes into prune-targeted decks, adding `leech` tags, moving notes, editing fields, deleting claimed notes) across both `direct` and `addon`.
+- Hypothesis fuzzes lost `create_notes` replies (`OutcomeUnknown`) with optional transient `find_by_arete_ids` outages, verifying zero duplicate notes on retry and idempotent convergence.
+
 ## Verification layers and limits
 
 | Layer | File | What it checks |
 |---|---|---|
-| SMT proofs (Z3) | [test_proofs.py](../tests/verification/test_proofs.py) | 12 theorem suites with direct Python truth-table & AST lifting, satisfiable-assumption checks, and negative controls |
-| Pure planner fuzzing (Hypothesis) | [test_planner_properties.py](../tests/verification/test_planner_properties.py) | High-volume randomized tests directly on `plan_sync` (single & multi-batch), `plan_prune_pure`, `tag_change`, and vault schema parity |
-| Pure boundary fuzzing (Hypothesis) | [test_id_properties.py](../tests/application/sync/test_id_properties.py), [test_media.py](../tests/application/utils/test_media.py), [test_graph_properties.py](../tests/application/queue/test_graph_properties.py) | Line-preserving YAML ID writeback, media containment & collision idempotence, and cyclic dependency queue builders |
-| Real-adapter conformance (Hypothesis) | [test_machine.py](../tests/verification/test_machine.py) | Stateful `SyncMachine` and randomized `direct`-vs-`addon` differential equivalence over disposable SQLite/Anki collections |
+| SMT proofs (Z3) | [test_proofs.py](../tests/verification/test_proofs.py), [test_fsrs_verification.py](../tests/verification/test_fsrs_verification.py), [test_addon_verification.py](../tests/verification/test_addon_verification.py) | 20 theorem suites with direct Python truth-table & AST lifting, satisfiable-assumption checks, and negative controls |
+| Pure planner & domain fuzzing (Hypothesis) | [test_planner_properties.py](../tests/verification/test_planner_properties.py), [test_fsrs_verification.py](../tests/verification/test_fsrs_verification.py), [test_addon_verification.py](../tests/verification/test_addon_verification.py) | High-volume randomized tests on `plan_sync` (single & multi-batch), `plan_prune_pure`, `tag_change`, vault schema parity, FSRS math, and add-on HTTP/CORS/SSRF |
+| Pure boundary fuzzing (Hypothesis) | [test_id_properties.py](../tests/application/sync/test_id_properties.py), [test_media.py](../tests/application/utils/test_media.py), [test_graph_properties.py](../tests/application/queue/test_graph_properties.py) | Line-preserving YAML ID writeback, media traversal/collision idempotence, and cyclic dependency queue builders |
+| TypeScript domain fuzzing (Jest) | [domain.properties.test.ts](../obsidian-plugin/tests/domain/domain.properties.test.ts) | Deterministic property suites over `frontmatter.ts`, `stats.ts`, `cloze.ts`, and `syncReport.ts` |
+| Real-adapter conformance (Hypothesis) | [test_machine.py](../tests/verification/test_machine.py) | Stateful `SyncMachine`, `direct`-vs-`addon` differential equivalence, external Anki mutation safety, and `OutcomeUnknown` crash-recovery fuzzing |
 | End-to-end invariant regressions | [test_invariants_e2e.py](../tests/verification/test_invariants_e2e.py) | All 20 audit failure reproductions across `direct` and `addon` |
 
-Outside the formal proofs: Anki profile switches between cross-process `--confirm-plan` calls, external writers mutating Anki directly mid-sync, YAML parser fidelity, and Anki's internal Rust scheduler. Keep boundary, crash-window, and adapter-contract tests alongside `tests/verification/`.
+Outside the formal proofs: Anki's compiled Rust scheduler internals, OS/hardware crashes mid-SQLite commit, Windows-only `msvcrt` file locking on non-Windows hosts, and concurrent profile switches between cross-process `--confirm-plan` calls. Keep boundary, crash-window, and adapter-contract tests alongside `tests/verification/`.

@@ -14,8 +14,6 @@ from arete.domain.reconciliation import allow_media_copy
 
 # Image and wikilink patterns
 _MD_IMG_DEST = r'<[^>\r\n]+>(?:\s+(?:"[^"]*"|\'[^\']*\'))?|(?:[^()\\\r\n]|\\.|\([^()\r\n]*\))+'
-WIKILINK_IMG_RE = re.compile(r"!\[\[([^\]]+)\]\]")  # ![[path|...]]
-MARKDOWN_IMG_RE = re.compile(rf"!\[[^\]]*\]\(({_MD_IMG_DEST})\)")  # ![](path)
 _COMBINED_IMG_RE = re.compile(rf"!\[\[([^\]]+)\]\]|!\[[^\]]*\]\(({_MD_IMG_DEST})\)")
 WIKILINK_RE = re.compile(r"(?<!!)\[\[([^\]]+)\]\]")  # [[Target]] or [[Target|display]]
 _MD_IMG_TITLE_RE = re.compile(r'^(.*?)\s+("[^"]*"|\'[^\']*\')$')

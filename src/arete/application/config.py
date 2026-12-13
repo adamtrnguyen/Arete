@@ -124,7 +124,6 @@ class AppConfig(BaseSettings):
 
     # Performance
     workers: int = Field(default_factory=lambda: max(1, cpu_count() // 2))
-    queue_size: int = 4096
     verbose: int = 1
 
     @classmethod
