@@ -202,6 +202,63 @@ async def test_inv1_an_edited_card_in_the_queue_stays_queued_with_its_home_deck(
     assert [(c.deck, c.home_deck) for c in note.cards] == [("Arete::Queue", HOME)]
 
 
+@pytest.mark.asyncio
+@on(*REAL)
+async def test_inv1_cloze_expansion_and_deck_move_files_new_card(world: World):
+    """Expanding a Cloze note while moving its deck files the newly generated card too."""
+    world.md.write_text(
+        f"""---
+arete: true
+deck: {HOME}
+model: Cloze
+tags:
+- inv
+cards:
+- id: {ID}
+  Text: "{{{{c1::alpha}}}}"
+---
+""",
+        encoding="utf-8",
+    )
+    await world.sync()
+    nid = world.nid()
+    assert [c.home_deck for c in world.backend.note(nid).cards] == [HOME]
+
+    def expand_and_move(meta: dict[str, Any], card: dict[str, Any]) -> None:
+        meta["deck"] = "Inv::Moved"
+        card["Text"] = "{{c1::alpha}} and {{c2::beta}}"
+
+    edit_card(world.md, expand_and_move)
+    stats, _ = await world.sync()
+
+    assert stats.total_errors == 0
+    cards = world.backend.note(nid).cards
+    assert len(cards) == 2
+    assert [c.home_deck for c in cards] == ["Inv::Moved", "Inv::Moved"]
+
+
+@pytest.mark.asyncio
+@on(*REAL)
+async def test_inv1_retype_to_multi_template_and_deck_move_files_new_card(world: World):
+    """Retyping Basic -> Basic (and reversed card) alongside a deck move files both cards."""
+    await world.sync()
+    nid = world.nid()
+    assert [c.home_deck for c in world.backend.note(nid).cards] == [HOME]
+
+    def retype_and_move(meta: dict[str, Any], _card: dict[str, Any]) -> None:
+        meta["deck"] = "Inv::Moved"
+        meta["model"] = "Basic (and reversed card)"
+
+    edit_card(world.md, retype_and_move)
+    stats, _ = await world.sync()
+
+    assert stats.total_errors == 0
+    note = world.backend.note(nid)
+    assert note.model == "Basic (and reversed card)"
+    assert len(note.cards) == 2
+    assert [c.home_deck for c in note.cards] == ["Inv::Moved", "Inv::Moved"]
+
+
 # ---------------------------------------------------------------------------
 # Invariant 2: the Arete id is the identity, whichever backend runs.
 # ---------------------------------------------------------------------------

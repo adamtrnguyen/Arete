@@ -587,6 +587,32 @@ def test_set_home_deck_rejects_filtered_deck_and_validates_cids(host: AddonHost)
     assert refreshes == []
 
 
+def test_set_home_deck_notes_files_all_current_cards_of_note(host: AddonHost):
+    _ok(host, "createDeck", deck="Home")
+    _ok(host, "createDeck", deck="Target")
+    nid = _ok(
+        host,
+        "addNote",
+        note={"deckName": "Home", "modelName": "Cloze", "fields": {"Text": "{{c1::a}}"}},
+    )
+    [cid1] = _ok(host, "notesInfo", notes=[nid])[0]["cards"]
+    _ok(
+        host,
+        "updateNoteFields",
+        note={"id": nid, "fields": {"Text": "{{c1::a}} and {{c2::b}}"}},
+    )
+    cids = _ok(host, "notesInfo", notes=[nid])[0]["cards"]
+    assert len(cids) == 2
+
+    # Passing stale cards=[cid1] alongside notes=[nid] files the newly created card too.
+    _ok(host, "setHomeDeck", cards=[cid1], deck="Target", notes=[nid])
+    homes = _ok(host, "getHomeDecks", cards=cids)
+    assert [h["homeDeck"] for h in homes] == ["Target", "Target"]
+
+    # Rejects invalid note IDs in notes parameter.
+    assert _call(host, "setHomeDeck", cards=[], deck="Target", notes=["bad"])["error"] is not None
+
+
 def test_get_model_info_returns_canonical_name(host: AddonHost):
     info = _ok(host, "getModelInfo", models=["basic", "CLOZE", "NoSuchModel"])
     assert info["basic"]["name"] == "Basic"

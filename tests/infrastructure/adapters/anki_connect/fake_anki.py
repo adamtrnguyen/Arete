@@ -295,10 +295,14 @@ class FakeAnki:
                 )
         return out
 
-    def _a_setHomeDeck(self, cards, deck):
+    def _a_setHomeDeck(self, cards=None, deck=None, notes=None):
         if deck not in self.decks:
             raise Exception(f"deck was not found: {deck}")
-        for cid in cards:
+        all_cids = list(cards or [])
+        for nid in notes or []:
+            if nid in self.notes:
+                all_cids.extend(self.notes[nid]["cards"])
+        for cid in dict.fromkeys(all_cids):
             if cid in self.card_home:
                 self.card_home[cid] = deck
             else:

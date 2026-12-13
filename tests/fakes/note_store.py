@@ -274,7 +274,17 @@ class FakeNoteStore(NoteStorePort, NoteStoreSession):
         if change.remove_tags:
             steps.append(("remove_tags", lambda: self._remove_tags(note, change.remove_tags)))
         if change.home_deck:
-            steps.append(("home_deck", lambda: self._file(*change.home_deck)))  # type: ignore[misc]
+            cids, deck = change.home_deck
+
+            def _file_note() -> None:
+                target_cids = (
+                    tuple(dict.fromkeys((*cids, *note.cards)))
+                    if (change.retype or change.fields)
+                    else cids
+                )
+                self._file(target_cids, deck)
+
+            steps.append(("home_deck", _file_note))
         for step, run in steps:
             if error := self._failure(step, change.nid):
                 return error

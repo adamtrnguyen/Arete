@@ -216,7 +216,11 @@ class DirectNoteSession(NoteStoreSession):
             note.tags = [t for t in note.tags if t.casefold() not in gone]
             self.col.update_note(note)
         if change.home_deck:
-            self._file(*change.home_deck)
+            cids, deck = change.home_deck
+            if change.retype or change.fields:
+                current = tuple(int(c) for c in self.col.card_ids_of_note(nid))
+                cids = tuple(dict.fromkeys((*cids, *current)))
+            self._file(cids, deck)
 
     def _retype(self, nid: int, model: str, mapping: tuple[int, ...]) -> None:
         old = self.col.get_note(cast(Any, nid)).note_type()

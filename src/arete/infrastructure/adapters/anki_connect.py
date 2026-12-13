@@ -26,8 +26,11 @@ _WRITES_PER_REQUEST = 50
 
 
 def _outdated(action: str, error: object) -> AddonOutdated | None:
-    """The error to stop the sync with, when the add-on answered that it lacks the action."""
-    if isinstance(error, Exception) and "unsupported action" in str(error):
+    """The error to stop the sync with, when the add-on lacks the action or a newer parameter."""
+    if not isinstance(error, Exception):
+        return None
+    msg = str(error)
+    if "unsupported action" in msg or "unexpected keyword argument" in msg:
         return AddonOutdated(
             f"The Anki add-on lacks the '{action}' action the sync needs. Update the "
             "arete_ankiconnect add-on and restart Anki."
@@ -328,7 +331,10 @@ def _steps_of(change: NoteChange) -> list[tuple[str, dict]]:
         steps.append(("removeTags", {"notes": [nid], "tags": " ".join(change.remove_tags)}))
     if change.home_deck:
         cids, deck = change.home_deck
-        steps.append(("setHomeDeck", {"cards": list(cids), "deck": deck}))
+        params: dict[str, Any] = {"cards": list(cids), "deck": deck}
+        if change.retype or change.fields:
+            params["notes"] = [nid]
+        steps.append(("setHomeDeck", params))
     return steps
 
 
