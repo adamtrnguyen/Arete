@@ -47,7 +47,10 @@ async def test_pipeline_producer_error(config):
 async def test_pipeline_consumer_error(config):
     logger = MagicMock()
     vault = MagicMock()
+    vault.unreadable = []
     parser = MagicMock()
+    parser.declared_id.return_value = None
+    parser.extract_raw_nid.return_value = None
     bridge = AsyncMock()
     cache = MagicMock()
 
@@ -64,7 +67,7 @@ async def test_pipeline_consumer_error(config):
         content_hash="h1",
     )
     # parse_file returns (notes, skipped, inventory)
-    parser.parse_file.return_value = ([note], [], [note])
+    parser.parse_file.return_value = ([note], [], [{"nid": None, "deck": "Default"}])
 
     # Bridge raises Exception
     bridge.sync_notes.side_effect = Exception("Bridge Boom")
@@ -79,8 +82,9 @@ async def test_pipeline_consumer_error(config):
         note_sync_factory=note_sync_factory_for(bridge),
     )
 
+    bridge.sync_notes.assert_awaited_once()
     assert stats.total_errors >= 1
-    logger.error.assert_called()
+    assert any("Bridge Boom" in str(call) for call in logger.error.call_args_list)
 
 
 @pytest.mark.asyncio

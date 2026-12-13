@@ -252,6 +252,9 @@ class FakeNoteStore(NoteStorePort, NoteStoreSession):
             extra = set(new.fields) - set(info.fields)
             if extra:
                 raise ContractViolation(f"fields the type {new.model} lacks: {sorted(extra)}")
+            if info.fields and not new.fields.get(info.fields[0], "").strip():
+                out.append(ValueError("cannot create note because it is empty"))
+                continue
             nid = self.add(new.model, new.deck, new.fields, new.tags)
             out.append(OutcomeUnknown("reply lost") if self.lose(new) else nid)
         return out

@@ -182,6 +182,8 @@ class DirectNoteSession(NoteStoreSession):
         note = self.col.new_note(notetype)
         for name, value in new.fields.items():
             note[name] = value
+        if note.fields_check() == 1:
+            raise ValueError("cannot create note because it is empty")
         note.tags = list(new.tags)
         self.col.add_note(note, did)
         if not note.card_ids():

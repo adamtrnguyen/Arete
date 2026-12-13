@@ -65,6 +65,7 @@ SCHEDULING_COLUMNS = (
 # `make_anki_base` adds. No `_obsidian_source`: the sync adds it.
 STOCK_MODELS = {
     "Basic": ["Front", "Back"],
+    "Basic (and reversed card)": ["Front", "Back"],
     "Cloze": ["Text", "Back Extra"],
     "Basic with Extra": ["Front", "Back", "Back Extra"],
 }
@@ -99,6 +100,7 @@ class FakeAnkiPlus(FakeAnki):
     def __init__(self):
         """Start as a fresh collection does: the stock note types, no `_obsidian_source`."""
         super().__init__({name: list(fields) for name, fields in STOCK_MODELS.items()})
+        self.templates["Basic (and reversed card)"] = 2
 
     def _a_modelFieldAdd(self, modelName, fieldName):
         super()._a_modelFieldAdd(modelName, fieldName)
@@ -107,8 +109,13 @@ class FakeAnkiPlus(FakeAnki):
                 note["fields"].setdefault(fieldName, "")
 
     def _a_addNote(self, note):
+        if note["modelName"] not in self.models:
+            raise Exception(f"model was not found: {note['modelName']}")
         if note["deckName"] not in self.decks:
             raise Exception("deck was not found: {}".format(note["deckName"]))
+        first = self.models[note["modelName"]][0]
+        if not note["fields"].get(first, "").strip():
+            raise Exception("cannot create note because it is empty")
         ords: list[int] | None = None
         if note["modelName"] in self.cloze_models:
             text = note["fields"].get("Text", "")
@@ -116,7 +123,12 @@ class FakeAnkiPlus(FakeAnki):
             if not ords:
                 ords = [0]
         return self.add(
-            note["fields"], note["deckName"], note["modelName"], note["tags"], ords=ords
+            note["fields"],
+            note["deckName"],
+            note["modelName"],
+            note["tags"],
+            n_cards=self.templates.get(note["modelName"], 1),
+            ords=ords,
         )
 
     def _a_changeNoteType(self, notes, modelName, newFields):

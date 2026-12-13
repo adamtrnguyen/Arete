@@ -260,6 +260,28 @@ async def test_a_duplicate_first_field_is_created_all_the_same(sut: StoreUnderTe
 
 
 @pytest.mark.asyncio
+async def test_create_notes_refuses_empty_first_field_even_when_second_template_renders(
+    sut: StoreUnderTest,
+):
+    """All stores refuse an empty first field even on Basic (and reversed card) where Back renders."""
+    async with sut.store.session() as s:
+        await s.create_decks(["C::Empty"])
+        [result] = await s.create_notes(
+            [
+                NewNote(
+                    "Basic (and reversed card)",
+                    "C::Empty",
+                    {"Front": "", "Back": "Non-empty back"},
+                    (ID,),
+                )
+            ]
+        )
+
+    assert isinstance(result, Exception)
+    assert "empty" in str(result).lower()
+
+
+@pytest.mark.asyncio
 async def test_apply_changes_sets_every_facet(sut: StoreUnderTest):
     nid = sut.seed("Basic", "C::Old", {"Front": "old", "Back": "old"}, [ID, "stale"])
     held = await _read(sut, nid)
