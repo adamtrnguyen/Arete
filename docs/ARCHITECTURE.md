@@ -38,9 +38,9 @@ src/arete/
 │   ├── sync/                     
 │   │   ├── converter.py           Markdown to Anki HTML conversion logic
 │   │   ├── id_writeback.py        Write card ids into a note's frontmatter as line edits; every other byte stays
-│   │   ├── note_sync.py           Bring Anki's notes to what the vault says: the one copy of the sync decision logic
+│   │   ├── note_sync.py           Imperative sync shell over `NoteStorePort`, delegating all decisions to `domain.planner`
 │   │   ├── parser.py              MarkdownParser
-│   │   ├── pipeline.py            vault_claims, vault_models, true_source_lines...
+│   │   ├── pipeline.py            Sync pipeline: snapshot -> assign IDs -> parse once -> batched sync -> writeback -> prune
 │   │   ├── prune.py               Prune: delete the Anki notes and decks Arete made that the vault no longer claims
 │   │   ├── vault_service.py       card_needs_id_write, VaultService
 │   ├── utils/                    
@@ -81,7 +81,9 @@ src/arete/
 │   ├── models.py                  deck_parents, AnkiNote, WorkItem...
 │   ├── note_types.py              Field mapping for changing a note's type in place
 │   ├── ownership.py               Which Anki notes Arete owns
+│   ├── planner.py                 Pure sync and prune planners: zero I/O, zero async, zero logging
 │   ├── reconciliation.py          Pure decisions shared by sync and the verification harness
+│   ├── vault.py                   Single source of truth for vault frontmatter classification, card schema, and snapshots
 │
 ├── __main__.py
 ```
@@ -90,9 +92,9 @@ src/arete/
 |---|---|---|---|
 | `interface` | 9 | 1700 | application, composition |
 | `composition` | 2 | 426 | application, infrastructure, domain |
-| `application` | 20 | 7390 | domain (ports only) |
+| `application` | 20 | 6677 | domain (ports only) |
 | `infrastructure` | 11 | 2478 | domain |
-| `domain` | 10 | 994 | nothing in arete |
+| `domain` | 12 | 2084 | nothing in arete |
 
 The import rules in the last column are enforced by `just layers`
 (import-linter), not by convention.

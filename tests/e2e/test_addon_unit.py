@@ -1228,7 +1228,7 @@ def test_retrieve_media_file_strips_illegal_chars_blocks_symlinks_and_glob_brack
         host.col.media.dir = orig_dir  # type: ignore[method-assign]
 
 
-def test_util_download_closes_http_client(tmp_path: Path):
+def test_util_download_closes_http_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "config.json").write_text("{}", encoding="utf-8")
     util_mod, _ = _load_util_module(tmp_path, lambda _name: {})
     closed: list[bool] = []
@@ -1249,14 +1249,18 @@ def test_util_download_closes_http_client(tmp_path: Path):
             return b"payload"
 
     util_mod.anki.sync.AnkiRequestsClient = FakeClient  # type: ignore[attr-defined]
-    util_mod.socket.getaddrinfo = lambda _host, _port, **_kw: [  # type: ignore[attr-defined]
-        (0, 0, 0, "", ("93.184.216.34", 443))
-    ]
+    monkeypatch.setattr(
+        util_mod.socket,
+        "getaddrinfo",
+        lambda _host, _port, **_kw: [(0, 0, 0, "", ("93.184.216.34", 443))],
+    )
     assert util_mod.download("https://example.test/a.png") == b"payload"
     assert closed == [True]
 
 
-def test_util_download_blocks_ssrf_redirects_and_oversized_payloads(tmp_path: Path):
+def test_util_download_blocks_ssrf_redirects_and_oversized_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     (tmp_path / "config.json").write_text("{}", encoding="utf-8")
     util_mod, _ = _load_util_module(tmp_path, lambda _name: {})
 
@@ -1274,9 +1278,13 @@ def test_util_download_blocks_ssrf_redirects_and_oversized_payloads(tmp_path: Pa
             util_mod.download(bad_url)
 
     # Hostname resolving to a private IP is rejected.
-    util_mod.socket.getaddrinfo = lambda host, _port, **_kw: [  # type: ignore[attr-defined]
-        (0, 0, 0, "", ("127.0.0.1" if host == "rebind.test" else "93.184.216.34", 443))
-    ]
+    monkeypatch.setattr(
+        util_mod.socket,
+        "getaddrinfo",
+        lambda host, _port, **_kw: [
+            (0, 0, 0, "", ("127.0.0.1" if host == "rebind.test" else "93.184.216.34", 443))
+        ],
+    )
     with pytest.raises(Exception, match="non-public"):
         util_mod.download("https://rebind.test/secret.png")
 

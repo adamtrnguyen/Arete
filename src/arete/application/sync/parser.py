@@ -12,10 +12,11 @@ from arete.application.utils.media import (
     transform_wikilinks_to_uri,
 )
 from arete.application.utils.text import card_content_hash
-from arete.domain.constants import ARETE_CARD_KEYS, RENDER_VERSION
+from arete.domain.constants import RENDER_VERSION
 from arete.domain.interfaces import ContentCache
 from arete.domain.models import AnkiNote
 from arete.domain.reconciliation import allow_cached_render
+from arete.domain.vault import extract_card_fields
 
 
 class MarkdownParser:
@@ -184,33 +185,10 @@ class MarkdownParser:
     def _extract_card_fields(
         self, card: dict[str, Any], model: str, md_path: Path, idx: int
     ) -> dict[str, str] | None:
-        """Extract and validate Anki fields for a card, or return None if invalid."""
-        mlow = model.lower()
-        if mlow == "basic":
-            fields = {
-                "Front": sanitize(card.get("Front")),
-                "Back": sanitize(card.get("Back")),
-            }
-            if not fields["Front"] or not fields["Back"]:
-                self.logger.warning(f"[skip] {md_path} card#{idx}: Basic requires Front & Back")
-                return None
-            return fields
-        if mlow == "cloze":
-            fields = {
-                "Text": sanitize(card.get("Text")),
-                "Back Extra": sanitize(card.get("Back Extra")),
-            }
-            if not fields["Text"]:
-                self.logger.warning(f"[skip] {md_path} card#{idx}: Cloze requires Text")
-                return None
-            return fields
-        # Arete's own keys are not Anki fields. Sent as fields they would enter the
-        # hash, and a card would re-sync whenever its line moved.
-        fields = {k: sanitize(v) for k, v in card.items() if k not in ARETE_CARD_KEYS}
-        if not fields:
-            self.logger.warning(
-                f"[skip] {md_path} card#{idx}: custom model '{model}' has no fields"
-            )
+        """Extract and validate Anki fields for a card via the shared domain schema."""
+        fields, reason = extract_card_fields(card, model)
+        if fields is None:
+            self.logger.warning(f"[skip] {md_path} card#{idx}: {reason}")
             return None
         return fields
 

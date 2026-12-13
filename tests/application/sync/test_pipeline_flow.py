@@ -161,32 +161,6 @@ async def test_run_pipeline_refreshes_hot_cache_with_nid(mock_components, tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_run_pipeline_consumer_error(mock_components, tmp_path):
-    logger, vault, parser, bridge, cache = mock_components
-
-    # Simulate bridge failure
-    bridge.sync_notes.side_effect = Exception("Bridge Crash")
-
-    config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
-
-    stats = await run_pipeline(
-        config,
-        logger,
-        vault,
-        parser,
-        bridge,
-        cache,
-        note_sync_factory=note_sync_factory_for(bridge),
-    )
-
-    # A raised exception goes to the consumer's error path: it is logged, and no update is
-    # recorded, so nothing counts as generated.
-
-    assert stats.total_generated == 0
-    assert logger.error.called
-
-
-@pytest.mark.asyncio
 async def test_run_pipeline_partial_sync_failure(mock_components, tmp_path):
     logger, vault, parser, bridge, cache = mock_components
 

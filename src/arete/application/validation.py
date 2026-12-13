@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from arete.application.utils.common import sanitize
-from arete.domain.constants import ARETE_CARD_KEYS, PRIMARY_FIELD_NAMES
+from arete.domain.constants import PRIMARY_FIELD_NAMES
+from arete.domain.vault import extract_card_fields
 
 # ---------------------------------------------------------------------------
 # Result type
@@ -157,40 +158,16 @@ def _check_card_consistency(
 
 def _check_model_fields(
     card: dict[str, Any],
-    keys: set[str],
     i: int,
     line: int,
     model: str,
     result: ValidationResult,
 ) -> None:
-    """Mirror `MarkdownParser._extract_card_fields` so skipped cards fail validation too."""
-    mlow = model.lower()
-    if mlow == "basic":
-        if not sanitize(card.get("Front")) or not sanitize(card.get("Back")):
-            result.ok = False
-            result.errors.append(
-                {
-                    "line": line,
-                    "message": f"Card #{i + 1}: Basic card requires non-empty 'Front' and 'Back'.",
-                }
-            )
-    elif mlow == "cloze":
-        if not sanitize(card.get("Text")):
-            result.ok = False
-            result.errors.append(
-                {
-                    "line": line,
-                    "message": f"Card #{i + 1}: Cloze card requires non-empty 'Text'.",
-                }
-            )
-    elif not (keys - ARETE_CARD_KEYS):
+    """Validate card fields using the shared domain extractor used by `MarkdownParser`."""
+    fields, reason = extract_card_fields(card, model)
+    if fields is None and reason is not None:
         result.ok = False
-        result.errors.append(
-            {
-                "line": line,
-                "message": f"Card #{i + 1}: custom model '{model}' has no content fields.",
-            }
-        )
+        result.errors.append({"line": line, "message": f"Card #{i + 1}: {reason}"})
 
 
 def _check_single_card(
@@ -223,7 +200,7 @@ def _check_single_card(
         return
 
     model = sanitize(card.get("model") or file_model) or file_model
-    _check_model_fields(card, keys, i, line, model, result)
+    _check_model_fields(card, i, line, model, result)
 
 
 def _validate_cards_list(meta: dict, result: ValidationResult) -> None:
@@ -301,6 +278,16 @@ def _check_duplicate_ids(cards: list, result: ValidationResult) -> None:
 # ---------------------------------------------------------------------------
 
 
+def validate_meta(meta: dict[str, Any]) -> ValidationResult:
+    """Validate an already-parsed frontmatter dict without touching the filesystem."""
+    result = ValidationResult()
+    _check_arete_flags(meta, result)
+    _validate_cards_list(meta, result)
+    result.stats["deck"] = meta.get("deck")
+    result.stats["model"] = meta.get("model")
+    return result
+
+
 def validate_arete_file(path: Path) -> ValidationResult:
     """Validate a single file for arete compatibility.
 
@@ -342,10 +329,7 @@ def validate_arete_file(path: Path) -> ValidationResult:
         result.ok = False
         result.errors.append({"line": 1, "message": str(e)})
     else:
-        _check_arete_flags(meta, result)
-        _validate_cards_list(meta, result)
-        result.stats["deck"] = meta.get("deck")
-        result.stats["model"] = meta.get("model")
+        return validate_meta(meta)
 
     return result
 

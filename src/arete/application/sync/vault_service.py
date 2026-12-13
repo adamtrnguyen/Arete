@@ -23,6 +23,7 @@ from arete.application.utils.text import (
 from arete.domain.interfaces import ContentCache
 from arete.domain.models import UpdateItem
 from arete.domain.reconciliation import allow_cache_commit
+from arete.domain.vault import ScannedFile, VaultSnapshot, classify_frontmatter
 
 # _quick_check_file reasons for an Arete file whose cards (and nids) could not be read.
 UNREADABLE_REASONS = ("stat_error", "read_error", "no_or_bad_yaml", "invalid_cards")
@@ -85,19 +86,14 @@ class VaultService:
         self._parsed[md_path] = (text, copy.deepcopy(meta), body)
         return meta, body
 
-    def scan_for_compatible_files(self) -> Iterable[tuple[Path, dict[str, Any], bool]]:
-        """Iterate over all markdown files in the vault, check them for validity.
-
-        A file counts when its frontmatter has `arete: true` and a non-empty `cards` list.
-        Return: (path, meta, is_fresh)
-                 is_fresh=True means we just parsed it (cache was cold/dirty).
-                 is_fresh=False means we loaded meta from stat-cache (cache was warm).
-        """
+    def snapshot(self) -> VaultSnapshot:
+        """Scan the vault once and return an immutable `VaultSnapshot` of files and failures."""
         self.unreadable = []
         self._not_arete = []
         self._parsed = {}
         self._snapshots = {}
         self._warm_stats = {}
+        files: list[ScannedFile] = []
 
         def failed_directory(exc: OSError) -> None:
             self.unreadable.append((Path(exc.filename or self.root), f"scan_error:{exc}"))
@@ -109,10 +105,27 @@ class VaultService:
             if ok and meta:
                 cards_count = len(meta.get("cards", []))
                 self.logger.debug(f"[vault] Accepted {p.name} cards={cards_count} fresh={is_fresh}")
-                yield p, meta, is_fresh
+                mtime_ns, size = self._warm_stats.get(p, (0, 0))
+                files.append(
+                    ScannedFile(
+                        path=p,
+                        meta=meta,
+                        is_fresh=is_fresh,
+                        text=self._snapshots.get(p),
+                        mtime_ns=mtime_ns,
+                        size=size,
+                    )
+                )
             else:
                 self.logger.debug(f"[vault] Skipped {p.name}: {reason}")
         self._remember_not_arete()
+        return VaultSnapshot(tuple(files), tuple(self.unreadable))
+
+    def scan_for_compatible_files(self) -> Iterable[tuple[Path, dict[str, Any], bool]]:
+        """Iterate over compatible files from one `VaultSnapshot` scan."""
+        snap = self.snapshot()
+        for entry in snap.files:
+            yield entry.path, entry.meta, entry.is_fresh
 
     def _remember_not_arete(self) -> None:
         """Store this scan's plain notes in the stat cache, in one transaction."""
@@ -154,10 +167,8 @@ class VaultService:
             cached_meta = self.cache.get_file_meta_by_stat(md_file, mtime, size)
             if cached_meta == NOT_ARETE_META:
                 return (False, 0, "not_arete_file", None, False)
-            if cached_meta and cached_meta.get("arete") is True:
+            if cached_meta and classify_frontmatter(cached_meta) == "valid":
                 cards = cached_meta.get("cards", [])
-                if not isinstance(cards, list) or any(not isinstance(c, dict) for c in cards):
-                    return None  # Re-read malformed entries cached by an older scanner.
                 self._warm_stats[md_file] = (mtime_ns, size)
                 return (True, len(cards), None, cached_meta, False)
         except Exception as e:
@@ -202,18 +213,18 @@ class VaultService:
             return (False, 0, reason, None, True)
 
         meta, _body = self.parse(md_file, text)
-        if "__yaml_error__" in meta:
+        status = classify_frontmatter(meta)
+        if status == "invalid_yaml":
             return (False, 0, "no_or_bad_yaml", None, True)
-        if not meta or meta.get("arete") is not True:
+        if status == "plain":
             self._not_arete.append((md_file, mtime, size))
             return (False, 0, "not_arete_file", None, True)
-
-        cards = meta.get("cards", [])
-        if not isinstance(cards, list) or any(not isinstance(c, dict) for c in cards):
+        if status == "invalid_cards":
             return (False, 0, "invalid_cards", None, True)
-        if not cards:
+        if status == "empty_cards":
             return (False, 0, "no_cards", None, True)
 
+        cards = meta["cards"]
         # Deckless `arete: true` notes fall back consistently to `default_deck` in MarkdownParser
         # across normal, `--force`, and warm-cache runs.
         # An Arete file enters the stat cache in record_synced, after its cards reached

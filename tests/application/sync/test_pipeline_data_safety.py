@@ -329,13 +329,18 @@ async def test_cross_batch_duplicate_front_pre_reserved_by_existing_nid(tmp_path
     meta_new, _ = parse_frontmatter(new_md.read_text())
     meta_existing, _ = parse_frontmatter(existing_md.read_text())
     compatible = [(new_md, meta_new, True), (existing_md, meta_existing, True)]
-    claims = vault_claims(compatible, parser)
-
     notes_new, _, _ = parser.parse_file(new_md, meta_new, cache)
-    ns = NoteSync(store, claims=claims)
+    notes_existing, _, _ = parser.parse_file(existing_md, meta_existing, cache)
     from arete.domain.models import WorkItem
 
-    [res] = await ns.sync_notes([WorkItem(note=notes_new[0], source_file=new_md, source_index=1)])
+    parsed = [
+        WorkItem(note=notes_new[0], source_file=new_md, source_index=1),
+        WorkItem(note=notes_existing[0], source_file=existing_md, source_index=1),
+    ]
+    claims = vault_claims(compatible, parser, parsed_items=parsed)
+    ns = NoteSync(store, claims=claims)
+
+    [res] = await ns.sync_notes([parsed[0]])
     assert not res.ok
     assert "duplicate first field" in (res.error or "")
     assert "b_existing.md #1" in (res.error or "")
@@ -375,29 +380,27 @@ async def test_vault_claims_matches_wikilink_fronts_and_null_models(tmp_path):
     compatible = [(new_md, meta_new, True), (existing_md, meta_existing, True)]
 
     assert vault_models(compatible) == {"Basic"}
-    claims = vault_claims(compatible, parser)
     notes_new, _, _ = parser.parse_file(new_md, meta_new, cache)
+    notes_existing, _, _ = parser.parse_file(existing_md, meta_existing, cache)
     assert notes_new[0].model == "Basic"
+    parsed = [
+        WorkItem(note=notes_new[0], source_file=new_md, source_index=1),
+        WorkItem(note=notes_existing[0], source_file=existing_md, source_index=1),
+    ]
+    claims = vault_claims(compatible, parser, parsed_items=parsed)
 
     ns = NoteSync(store, claims=claims)
-    [res] = await ns.sync_notes([WorkItem(note=notes_new[0], source_file=new_md, source_index=1)])
+    [res] = await ns.sync_notes([parsed[0]])
     assert not res.ok
     assert "duplicate first field" in (res.error or "")
     assert "b_existing.md #1" in (res.error or "")
 
 
-def test_vault_claims_uses_content_cache_on_warm_files_and_skips_duplicate_nids(
-    tmp_path, monkeypatch
-):
-    """Warm files read rendered first fields from cache without re-rendering Markdown.
-
-    Same-file copied NIDs are excluded from nid_fronts and lowercase front keys match.
-    """
-    import json
-
-    from arete.application.sync import pipeline
+def test_vault_claims_reads_parsed_notes_without_rerendering_and_skips_duplicate_nids(tmp_path):
+    """Single-pass parsing supplies rendered fronts to `vault_claims`; duplicate NIDs are dropped."""
     from arete.application.sync.pipeline import vault_claims
     from arete.application.utils.text import parse_frontmatter
+    from arete.domain.models import WorkItem
 
     md = tmp_path / "warm.md"
     md.write_text(
@@ -407,28 +410,22 @@ def test_vault_claims_uses_content_cache_on_warm_files_and_skips_duplicate_nids(
     dup_md = tmp_path / "dup.md"
     dup_md.write_text(
         f"---\narete: true\ndeck: Math\nmodel: Basic\ncards:\n"
-        f"  - id: {ID_A2}\n    front: Same Q\n    Back: A1\n    anki:\n      nid: 200\n"
-        f"  - id: arete_01J000000000000000000000A3\n    front: Same Q\n    Back: A2\n    anki:\n      nid: 200\n---\n"
+        f"  - id: {ID_A2}\n    Front: Same Q\n    Back: A1\n    anki:\n      nid: 200\n"
+        f"  - id: arete_01J000000000000000000000A3\n    Front: Same Q\n    Back: A2\n    anki:\n      nid: 200\n---\n"
     )
     parser = MarkdownParser(tmp_path, tmp_path / "media", ignore_cache=False, logger=LOG)
     cache = ContentCache(tmp_path / "c.db")
     meta_warm, _ = parse_frontmatter(md.read_text())
-    [note], _, _ = parser.parse_file(md, meta_warm, cache, is_fresh=True)
-    cache.set_notes([(md, 1, note.content_hash, json.dumps(note.to_dict()))])
-
-    renders = 0
-    orig = pipeline.markdown_to_anki_html
-
-    def counting(txt: str) -> str:
-        nonlocal renders
-        renders += 1
-        return orig(txt)
-
-    monkeypatch.setattr(pipeline, "markdown_to_anki_html", counting)
-
     meta_dup, _ = parse_frontmatter(dup_md.read_text())
-    claims = vault_claims([(md, meta_warm, False), (dup_md, meta_dup, True)], parser, cache=cache)
+    notes_warm, _, _ = parser.parse_file(md, meta_warm, cache, is_fresh=True)
+    notes_dup, _, _ = parser.parse_file(dup_md, meta_dup, cache, is_fresh=True)
+    parsed = [
+        *(WorkItem(note=n, source_file=md, source_index=n.source_index) for n in notes_warm),
+        *(WorkItem(note=n, source_file=dup_md, source_index=n.source_index) for n in notes_dup),
+    ]
+    claims = vault_claims(
+        [(md, meta_warm, False), (dup_md, meta_dup, True)], parser, parsed_items=parsed
+    )
 
-    assert renders == 0  # warm card came from cache; dup-nid cards skipped nid_fronts
     assert any(entries[0][1] == 100 for entries in claims.nid_fronts.values())
     assert not any(e[1] == 200 for entries in claims.nid_fronts.values() for e in entries)

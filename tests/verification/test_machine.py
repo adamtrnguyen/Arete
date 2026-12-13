@@ -280,3 +280,44 @@ def test_regression_trace(backend):
         m.confirm()  # retry
     finally:
         m.teardown()
+
+
+def _normalized_notes(db) -> list[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...]]]:
+    """Compare Anki state across backends ignoring assigned note/card ids and source path prefix."""
+    out = []
+    for n in db.notes():
+        fields = {k: v for k, v in n.fields.items() if k != "_obsidian_source"}
+        tags = tuple(sorted(n.tags))
+        decks = tuple(c.home_deck for c in n.cards)
+        out.append((n.model, fields, tags, decks))
+    return sorted(out, key=lambda item: (item[2], item[1].get("Front", ""), item[0]))
+
+
+@settings(max_examples=8, deadline=None)
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(["normal", "swap", "copy", "dupfront", "detach", "shape", "folder"]),
+            st.booleans(),
+            st.booleans(),
+            st.sampled_from([None, 0, 1, 2]),
+        ),
+        min_size=2,
+        max_size=6,
+    )
+)
+def test_randomized_direct_addon_equivalence(actions):
+    """Invariant 3: direct and addon produce identical Anki states for randomized fault traces."""
+    direct = SyncMachine("direct")
+    addon = SyncMachine("addon")
+    try:
+        for fault, confirm, dry, toggle_idx in actions:
+            if toggle_idx is not None:
+                direct.toggle(toggle_idx)
+                addon.toggle(toggle_idx)
+            direct.step(fault, confirm, dry)
+            addon.step(fault, confirm, dry)
+            assert _normalized_notes(direct.db) == _normalized_notes(addon.db)
+    finally:
+        direct.teardown()
+        addon.teardown()

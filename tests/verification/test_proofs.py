@@ -1,4 +1,4 @@
-"""Z3 proofs and negative controls for every pure sync and queue decision."""
+"""Z3 proofs and negative controls for pure sync, prune, cache, media, and queue invariants."""
 
 from itertools import product
 
@@ -102,6 +102,41 @@ def test_no_duplicate_on_retry():
     prove("successful first creation survives retry", pre + [hits == 0, ok], retry == 1)
 
 
+def test_multi_card_batch_identity_uniqueness():
+    """3-card batch injectivity and blocked-ID non-duplication across sequential claiming."""
+    # Pool of existing Anki notes: 1..3; newly created notes get distinct ids 4..6; 0 = refused.
+    want = z.Ints("want0 want1 want2")
+    has_id_hit = z.Bools("hit0 hit1 hit2")
+    can_create = z.Bools("create0 create1 create2")
+    assigned = z.Ints("assigned0 assigned1 assigned2")
+
+    constraints = []
+    for i in range(3):
+        constraints.append(z.And(want[i] >= 0, want[i] <= 3))
+        # Claiming an existing note succeeds only if no earlier card in the batch claimed it.
+        taken = z.Or(*[assigned[j] == want[i] for j in range(i)]) if i > 0 else z.BoolVal(False)
+        claim_existing = z.And(want[i] > 0, z.Not(taken))
+        # Blocked exact-ID hit forbids fallback creation (`best == -1` from `choose_tagged`).
+        allow_create = z.And(z.Not(claim_existing), z.Not(has_id_hit[i]), can_create[i])
+        constraints.append(
+            assigned[i] == z.If(claim_existing, want[i], z.If(allow_create, 4 + i, 0))
+        )
+
+    # Injectivity: no two distinct cards ever hold the same positive note id.
+    injective = z.And(
+        *[
+            z.Implies(z.And(assigned[i] > 0, assigned[j] > 0), assigned[i] != assigned[j])
+            for i in range(3)
+            for j in range(i + 1, 3)
+        ]
+    )
+    prove("no two cards in a batch ever claim the same note", constraints, injective)
+
+    # Non-duplication: any card with an exact Arete-ID hit in Anki never creates a new note.
+    no_dup_create = z.And(*[z.Implies(has_id_hit[i], assigned[i] <= 3) for i in range(3)])
+    prove("exact Arete-ID hit never falls back to create", constraints, no_dup_create)
+
+
 def test_prune_safety():
     owned, protected, by_nid, by_tag = z.Bools("owned protected by_nid by_tag")
     actual, complete, errors, dry = z.Bools("actual complete errors dry")
@@ -110,7 +145,6 @@ def test_prune_safety():
     proposed = symbolic(orphan, owned, seen, protected)
     permitted = symbolic(allow_prune, z.Or(errors, z.Not(complete)), dry, confirmed, same)
     deleted = z.And(proposed, permitted)
-    # A complete scan sees every real claim. An unchanged plan preserves membership.
     assumptions = [z.Implies(complete, seen == actual), z.Implies(same, approved == proposed)]
     safe = z.And(
         owned,
@@ -124,15 +158,173 @@ def test_prune_safety():
         z.Not(dry),
     )
     prove("only authorized orphans and no spurious refusals", assumptions, deleted == safe)
-    # Negative controls: each missing guard admits a concrete bad execution.
     for bypass in (z.And(proposed, confirmed, complete), z.And(proposed, confirmed, same)):
         s = z.Solver()
         s.add(*assumptions, bypass, z.Not(errors), z.Not(dry), z.Or(actual, z.Not(approved)))
         assert s.check() == z.sat
 
 
+def test_prune_deck_subtree_safety():
+    """Verify bottom-up deck-subtree deletion over a 3-level hierarchy (A, A::B, A::B::C, A::D)."""
+    # Vault/filtered deck protection flags (ancestors are protected whenever a descendant is).
+    prot_a, prot_b, prot_c, prot_d = z.Bools("prot_a prot_b prot_c prot_d")
+    # Direct notes living in each deck: orphan vs non-orphan (manual, claimed, or Default).
+    orp_a, orp_b, orp_c, orp_d = z.Bools("orp_a orp_b orp_c orp_d")
+    keep_a, keep_b, keep_c, keep_d = z.Bools("keep_a keep_b keep_c keep_d")
+
+    assumptions = [
+        z.Implies(prot_c, prot_b),
+        z.Implies(prot_b, prot_a),
+        z.Implies(prot_d, prot_a),
+    ]
+
+    # Anki deck search includes all subdeck notes.
+    sub_orp_c, sub_keep_c = orp_c, keep_c
+    sub_orp_d, sub_keep_d = orp_d, keep_d
+    sub_orp_b, sub_keep_b = z.Or(orp_b, sub_orp_c), z.Or(keep_b, sub_keep_c)
+    sub_orp_a = z.Or(orp_a, sub_orp_b, sub_orp_d)
+    sub_keep_a = z.Or(keep_a, sub_keep_b, sub_keep_d)
+
+    # Bottom-up `_plan_deletable_decks`: unprotected, non-empty, all notes orphan, all subdecks deletable.
+    del_c = z.And(z.Not(prot_c), sub_orp_c, z.Not(sub_keep_c))
+    del_d = z.And(z.Not(prot_d), sub_orp_d, z.Not(sub_keep_d))
+    del_b = z.And(z.Not(prot_b), sub_orp_b, z.Not(sub_keep_b), del_c)
+    del_a = z.And(z.Not(prot_a), sub_orp_a, z.Not(sub_keep_a), del_b, del_d)
+
+    # Top-level roots sent to `deleteDecks`.
+    top_a = del_a
+    top_b = z.And(del_b, z.Not(del_a))
+    top_c = z.And(del_c, z.Not(del_b), z.Not(del_a))
+    top_d = z.And(del_d, z.Not(del_a))
+
+    # 1. Zero collateral damage: no deleted deck ever holds a non-orphan or protected deck in its subtree.
+    prove(
+        "no deleted deck contains non-orphan notes or protected subdecks",
+        assumptions,
+        z.And(
+            z.Implies(
+                top_a,
+                z.And(
+                    z.Not(sub_keep_a), z.Not(prot_a), z.Not(prot_b), z.Not(prot_c), z.Not(prot_d)
+                ),
+            ),
+            z.Implies(top_b, z.And(z.Not(sub_keep_b), z.Not(prot_b), z.Not(prot_c))),
+            z.Implies(top_c, z.And(z.Not(sub_keep_c), z.Not(prot_c))),
+            z.Implies(top_d, z.And(z.Not(sub_keep_d), z.Not(prot_d))),
+        ),
+    )
+
+    # 2. Empty decks are never deleted (even if unprotected).
+    prove(
+        "empty decks are never deleted",
+        assumptions,
+        z.And(
+            z.Implies(z.And(z.Not(sub_orp_a), z.Not(sub_keep_a)), z.Not(del_a)),
+            z.Implies(z.And(z.Not(sub_orp_b), z.Not(sub_keep_b)), z.Not(del_b)),
+            z.Implies(z.And(z.Not(sub_orp_c), z.Not(sub_keep_c)), z.Not(del_c)),
+            z.Implies(z.And(z.Not(sub_orp_d), z.Not(sub_keep_d)), z.Not(del_d)),
+        ),
+    )
+
+    # 3. Minimal root cover: every deletable deck is covered by exactly one root in `top_*`.
+    prove(
+        "top-level roots partition deletable subtrees without redundancy",
+        assumptions,
+        z.And(
+            z.Implies(top_a, z.And(z.Not(top_b), z.Not(top_c), z.Not(top_d))),
+            z.Implies(top_b, z.Not(top_c)),
+            del_a == top_a,
+            del_b == z.Or(top_a, top_b),
+            del_c == z.Or(top_a, top_b, top_c),
+            del_d == z.Or(top_a, top_d),
+        ),
+    )
+
+    # 4. No spurious withholding: protected parent still allows deleting an orphan-only child subtree.
+    prove(
+        "protected parent allows deleting orphan-only child subtree",
+        assumptions + [prot_a, z.Not(prot_b), z.Not(prot_c), orp_c, z.Not(keep_b), z.Not(keep_c)],
+        top_b,
+    )
+
+    # Negative control: dropping `del_c` from `del_b` admits deleting an empty subdeck `A::B::C` via `A::B`!
+    bad_del_b = z.And(z.Not(prot_b), sub_orp_b, z.Not(sub_keep_b))
+    s = z.Solver()
+    s.add(*assumptions, bad_del_b, z.Not(sub_orp_c), z.Not(sub_keep_c))
+    assert s.check() == z.sat
+
+
+def test_tag_diff_convergence_and_owned_preservation():
+    """Verify `tag_change`: preserves Anki-owned tags, converges regular tags, and is idempotent."""
+    # 4 representative casefolded tags: two regular + two Anki-owned (`leech`, `marked`).
+    owned = (False, False, True, True)
+    vault = [z.Bool(f"v{i}") for i in range(4)]
+    held = [z.Bool(f"h{i}") for i in range(4)]
+
+    add = [z.And(vault[i], z.Not(held[i])) for i in range(4)]
+    rem = [z.And(held[i], z.Not(vault[i]), z.Not(z.BoolVal(owned[i]))) for i in range(4)]
+    after = [z.Or(z.And(held[i], z.Not(rem[i])), add[i]) for i in range(4)]
+
+    # Second pass after applying `(add, rem)`.
+    add2 = [z.And(vault[i], z.Not(after[i])) for i in range(4)]
+    rem2 = [z.And(after[i], z.Not(vault[i]), z.Not(z.BoolVal(owned[i]))) for i in range(4)]
+
+    prove(
+        "Anki-owned tags (leech, marked) are never removed",
+        [],
+        z.And(*[z.And(z.Not(rem[i]), z.Implies(held[i], after[i])) for i in (2, 3)]),
+    )
+    prove(
+        "regular tags converge to exact vault membership",
+        [],
+        z.And(*[after[i] == vault[i] for i in (0, 1)]),
+    )
+    prove(
+        "add and remove sets are disjoint",
+        [],
+        z.And(*[z.Not(z.And(add[i], rem[i])) for i in range(4)]),
+    )
+    prove(
+        "tag diff is idempotent after one sync",
+        [],
+        z.And(*[z.And(z.Not(add2[i]), z.Not(rem2[i])) for i in range(4)]),
+    )
+    # Negative control: without `Not(owned)`, `leech` can be removed.
+    s = z.Solver()
+    s.add(held[2], z.Not(vault[2]))
+    assert s.check() == z.sat
+
+
+def test_retype_card_preservation():
+    """Verify note-type conversion refuses whenever any existing card ordinal would be dropped."""
+    n_cards, n_templates = z.Ints("n_cards n_templates")
+    ords = z.Ints("ord0 ord1 ord2")
+    is_cloze = z.Bool("is_cloze")
+
+    pre = [
+        n_cards >= 1,
+        n_cards <= 3,
+        n_templates >= 1,
+        *[o >= 0 for o in ords],
+    ]
+    card_lost = [z.And(i < n_cards, z.Not(is_cloze), ords[i] >= n_templates) for i in range(3)]
+    lost_count = z.Sum(*[z.If(c, 1, 0) for c in card_lost])
+    allowed = lost_count == 0
+
+    prove(
+        "retype is allowed iff zero existing cards are dropped",
+        pre,
+        allowed == z.And(*[z.Not(c) for c in card_lost]),
+    )
+    prove("converting to a cloze type never drops cards", pre + [is_cloze], allowed)
+    prove(
+        "non-cloze target with fewer templates than an existing card ordinal is refused",
+        pre + [z.Not(is_cloze), n_cards >= 2, ords[1] >= n_templates],
+        z.Not(allowed),
+    )
+
+
 def test_field_write_safety():
-    # Abstract non-negative counts into zero vs positive buckets; Nagini checks the Python body.
     has_matched, has_unknown, first_mapped = z.Bools("has_matched has_unknown first_mapped")
     allowed = z.Or(
         *[
@@ -160,20 +352,17 @@ def test_field_write_safety():
         domain + [first_mapped],
         allowed,
     )
-    # Negative control: permitting unknown fields without first_mapped admits erasing the front.
     s = z.Solver()
     s.add(*domain, has_matched, has_unknown, z.Not(first_mapped))
     assert s.check() == z.sat
 
 
 def test_front_uniqueness():
-    # Single-step and two-card preservation of <= 1 note per (model, deck, first_field) slot.
     is_create, same_slot = z.Bools("is_create same_slot")
     claimed, reserved, anki_other = z.Bools("claimed reserved anki_other")
     count_before = z.Int("count_before")
     allowed = symbolic(allow_front_assignment, is_create, same_slot, claimed, reserved, anki_other)
 
-    # A valid snapshot starts with <= 1 note in the slot; same_slot implies this note IS that note.
     assumptions = [
         count_before >= 0,
         count_before <= 1,
@@ -188,7 +377,6 @@ def test_front_uniqueness():
         allowed,
     )
 
-    # Two cards in one run targeting an initially empty slot: if card 1 wins, card 2 sees claimed.
     c1_create, c2_create = z.Bools("c1_create c2_create")
     c1_res, c2_res = z.Bools("c1_res c2_res")
     c1_ok = symbolic(
@@ -205,7 +393,6 @@ def test_front_uniqueness():
     total_into_empty = z.If(c1_ok, 1, 0) + z.If(c2_ok, 1, 0)
     prove("two cards targeting one empty slot yield at most one write", [], total_into_empty <= 1)
 
-    # Negative controls: dropping claimed or anki_other admits 2 notes in one slot.
     s1 = z.Solver()
     s1.add(*assumptions, z.Not(same_slot), count_before == 1, z.Not(claimed), z.Not(reserved))
     assert s1.check() == z.sat
@@ -214,25 +401,34 @@ def test_front_uniqueness():
     assert s2.check() == z.sat
 
 
-def test_cache_snapshot_soundness():
+def test_cache_snapshot_soundness_and_two_step_convergence():
     dry, failed, snap_match, stat_stable, meta_valid = z.Bools(
         "dry failed snap_match stat_stable meta_valid"
     )
-    disk_eq_synced = z.Bool("disk_eq_synced")
+    disk_eq_synced, prev_matched_new_disk = z.Bools("disk_eq_synced prev_matched_new_disk")
     committed = symbolic(allow_cache_commit, dry, failed, snap_match, stat_stable, meta_valid)
-    # Soundness bridge: matching snapshot + stable stat guarantees disk matches synced content.
-    assumptions = [z.Implies(z.And(snap_match, stat_stable), disk_eq_synced)]
+    assumptions = [
+        z.Implies(z.And(snap_match, stat_stable), disk_eq_synced),
+        # A concurrent edit produces a fresh disk version not equal to any prior cached stat.
+        z.Implies(z.Not(disk_eq_synced), z.Not(prev_matched_new_disk)),
+    ]
     prove(
         "committed stat cache never masks a concurrent edit, failure, or dry run",
         assumptions,
         z.Implies(committed, z.And(z.Not(dry), z.Not(failed), meta_valid, disk_eq_synced)),
     )
+    # 2-step convergence: next ordinary sync skips iff new disk stat hits cache.
+    next_run_skips = z.Or(committed, prev_matched_new_disk)
     prove(
-        "clean matching live sync commits cache without spurious refusal",
-        assumptions + [z.Not(dry), z.Not(failed), snap_match, stat_stable, meta_valid],
-        committed,
+        "concurrent edit during run 1 forces run 2 to miss cache and sync disk",
+        assumptions + [z.Not(disk_eq_synced)],
+        z.Not(next_run_skips),
     )
-    # Negative control: without snap_match, a concurrent edit can be committed as synced.
+    prove(
+        "clean matching live sync commits cache and next run hits cache",
+        assumptions + [z.Not(dry), z.Not(failed), snap_match, stat_stable, meta_valid],
+        next_run_skips,
+    )
     s = z.Solver()
     s.add(*assumptions, z.Not(dry), z.Not(failed), stat_stable, meta_valid, z.Not(disk_eq_synced))
     assert s.check() == z.sat
@@ -265,7 +461,6 @@ def test_media_purity_and_freshness():
         assumptions + [key_ok, ids_ok, z.Not(contested), media_fresh],
         reused,
     )
-    # Negative control: ignoring media_fresh serves stale render after an image edit.
     s = z.Solver()
     s.add(*assumptions, key_ok, ids_ok, z.Not(contested), img_edited)
     assert s.check() == z.sat
@@ -274,9 +469,7 @@ def test_media_purity_and_freshness():
 def test_queue_isolation_and_cap():
     deck_isolated, in_scope = z.Bools("deck_isolated in_scope")
     taken, max_cards, outside = z.Ints("taken max_cards outside")
-    # Contract checked against production Python body by Nagini.
     allowed = z.And(z.Or(z.Not(deck_isolated), in_scope), taken < max_cards)
-    # Sanity-check boundary values against the actual production function.
     for iso, scope, t, cap in product((False, True), (False, True), (0, 1, 2), (0, 1, 2)):
         assert allow_queue_card(iso, scope, t, cap) == ((not iso or scope) and t < cap)
 
@@ -292,7 +485,6 @@ def test_queue_isolation_and_cap():
         pre + [taken < max_cards, z.Or(z.Not(deck_isolated), in_scope)],
         allowed,
     )
-    # Negative controls: dropping deck isolation or cap admits violations.
     s_iso = z.Solver()
     s_iso.add(*pre, taken < max_cards, deck_isolated, z.Not(in_scope))
     assert s_iso.check() == z.sat

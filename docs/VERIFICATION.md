@@ -1,103 +1,64 @@
 # Sync and queue verification specification
 
-This branch verifies nine pure safety decisions in [reconciliation.py](../src/arete/domain/reconciliation.py) across sync reconciliation, prune authorization, field mapping, duplicate-front uniqueness, cache snapshot commits, media purity/freshness, and queue isolation.
+Arete's sync and prune decisions follow a **functional core, imperative shell** layout inside the domain layer:
 
-Run `just verification` from the checkout. `just qa` runs Nagini as a separate check and discovers all Z3 proofs, Hypothesis state machines, and end-to-end invariant regressions in `tests/verification/`. The isolated Nagini invocation fetches its own Python, Java runtime, and solver dependencies with `uv` on first use.
+- [vault.py](../src/arete/domain/vault.py) — single frontmatter classifier (`classify_frontmatter`), card field extractor (`extract_card_fields`), and immutable `VaultSnapshot` shared by `validation.py`, `vault_service.py`, `parser.py`, and `pipeline.py`.
+- [reconciliation.py](../src/arete/domain/reconciliation.py) — nine pure leaf safety predicates checked statically by Nagini ([nagini_check.py](../verification/nagini_check.py)).
+- [planner.py](../src/arete/domain/planner.py) — pure, zero-I/O sync and prune planners (`plan_sync`, `plan_prune_pure`, `compute_note_change`, `tag_change`) called by the thin I/O shells in `note_sync.py` and `prune.py`.
 
-## 1. Exact-tag reconciliation (`choose_tagged`)
+Run `just verification` from the checkout. `just qa` runs Nagini as a separate check and discovers all Z3 proofs, Hypothesis planner fuzzers, adapter state machines, and end-to-end invariant regressions in `tests/verification/`.
 
-Let \(S=(V,N,T,R,P,c,e,d,A)\) be one snapshot:
+## Verified properties
 
-- \(V\) is the set of vault entries, each with a canonical Arete ID, an optional Anki note ID, and a first-field key.
-- \(N\) is the finite set of positive note IDs in scope. \(T(n)\) is the set of valid case-folded Arete ID tags on note \(n\). A note is managed iff \(T(n)\ne\varnothing\).
-- \(R(v)\) contains notes reserved by another entry or already taken in the run. \(P\) contains notes with a card in the protected `Default` subtree.
-- \(c,e,d\) mean a complete whole-vault scan, any error, and dry run. \(A\) is either absent or a previously approved target set.
+### 1. Identity resolution and batch injectivity (`choose_tagged`, `plan_sync`)
 
-For an entry \(v\) still unresolved after the note-ID lookup, define \(H=\{n\in N:id(v)\in T(n)\}\), \(F=H\setminus R(v)\), and \(M\) as the set with a matching first field.
+- For an entry unresolved after note-ID lookup, let \(H=\{n\in N:id(v)\in T(n)\}\), \(F=H\setminus R(v)\), and \(M\) be the subset with matching first field.
+  - \(H=\varnothing\): continue to content resolution; creation is possible only if content also fails to match.
+  - \(H\ne\varnothing,\ F=\varnothing\): record conflict (`-1`); forbid content fallback and creation.
+  - Otherwise: adopt \(\min(F\cap M)\) if available, else \(\min(F)\).
+- Z3 proves the prefix fold invariant, order independence, retry non-duplication (\(h\le 1\Rightarrow h'\le 1\)), and 3-card batch injectivity (no two cards in a batch ever claim the same Anki note).
+- Foreign Arete-owned notes (carrying an Arete ID not declared by any vault card) are never adopted or overwritten.
 
-| Condition | Transition |
-|---|---|
-| \(H=\varnothing\) | Continue to content resolution. Creation is possible only after that also fails to match. |
-| \(H\ne\varnothing,\ F=\varnothing\) | Record conflict. Forbid fallback and creation for this entry. |
-| Otherwise | Adopt \(\min(F\cap M)\) if available, else \(\min(F)\). |
+### 2. Prune authorization and deck-subtree safety (`orphan`, `allow_prune`, `plan_prune_pure`)
 
-`choose_tagged` folds candidates into a signed integer (`0` = empty prefix, `-1` = nonempty prefix with no free note, `> 0` = selected NID). Ranking by `(unequal first field, NID)` yields the same minimum in any order. For a single canonical ID with \(h=|H|\), serialized execution with atomic tag publication preserves \(h\le 1\Rightarrow h'\le 1\) and \(h>0\Rightarrow h'=h\).
+- Note deletion requires: Arete-owned, unclaimed by NID or casefolded Arete ID, outside `Default::*`, complete whole-vault scan, zero run errors, not dry run, and explicit confirmation (or matching `--confirm-plan DIGEST`).
+- Bottom-up deck-subtree deletion (`_plan_deletable_decks`) deletes a deck only when it is unprotected (not `Default`, not a vault or filtered deck, and not an ancestor of one), non-empty, holds exclusively orphan notes, and every subdeck is deletable by the same rule. Top-level roots partition deletable subtrees without redundancy.
+- Z3 proves both pointwise note safety and full 3-level hierarchy subtree safety (`A`, `A::B`, `A::B::C`, `A::D`), including negative controls showing missing guards admit collateral deletion.
 
-## 2. Prune authorization (`orphan`, `allow_prune`)
+### 3. Field-mapping, tag convergence, and retype card preservation
 
-Let \(O=\{n:T(n)\ne\varnothing\}\). A note belongs to \(C\) if a vault entry claims its NID or any of its tags. Let \(Q=O\setminus(C\cup P)\). A preview proposes \(Q\) without deleting anything.
+- `allow_field_write(matched, unknown, first_mapped) ⇔ matched > 0 ∧ (unknown = 0 ∨ first_mapped)` prevents typoed custom-model fields from erasing existing Anki field values while preserving intentional omission clearing (Invariant 1).
+- `tag_change` is proved in Z3 and fuzzed in Hypothesis to preserve `ANKI_OWNED_TAGS` (`leech`, `marked`), converge regular tags to exact vault membership (case-insensitively), keep add/remove disjoint, and reach a fixed point in one sync.
+- Note-type conversion (`compute_note_change`) refuses whenever any existing card ordinal `ord >= target.n_templates` on a non-cloze target; Z3 proves zero cards are dropped.
 
-\[
-D=\begin{cases}
-Q & c\land\neg e\land\neg d\land A\ne\bot\land A=\text{targets}(S)\\
-\varnothing & \text{otherwise.}
-\end{cases}
-\qquad N'=N\setminus D
-\]
+### 4. Duplicate-first-field uniqueness (`allow_front_assignment`)
 
-The plugin binds consent across processes via `--confirm-plan DIGEST` over sorted `(nid, arete_id, deck)` tuples and sorted top-level deck names. Unreadable directories (`os.walk(..., onerror=...)`) and malformed `cards:` YAML mark the scan incomplete (\(c=\text{false}\)), refusing prune before planning.
+- `allow_front_assignment(is_create, same_slot, claimed, reserved, anki_other)` holds iff an existing note already occupies `(model, deck, first_field_key)`, or the slot is unclaimed in this run, unreserved by a higher-priority/staying vault card, and (for creates) unoccupied in Anki.
+- Editing two existing vault cards to identical fronts in one `(model, deck)` permits at most one update and refuses the duplicate.
 
-## 3. Field-mapping safety (`allow_field_write`)
+### 5. Cache snapshot soundness and 2-step convergence (`allow_cache_commit`)
 
-Let \(m\ge 0\) be the number of user-supplied fields matching the target note type (case-insensitively, excluding `_obsidian_source`), \(u\ge 0\) the number of unrecognized user fields, and \(f\) whether the note type's primary (first) field mapped.
+- `VaultService` binds each scanned file to its exact LF-normalized text snapshot (`_snapshots`) and warm stat (`_warm_stats`), committing to the stat cache only when `allow_cache_commit(dry_run, file_failed, snapshot_matches, stat_stable, meta_valid)` holds.
+- Z3 proves 2-step convergence: a concurrent edit during run 1 prevents cache commit and forces run 2 to miss the cache and sync the newer disk version.
 
-\[
-\text{allow\_field\_write}(m, u, f) \iff m > 0 \land (u = 0 \lor f)
-\]
+### 6. Media dry-run purity and attachment freshness (`allow_media_copy`, `allow_cached_render`)
 
-- A card with zero recognized user fields (such as misspelled custom-model keys `Frnot:` / `Bcack:`) is refused before clearing omitted fields, preserving existing Anki values.
-- Unknown keys accompanied by a missing primary field are refused, preventing accidental erasure of the primary field.
-- Intentionally omitted optional fields (`u = 0`, `m > 0`) remain permitted so Invariant 1 clears removed fields.
+- Dry runs resolve attachment target names read-only without creating directories or copying bytes.
+- Each rendered `AnkiNote` records its attachment dependencies `(src, dest, mtime_ns, size, md5)`. Any edit to a referenced image (or missing copy in Anki media) sets `media_fresh = False` and invalidates the cached render.
 
-## 4. Duplicate-first-field uniqueness (`allow_front_assignment`)
+### 7. Queue deck isolation and card cap (`allow_queue_card`)
 
-For any card targeting slot \(s=(\text{model}, \text{deck}, \text{first\_field\_key})\):
+- `allow_queue_card(deck_isolated, in_scope_deck, taken, max_cards)` enforces `(¬deck_isolated ∨ in_scope_deck) ∧ taken < max_cards`.
+- Both `AnkiDirectAdapter` and `AnkiConnectAdapter` scope `get_card_ids_for_arete_ids` with `deck:` when `--deck` is set without `--cross-deck`, and `create_queue_deck` caps Anki card IDs to `max_cards`.
 
-\[
-\text{allow\_front\_assignment}(\text{create}, \text{same}, \text{claimed}, \text{reserved}, \text{anki\_other}) \iff (\neg\text{create}\land\text{same}) \lor \neg(\text{claimed}\lor\text{reserved}\lor\text{anki\_other})
-\]
+## Verification layers and limits
 
-- An existing note that already occupies \(s\) keeps it and may update non-key fields without spurious refusal.
-- Any create or update moving into a new slot \(s\) requires \(s\) to be unclaimed in this run, unreserved by a higher-priority or staying vault card, and (for creates) unoccupied in Anki.
-- Within a vault, editing two existing cards to identical first fields in the same deck and note type permits at most one update and refuses the duplicate.
+| Layer | File | What it checks |
+|---|---|---|
+| Static contracts (Nagini / Viper) | [nagini_check.py](../verification/nagini_check.py) | AST-instrumented contracts on all 9 leaf predicates in `reconciliation.py` |
+| SMT proofs (Z3) | [test_proofs.py](../tests/verification/test_proofs.py) | 12 theorem suites with satisfiable-assumption checks and negative controls |
+| Pure planner fuzzing (Hypothesis) | [test_planner_properties.py](../tests/verification/test_planner_properties.py) | High-volume randomized tests directly on `plan_sync`, `plan_prune_pure`, `tag_change`, and vault schema parity (idempotence, convergence, injectivity, subtree safety) |
+| Real-adapter conformance (Hypothesis) | [test_machine.py](../tests/verification/test_machine.py) | Stateful `SyncMachine` and randomized `direct`-vs-`addon` differential equivalence over disposable SQLite/Anki collections |
+| End-to-end invariant regressions | [test_invariants_e2e.py](../tests/verification/test_invariants_e2e.py) | All 20 audit failure reproductions across `direct` and `addon` |
 
-## 5. Cache snapshot soundness (`allow_cache_commit`)
-
-Let \(\text{snap}\) hold iff the file's normalized on-disk text at commit time still equals the snapshot scanned (or written back by Arete) in this run, and \(\text{stable}\) hold iff `(st_mtime_ns, st_size)` did not change across the commit read.
-
-\[
-\text{allow\_cache\_commit}(d, \text{failed}, \text{snap}, \text{stable}, \text{valid}) \iff \neg d \land \neg\text{failed} \land \text{snap} \land \text{stable} \land \text{valid}
-\]
-
-Under \(\text{snap}\land\text{stable}\implies \text{disk}=\text{synced}\), a committed stat-cache entry never masks an edit made while the sync was in flight; the next ordinary sync misses the cache and converges.
-
-## 6. Media purity and attachment freshness (`allow_media_copy`, `allow_cached_render`)
-
-\[
-\text{allow\_media\_copy}(d, \text{exists}, \text{present}) \iff \neg d \land \text{exists} \land \neg\text{present}
-\]
-
-\[
-\text{allow\_cached\_render}(\text{key\_ok}, \text{ids\_ok}, \text{contested}, \text{media\_fresh}) \iff \text{key\_ok} \land \text{ids\_ok} \land \neg\text{contested} \land \text{media\_fresh}
-\]
-
-- Dry runs resolve attachment target names read-only without creating directories or copying bytes into Anki's media folder.
-- Every rendered card records its resolved attachment dependencies `(src, dest, mtime_ns, size, md5)`. Any edit to a referenced image (or removal of its copy from Anki media) sets `media_fresh = False`, invalidating the cached render on the next ordinary sync.
-
-## 7. Queue isolation and card cap (`allow_queue_card`)
-
-For each resolved Anki card ID with `taken >= 0` already selected and cap `max_cards >= 0`:
-
-\[
-\text{allow\_queue\_card}(\text{isolated}, \text{in\_scope}, \text{taken}, \text{max\_cards}) \iff (\neg\text{isolated} \lor \text{in\_scope}) \land \text{taken} < \text{max\_cards}
-\]
-
-When `--deck` is set without `--cross-deck`, both `AnkiDirectAdapter` and `AnkiConnectAdapter` scope card lookup to `deck:<scope> tag:<arete_id>`, and `create_queue_deck` enforces `taken < max_cards` over Anki card IDs so multi-card notes never leak sibling cards from outside decks or exceed the queue cap.
-
-## Evidence and limits
-
-- [Reference model](../tests/verification/model.py) implements independent set/list specifications for tag reconciliation, prune plans, field validation, and queue selection.
-- [Nagini harness](../verification/nagini_check.py) instruments a temporary AST copy of [reconciliation.py](../src/arete/domain/reconciliation.py) with contracts and verifies every production body against Viper/Z3.
-- [Z3 proofs](../tests/verification/test_proofs.py) prove all nine decision properties and include negative controls confirming that dropping any required guard admits a concrete counterexample.
-- [State machines](../tests/verification/test_machine.py) and [end-to-end invariant regressions](../tests/verification/test_invariants_e2e.py) check both real adapters (`direct` and `addon`) on disposable Anki collections across all 10 audit scenarios.
-- Outside the formal proofs: deck subtree deletion semantics, Anki profile switches between cross-process runs, external writers mutating Anki directly mid-sync, YAML parser fidelity, and Anki scheduler internals. Keep boundary and crash tests alongside the formal suite.
+Outside the formal proofs: Anki profile switches between cross-process `--confirm-plan` calls, external writers mutating Anki directly mid-sync, YAML parser fidelity, and Anki's internal Rust scheduler. Keep boundary, crash-window, and adapter-contract tests alongside `tests/verification/`.
