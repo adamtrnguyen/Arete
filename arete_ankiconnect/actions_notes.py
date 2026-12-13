@@ -221,7 +221,7 @@ class NoteActions:
                 ankiNote[name] = value
 
         self.addMediaFromNote(ankiNote, note)
-        self.collection().update_note(ankiNote, skip_undo_entry=True)
+        self.collection().update_note(ankiNote)
         self.scheduleRefresh()
 
     @util.api()
@@ -278,7 +278,10 @@ class NoteActions:
     def replaceTags(self, notes, tag_to_replace, replace_with_tag):
         self.window().progress.start()
         try:
+            updated = {}
             for nid in notes:
+                if nid in updated:
+                    continue
                 try:
                     note = self.getNote(nid)
                 except NotFoundError:
@@ -287,7 +290,9 @@ class NoteActions:
                 if note.has_tag(tag_to_replace):
                     note.remove_tag(tag_to_replace)
                     note.add_tag(replace_with_tag)
-                    self.collection().update_note(note, skip_undo_entry=True)
+                    updated[nid] = note
+            if updated:
+                self.collection().update_notes(list(updated.values()))
         finally:
             self.window().progress.finish()
         self.scheduleRefresh()
@@ -297,12 +302,15 @@ class NoteActions:
         self.window().progress.start()
         try:
             collection = self.collection()
+            updated = []
             for nid in collection.db.list("select id from notes"):
                 note = self.getNote(nid)
                 if note.has_tag(tag_to_replace):
                     note.remove_tag(tag_to_replace)
                     note.add_tag(replace_with_tag)
-                    collection.update_note(note, skip_undo_entry=True)
+                    updated.append(note)
+            if updated:
+                collection.update_notes(updated)
         finally:
             self.window().progress.finish()
         self.scheduleRefresh()

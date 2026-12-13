@@ -1212,6 +1212,55 @@ async def test_api_key_auth_enforced_and_empty_string_treated_as_unset(
     assert all(not isinstance(r, Exception) for r in results)
 
 
+def test_mutations_preserve_prior_undo_stack_and_merge_multi_step_ops(host: AddonHost):
+    (nid_a, cid_a), (nid_b, cid_b) = _seed(host, count=2, deck="Home")
+    _ok(host, "createDeck", deck="Target")
+
+    def assert_preserves_undo(label: str, fn):
+        host.col.add_custom_undo_entry(f"Prior {label}")
+        assert host.col.undo_status().undo == f"Prior {label}"
+        fn()
+        assert host.col.undo_status().undo, f"{label} wiped Anki undo history"
+        host.col.undo()
+        assert host.col.undo_status().undo == f"Prior {label}", (
+            f"undoing {label} did not return to prior user undo entry"
+        )
+
+    assert_preserves_undo(
+        "updateNoteFields",
+        lambda: _ok(host, "updateNoteFields", note={"id": nid_a, "fields": {"Front": "Edited Q"}}),
+    )
+    assert_preserves_undo(
+        "setEaseFactors",
+        lambda: _ok(host, "setEaseFactors", cards=[cid_a], easeFactors=[2600]),
+    )
+    assert_preserves_undo(
+        "setSpecificValueOfCard",
+        lambda: _ok(
+            host,
+            "setSpecificValueOfCard",
+            card=cid_a,
+            keys=["factor"],
+            newValues=[2700],
+        ),
+    )
+    assert_preserves_undo(
+        "relearnCards",
+        lambda: _ok(host, "relearnCards", cards=[cid_a]),
+    )
+    assert_preserves_undo(
+        "createFilteredDeck",
+        lambda: _ok(host, "createFilteredDeck", name="Arete::Queue", cids=[cid_a, cid_b]),
+    )
+
+    # Queue cid_a so setHomeDeck touches both queued (odid) and loose (did) cards atomically.
+    _ok(host, "createFilteredDeck", name="Arete::Queue", cids=[cid_a])
+    assert_preserves_undo(
+        "setHomeDeck",
+        lambda: _ok(host, "setHomeDeck", cards=[cid_a, cid_b], deck="Target"),
+    )
+
+
 def test_tier3_refresh_and_validation_hygiene(host: AddonHost):
     (nid_a, cid_a), _ = _seed(host, count=2)
     refreshes: list[bool] = []

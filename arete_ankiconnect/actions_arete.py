@@ -59,12 +59,12 @@ class AreteActions:
         if not pulled:
             return
         try:
-            col.update_cards(list(pulled.values()), skip_undo_entry=True)
+            col.update_cards(list(pulled.values()))
         except Exception as e:
             logger.warning("createFilteredDeck batch update_cards failed: %s", e)
             for card in pulled.values():
                 try:
-                    col.update_card(card, skip_undo_entry=True)
+                    col.update_card(card)
                 except Exception as item_err:
                     logger.warning(
                         "createFilteredDeck update_card(%s) failed: %s",
@@ -94,16 +94,20 @@ class AreteActions:
         """Create or rebuild a filtered deck with cards in the specified CID order."""
         self._validateCardIds(cids)
         col = self.collection()
-        did, deck = self._ensureFilteredDeck(col, name)
+        pos = col.add_custom_undo_entry("Build Filtered Deck")
+        try:
+            did, deck = self._ensureFilteredDeck(col, name)
 
-        unique_cids = list(dict.fromkeys(cids))
-        query = "cid:" + ",".join(str(cid) for cid in unique_cids)
-        deck["terms"] = [[query, len(unique_cids), 0]]  # [query, limit, order=oldest]
-        deck["resched"] = reschedule
-        col.decks.save(deck)
+            unique_cids = list(dict.fromkeys(cids))
+            query = "cid:" + ",".join(str(cid) for cid in unique_cids)
+            deck["terms"] = [[query, len(unique_cids), 0]]  # [query, limit, order=oldest]
+            deck["resched"] = reschedule
+            col.decks.save(deck)
 
-        col.sched.rebuild_filtered_deck(did)
-        self._applyFilteredDeckOrder(col, did, cids)
+            col.sched.rebuild_filtered_deck(did)
+            self._applyFilteredDeckOrder(col, did, cids)
+        finally:
+            col.merge_undo_entries(pos)
         self.scheduleRefresh()
         return did
 
@@ -170,11 +174,15 @@ class AreteActions:
 
         queued, loose = self._classifyHomeDeckCards(all_cards, did)
 
-        if queued:
-            col.update_cards(list(queued.values()), skip_undo_entry=True)
-        if loose:
-            col.set_deck(loose, int(did))
         if queued or loose:
+            pos = col.add_custom_undo_entry("Set Home Deck")
+            try:
+                if queued:
+                    col.update_cards(list(queued.values()))
+                if loose:
+                    col.set_deck(loose, int(did))
+            finally:
+                col.merge_undo_entries(pos)
             self.scheduleRefresh()
 
     @util.api()

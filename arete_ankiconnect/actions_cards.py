@@ -69,18 +69,22 @@ class CardActions:
         if len(easeFactors) != len(cards):
             raise Exception("easeFactors length must match cards length")
         couldSetEaseFactors = []
+        updated = {}
         for i, card in enumerate(cards):
-            try:
-                ankiCard = self.getCard(card)
-            except NotFoundError:
-                couldSetEaseFactors.append(False)
-                continue
+            ankiCard = updated.get(card)
+            if ankiCard is None:
+                try:
+                    ankiCard = self.getCard(card)
+                except NotFoundError:
+                    couldSetEaseFactors.append(False)
+                    continue
+                updated[ankiCard.id] = ankiCard
 
             couldSetEaseFactors.append(True)
             ankiCard.factor = easeFactors[i]
-            self.collection().update_card(ankiCard, skip_undo_entry=True)
 
-        if any(couldSetEaseFactors):
+        if updated:
+            self.collection().update_cards(list(updated.values()))
             self.scheduleRefresh()
         return couldSetEaseFactors
 
@@ -102,7 +106,7 @@ class CardActions:
             ankiCard = self.getCard(card)
             for i, key in enumerate(keys):
                 setattr(ankiCard, key, newValues[i])
-            self.collection().update_card(ankiCard, skip_undo_entry=True)
+            self.collection().update_card(ankiCard)
             self.scheduleRefresh()
             result.append(True)
         except Exception as e:
@@ -301,14 +305,21 @@ class CardActions:
         if not cards:
             return
         col = self.collection()
-        col.sched.remFromDyn(list(cards))
-        updated = []
+        updated = {}
         for cid in cards:
+            if cid in updated:
+                continue
             card = self.getCard(cid)
+            if card.odid:
+                card.did = card.odid
+                if card.odue > 0:
+                    card.due = card.odue
+                card.odue = 0
+                card.odid = 0
             card.type = 3
             card.queue = 1
-            updated.append(card)
-        col.update_cards(updated, skip_undo_entry=True)
+            updated[cid] = card
+        col.update_cards(list(updated.values()))
         self.scheduleRefresh()
 
     @util.api()
