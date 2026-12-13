@@ -1,5 +1,6 @@
 import { LocalGraphView } from '@/presentation/views/LocalGraphView';
 import { GlobalGraphView } from '@/presentation/views/GlobalGraphView';
+import { createSizedDomElement } from '../../helpers/domMock';
 
 beforeAll(() => {
 	jest.requireMock('obsidian').setTooltip = jest.fn();
@@ -144,5 +145,154 @@ describe('3D nodeLabel escapes HTML payloads', () => {
 		expect(out).not.toContain('<img');
 		expect(out).not.toContain('<svg');
 		expect(out).toContain('&lt;svg onload=1&gt;');
+	});
+});
+
+/** Hidden 3D canvases and backgrounded windows must pause the WebGL RAF loop. */
+describe('3D graph views pause WebGL animation when hidden', () => {
+	function stubResizeObserver() {
+		let cb!: (entries: Array<{ contentRect: { width: number; height: number } }>) => void;
+		const original = (globalThis as any).ResizeObserver;
+		(globalThis as any).ResizeObserver = jest.fn((fn: typeof cb) => {
+			cb = fn;
+			return { observe: jest.fn(), disconnect: jest.fn() };
+		});
+		return {
+			emit: (width: number, height: number) => cb([{ contentRect: { width, height } }]),
+			restore: () => {
+				(globalThis as any).ResizeObserver = original;
+			},
+		};
+	}
+
+	it('pauses and resumes LocalGraphView 3D animation on 0x0 hide/show and visibilitychange', async () => {
+		const ro = stubResizeObserver();
+		const prevHidden = (document as any).hidden;
+		const listeners: Array<() => void> = [];
+		const addSpy = jest
+			.spyOn(document, 'addEventListener')
+			.mockImplementation((type: string, fn: any) => {
+				if (type === 'visibilitychange') listeners.push(fn);
+			});
+		const removeSpy = jest.spyOn(document, 'removeEventListener').mockImplementation(() => {});
+		try {
+			(document as any).hidden = false;
+			const app = new (jest.requireMock('obsidian').App)();
+			app.vault.on = jest.fn(() => ({}));
+			app.workspace.on = jest.fn(() => ({}));
+			const view: any = localView(LocalGraphView);
+			view.app = app;
+			view.registerEvent = jest.fn();
+			view.contentEl = createSizedDomElement('div');
+			view.refresh = jest.fn().mockResolvedValue(undefined);
+
+			await view.onOpen();
+			view.render3DGraph(element(), [], []);
+			const g = view.graph3D;
+
+			// Hide pane (0x0) -> pauseAnimation
+			ro.emit(0, 0);
+			expect(g.pauseAnimation).toHaveBeenCalledTimes(1);
+
+			// Window becomes visible while pane is STILL 0x0 -> stays paused
+			listeners.forEach((fn) => fn());
+			expect(g.resumeAnimation).not.toHaveBeenCalled();
+
+			// Pane becomes visible again -> resumeAnimation
+			ro.emit(400, 300);
+			expect(g.resumeAnimation).toHaveBeenCalledTimes(1);
+
+			// Window hides -> pauseAnimation
+			g.pauseAnimation.mockClear();
+			(document as any).hidden = true;
+			listeners.forEach((fn) => fn());
+			expect(g.pauseAnimation).toHaveBeenCalledTimes(1);
+
+			// Window returns -> resumeAnimation
+			(document as any).hidden = false;
+			listeners.forEach((fn) => fn());
+			expect(g.resumeAnimation).toHaveBeenCalledTimes(2);
+
+			await view.onClose();
+			view.unload();
+			expect(removeSpy).toHaveBeenCalledWith(
+				'visibilitychange',
+				expect.any(Function),
+				undefined,
+			);
+		} finally {
+			(document as any).hidden = prevHidden;
+			addSpy.mockRestore();
+			removeSpy.mockRestore();
+			ro.restore();
+		}
+	});
+
+	it('pauses and resumes GlobalGraphView 3D animation on 0x0 hide/show and visibilitychange', async () => {
+		const ro = stubResizeObserver();
+		const prevHidden = (document as any).hidden;
+		const listeners: Array<() => void> = [];
+		const addSpy = jest
+			.spyOn(document, 'addEventListener')
+			.mockImplementation((type: string, fn: any) => {
+				if (type === 'visibilitychange') listeners.push(fn);
+			});
+		const removeSpy = jest.spyOn(document, 'removeEventListener').mockImplementation(() => {});
+		try {
+			(document as any).hidden = false;
+			const app = new (jest.requireMock('obsidian').App)();
+			app.workspace.on = jest.fn(() => ({}));
+			const resolver = {
+				buildGraph: jest.fn().mockResolvedValue(undefined),
+				getGlobalGraph: jest.fn(() => ({
+					files: [{ path: 'a.md', basename: 'a', cardCount: 1, cardIds: ['x'] }],
+					cards: [{ id: 'x', title: 'x', filePath: 'a.md', lineNumber: 1 }],
+					requiresEdges: [],
+					relatedEdges: [],
+				})),
+			};
+			const view: any = new GlobalGraphView({} as any, {
+				dependencyResolver: resolver as any,
+			});
+			view.app = app;
+			view.registerEvent = jest.fn();
+			view.contentEl = createSizedDomElement('div');
+			view.renderMode = '3d';
+
+			await view.onOpen();
+			const g = view.graph3D;
+
+			// Hide pane (0x0) -> pauseAnimation
+			ro.emit(0, 0);
+			expect(g.pauseAnimation).toHaveBeenCalledTimes(1);
+
+			// Re-show pane -> resumeAnimation
+			ro.emit(400, 300);
+			expect(g.resumeAnimation).toHaveBeenCalledTimes(1);
+
+			// Window hides -> pauseAnimation
+			g.pauseAnimation.mockClear();
+			(document as any).hidden = true;
+			listeners.forEach((fn) => fn());
+			expect(g.pauseAnimation).toHaveBeenCalledTimes(1);
+
+			// Window returns -> resumeAnimation
+			(document as any).hidden = false;
+			listeners.forEach((fn) => fn());
+			expect(g.resumeAnimation).toHaveBeenCalledTimes(2);
+
+			await view.onClose();
+			view.unload();
+			expect(removeSpy).toHaveBeenCalledWith(
+				'visibilitychange',
+				expect.any(Function),
+				undefined,
+			);
+		} finally {
+			(document as any).hidden = prevHidden;
+			addSpy.mockRestore();
+			removeSpy.mockRestore();
+			ro.restore();
+		}
 	});
 });

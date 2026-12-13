@@ -29,8 +29,28 @@ export type ForceGraph3DInstance = {
 		| 'zoomToFit']: (...args: any[]) => ForceGraph3DInstance;
 } & {
 	_destructor?: () => void;
+	pauseAnimation?: () => ForceGraph3DInstance | void;
+	resumeAnimation?: () => ForceGraph3DInstance | void;
 	renderer?: () => { forceContextLoss?: () => void; domElement?: HTMLCanvasElement } | undefined;
 };
+
+/**
+ * Pause the 3D WebGL animation loop while the canvas is collapsed (`0x0`) or its
+ * host document is hidden, and resume it once both are visible again.
+ */
+export function syncForceGraph3DAnimation(
+	graph: ForceGraph3DInstance | null | undefined,
+	host: HTMLElement | null | undefined,
+	canvasHidden: boolean,
+): void {
+	if (!graph) return;
+	const hostDoc = host?.doc ?? host?.ownerDocument ?? activeDocument;
+	if (canvasHidden || hostDoc.hidden) {
+		graph.pauseAnimation?.();
+	} else {
+		graph.resumeAnimation?.();
+	}
+}
 
 /**
  * Tear down a 3d-force-graph instance and release its WebGL context so repeated 2D/3D

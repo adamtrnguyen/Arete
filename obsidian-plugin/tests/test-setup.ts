@@ -268,6 +268,10 @@ jest.mock('obsidian', () => {
 		register(callback: () => void) {
 			this.callbacks.push(callback);
 		}
+		registerDomEvent(el: any, type: string, callback: any, options?: any) {
+			el.addEventListener(type, callback, options);
+			this.register(() => el.removeEventListener(type, callback, options));
+		}
 		unload() {
 			if (!this._loaded) return;
 			this._loaded = false;

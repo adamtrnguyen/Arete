@@ -18,6 +18,8 @@ const createInstance = () => {
 		onNodeHover: jest.fn().mockReturnThis(),
 		d3Force: jest.fn().mockReturnThis(),
 		zoomToFit: jest.fn().mockReturnThis(),
+		pauseAnimation: jest.fn().mockReturnThis(),
+		resumeAnimation: jest.fn().mockReturnThis(),
 		_destructor: jest.fn(),
 	};
 	return graphInstance;

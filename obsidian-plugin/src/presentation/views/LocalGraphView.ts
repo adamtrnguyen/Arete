@@ -17,6 +17,7 @@ import {
 	ForceGraph3DInstance,
 	GraphColors,
 	loadForceGraph3D,
+	syncForceGraph3DAnimation,
 } from '@/presentation/graph/ForceGraph3D';
 import {
 	applyFileClusteringForce2D,
@@ -80,6 +81,7 @@ export class LocalGraphView extends ItemView {
 	private readonly arrowId = createArrowMarkerId('arete-local-arrow');
 	private refreshTimer: number | null = null;
 	private closed = false;
+	private canvasHidden = false;
 	/** Bumped by each refresh(); a refresh that is no longer the latest does not draw. */
 	private refreshSeq = 0;
 	/**
@@ -121,6 +123,7 @@ export class LocalGraphView extends ItemView {
 
 	async onOpen(): Promise<void> {
 		this.closed = false;
+		this.canvasHidden = false;
 		this.container = this.contentEl;
 		this.container.empty();
 		this.container.addClass('arete-local-graph-d3');
@@ -129,9 +132,28 @@ export class LocalGraphView extends ItemView {
 
 		const graphDiv = this.container.createDiv({ cls: 'arete-graph-canvas' });
 
-		// Refresh when the canvas gains or changes size (resets on 0x0 when hidden).
-		const observer = observeElementResize(graphDiv, () => this.scheduleRefresh());
+		// Refresh when the canvas gains or changes size; pause 3D RAF while 0x0.
+		const observer = observeElementResize(
+			graphDiv,
+			() => {
+				const wasHidden = this.canvasHidden;
+				this.canvasHidden = false;
+				if (wasHidden) {
+					syncForceGraph3DAnimation(this.graph3D, this.container, this.canvasHidden);
+				}
+				this.scheduleRefresh();
+			},
+			() => {
+				this.canvasHidden = true;
+				syncForceGraph3DAnimation(this.graph3D, this.container, this.canvasHidden);
+			},
+		);
 		this.register(() => observer.disconnect());
+
+		const hostDoc = this.container.doc ?? this.container.ownerDocument ?? activeDocument;
+		this.registerDomEvent(hostDoc, 'visibilitychange', () =>
+			syncForceGraph3DAnimation(this.graph3D, this.container, this.canvasHidden),
+		);
 
 		// Register events before awaiting the initial refresh so a close during load
 		// never leaks listeners registered after unmount.
@@ -921,6 +943,10 @@ export class LocalGraphView extends ItemView {
 				this.tooltipContainer.removeClass('is-visible');
 			}
 		});
+		const hostDoc = this.container?.doc ?? this.container?.ownerDocument ?? activeDocument;
+		if (this.canvasHidden || hostDoc.hidden) {
+			this.graph3D.pauseAnimation?.();
+		}
 		return true;
 	}
 }

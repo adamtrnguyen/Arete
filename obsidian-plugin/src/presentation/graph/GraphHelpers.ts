@@ -100,17 +100,28 @@ export function createArrowMarkerId(prefix: string): string {
 
 /**
  * Observe an element's content-box dimensions and invoke `onResize` when its rounded
- * WxH changes. A 0x0 size (hidden pane) resets the last-seen size so showing the pane
- * again at its previous dimensions still triggers a refresh.
+ * WxH changes. A 0x0 size (hidden pane) invokes `onHide` once on entry and resets the
+ * last-seen size so showing the pane again at its previous dimensions still triggers a
+ * refresh.
  */
-export function observeElementResize(el: HTMLElement, onResize: () => void): ResizeObserver {
+export function observeElementResize(
+	el: HTMLElement,
+	onResize: () => void,
+	onHide?: () => void,
+): ResizeObserver {
 	let lastSize = '';
+	let hidden = false;
 	const observer = new ResizeObserver(([entry]) => {
 		const { width, height } = entry.contentRect;
 		if (width === 0 || height === 0) {
 			lastSize = '';
+			if (!hidden) {
+				hidden = true;
+				onHide?.();
+			}
 			return;
 		}
+		hidden = false;
 		const size = `${Math.round(width)}x${Math.round(height)}`;
 		if (size === lastSize) return;
 		lastSize = size;

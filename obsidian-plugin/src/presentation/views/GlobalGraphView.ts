@@ -19,6 +19,7 @@ import {
 	escapeTooltipHtml,
 	ForceGraph3DInstance,
 	loadForceGraph3D,
+	syncForceGraph3DAnimation,
 } from '@/presentation/graph/ForceGraph3D';
 import {
 	applyFileClusteringForce2D,
@@ -83,6 +84,7 @@ export class GlobalGraphView extends ItemView {
 	private searchTimer: number | null = null;
 	private resizeTimer: number | null = null;
 	private closed = false;
+	private canvasHidden = false;
 	private loadSeq = 0;
 	/** The current 2D drawing's elements the search restyles; null when none is drawn. */
 	private searchTargets: {
@@ -121,6 +123,7 @@ export class GlobalGraphView extends ItemView {
 
 	async onOpen(): Promise<void> {
 		this.closed = false;
+		this.canvasHidden = false;
 		this.container = this.contentEl;
 		this.container.empty();
 		this.container.addClass('arete-global-graph');
@@ -147,9 +150,28 @@ export class GlobalGraphView extends ItemView {
 
 		if (this.closed) return;
 
-		// Follow the canvas size (resets on 0x0 so re-showing at the same size still refreshes).
-		const observer = observeElementResize(this.graphContainer, () => this.onCanvasResize());
+		// Follow the canvas size; pause 3D RAF while 0x0 and resume on return.
+		const observer = observeElementResize(
+			this.graphContainer,
+			() => {
+				const wasHidden = this.canvasHidden;
+				this.canvasHidden = false;
+				if (wasHidden) {
+					syncForceGraph3DAnimation(this.graph3D, this.container, this.canvasHidden);
+				}
+				this.onCanvasResize();
+			},
+			() => {
+				this.canvasHidden = true;
+				syncForceGraph3DAnimation(this.graph3D, this.container, this.canvasHidden);
+			},
+		);
 		this.register(() => observer.disconnect());
+
+		const hostDoc = this.container.doc ?? this.container.ownerDocument ?? activeDocument;
+		this.registerDomEvent(hostDoc, 'visibilitychange', () =>
+			syncForceGraph3DAnimation(this.graph3D, this.container, this.canvasHidden),
+		);
 
 		// 2D follows the theme through CSS; a 3D drawing repaints in place.
 		this.registerEvent(this.app.workspace.on('css-change', () => this.repaint3D?.()));
@@ -746,6 +768,10 @@ export class GlobalGraphView extends ItemView {
 		);
 		this.resizeViewport = () => this.resize3D();
 		this.fitToView = () => this.graph3D?.zoomToFit(GlobalGraphView.ZOOM_TO_FIT_MS);
+		const hostDoc = this.container?.doc ?? this.container?.ownerDocument ?? activeDocument;
+		if (this.canvasHidden || hostDoc.hidden) {
+			this.graph3D.pauseAnimation?.();
+		}
 	}
 
 	/** Resize the 3D renderer to the canvas; the layout is kept. */
@@ -832,6 +858,10 @@ export class GlobalGraphView extends ItemView {
 				this.graph3D,
 				cards.map((c) => c.filePath),
 			);
+		}
+		const hostDoc = this.container?.doc ?? this.container?.ownerDocument ?? activeDocument;
+		if (this.canvasHidden || hostDoc.hidden) {
+			this.graph3D.pauseAnimation?.();
 		}
 	}
 
