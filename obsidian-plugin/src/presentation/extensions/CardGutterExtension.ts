@@ -19,7 +19,11 @@ import { cardState, formatGutterStats } from '@/domain/stats';
 import { debugLog } from '@/domain/debugLog';
 import { DEFAULT_SETTINGS } from '@/domain/settings';
 import { cardStateClass, flagClass } from '@/presentation/cardStateClass';
-import { CardParserService, ParseResult } from '@/application/services/CardParserService';
+import {
+	CardParserService,
+	isOpeningFrontmatterLine,
+	ParseResult,
+} from '@/application/services/CardParserService';
 
 // Re-use interfaces from service
 // Effect to trigger card highlight
@@ -234,24 +238,30 @@ class CardGutterMarker extends GutterMarker {
 }
 
 function parseDoc(doc: Text): ParseResult {
-	return (
-		CardParserService.noCardsResult(doc.iterLines()) ??
-		CardParserService.parseCards(doc.toString())
-	);
+	const scan = CardParserService.scanFrontmatterLines(doc.iterLines());
+	if ('fastResult' in scan) return scan.fastResult;
+	const endOffset = scan.closeLine !== null ? doc.line(scan.closeLine + 1).to : doc.length;
+	return CardParserService.parseCards(doc.sliceString(0, endOffset));
 }
 
 /**
- * True when every change in `tr` starts after the closing `---` line of the
- * frontmatter that `result` was parsed from. `parseCards` reads only the lines up to
- * that one when the frontmatter is closed, so such an edit leaves its result, line
- * numbers included, unchanged.
+ * True when every change in `tr` starts after the region that determines `result`:
+ * - For closed frontmatter: after the closing `---` line.
+ * - For a plain note with no opening `---` on line 1: after line 1 (only an edit
+ *   touching line 1 can introduce frontmatter).
  */
 function editsAfterFrontmatter(result: ParseResult, tr: Transaction): boolean {
-	if (result.frontmatterEndLine === null) return false;
-	const closingLineEnd = tr.startState.doc.line(result.frontmatterEndLine + 1).to;
+	let boundaryEnd: number;
+	if (result.frontmatterEndLine !== null) {
+		boundaryEnd = tr.startState.doc.line(result.frontmatterEndLine + 1).to;
+	} else {
+		const firstLine = tr.startState.doc.line(1);
+		if (isOpeningFrontmatterLine(firstLine.text)) return false;
+		boundaryEnd = firstLine.to;
+	}
 	let after = true;
 	tr.changes.iterChangedRanges((fromA) => {
-		if (fromA <= closingLineEnd) after = false;
+		if (fromA <= boundaryEnd) after = false;
 	});
 	return after;
 }
@@ -268,7 +278,17 @@ export const cardRangesField = StateField.define<ParseResult>({
 	},
 	update(result, tr) {
 		if (!tr.docChanged || editsAfterFrontmatter(result, tr)) return result;
-		return parseDoc(tr.state.doc);
+		const next = parseDoc(tr.state.doc);
+		if (
+			!result.hasCards &&
+			!next.hasCards &&
+			result.ranges.length === 0 &&
+			next.ranges.length === 0 &&
+			result.frontmatterEndLine === next.frontmatterEndLine
+		) {
+			return result;
+		}
+		return next;
 	},
 });
 

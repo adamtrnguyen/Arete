@@ -36,6 +36,20 @@ export interface ParseResult {
 	hasCards: boolean;
 }
 
+/** Shared immutable result for documents with no cards and no closed frontmatter. */
+export const NO_CARDS_NO_FRONTMATTER: ParseResult = Object.freeze({
+	ranges: Object.freeze([]) as unknown as CardRange[],
+	frontmatterEndLine: null,
+	hasCards: false,
+});
+
+/** True when line 0 is a valid YAML frontmatter opening `---` delimiter (with optional BOM/CR). */
+export function isOpeningFrontmatterLine(rawLine: string): boolean {
+	const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+	const stripped = line.startsWith('\uFEFF') ? line.slice(1) : line;
+	return stripped.trimEnd() === '---';
+}
+
 const KEY_ROLE: Record<string, CardFieldRole> = {
 	front: 'q',
 	text: 'q',
@@ -224,9 +238,8 @@ export class CardParserService {
 		for (const rawLine of lines) {
 			const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
 			if (i === 0) {
-				const stripped = line.startsWith('\uFEFF') ? line.slice(1) : line;
-				if (stripped.trimEnd() !== '---') {
-					return { ranges: [], frontmatterEndLine: null, hasCards: false };
+				if (!isOpeningFrontmatterLine(line)) {
+					return NO_CARDS_NO_FRONTMATTER;
 				}
 			} else if (line.trimEnd() === '---') {
 				return { ranges: [], frontmatterEndLine: i, hasCards: false };
@@ -242,7 +255,48 @@ export class CardParserService {
 			}
 			i++;
 		}
-		return { ranges: [], frontmatterEndLine: null, hasCards: false };
+		return NO_CARDS_NO_FRONTMATTER;
+	}
+
+	/**
+	 * Single-pass line scan for editors that can slice just the frontmatter prefix:
+	 * returns either a final `fastResult` when full YAML parsing can be skipped, or the
+	 * 0-based closing `---` line index (`null` if frontmatter is unclosed) so callers
+	 * can pass only `doc.sliceString(0, closeLineEnd)` to `parseCards`.
+	 */
+	static scanFrontmatterLines(
+		lines: Iterable<string>,
+	): { fastResult: ParseResult } | { closeLine: number | null } {
+		let i = 0;
+		let rootIndent = -1;
+		let mayHaveCards = false;
+		for (const rawLine of lines) {
+			const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+			if (i === 0) {
+				if (!isOpeningFrontmatterLine(line)) {
+					return { fastResult: NO_CARDS_NO_FRONTMATTER };
+				}
+			} else if (line.trimEnd() === '---') {
+				if (mayHaveCards) {
+					return { closeLine: i };
+				}
+				return { fastResult: { ranges: [], frontmatterEndLine: i, hasCards: false } };
+			} else if (!mayHaveCards) {
+				const trimmed = line.trimStart();
+				if (trimmed.length > 0 && !trimmed.startsWith('#')) {
+					const indent = line.length - trimmed.length;
+					if (rootIndent === -1) rootIndent = indent;
+					if (indent <= rootIndent && isPotentialCardsTrigger(trimmed)) {
+						mayHaveCards = true;
+					}
+				}
+			}
+			i++;
+		}
+		if (mayHaveCards) {
+			return { closeLine: null };
+		}
+		return { fastResult: NO_CARDS_NO_FRONTMATTER };
 	}
 
 	/**
@@ -252,12 +306,16 @@ export class CardParserService {
 	static parseCards(docText: string): ParseResult {
 		const split = splitFrontmatter(docText);
 		if (!split) {
-			return { ranges: [], frontmatterEndLine: null, hasCards: false };
+			return NO_CARDS_NO_FRONTMATTER;
 		}
 
 		const frontmatterEndLine = split.status === 'closed' ? split.endLine : null;
+		const emptyResult = (): ParseResult =>
+			frontmatterEndLine === null
+				? NO_CARDS_NO_FRONTMATTER
+				: { ranges: [], frontmatterEndLine, hasCards: false };
 		if (!split.raw.trim()) {
-			return { ranges: [], frontmatterEndLine, hasCards: false };
+			return emptyResult();
 		}
 
 		const doc = parseDocument(split.raw, {
@@ -266,12 +324,12 @@ export class CardParserService {
 			uniqueKeys: false,
 		});
 		if (!isMap(doc.contents)) {
-			return { ranges: [], frontmatterEndLine, hasCards: false };
+			return emptyResult();
 		}
 
 		// Respect explicit `arete: false` (or any non-true `arete:` value).
 		if (doc.contents.has('arete') && (doc.contents.get('arete') as unknown) !== true) {
-			return { ranges: [], frontmatterEndLine, hasCards: false };
+			return emptyResult();
 		}
 
 		const cardsPair = doc.contents.items.find(
@@ -279,7 +337,7 @@ export class CardParserService {
 		);
 		const cardsNode = cardsPair && isPair(cardsPair) ? cardsPair.value : null;
 		if (!isSeq(cardsNode) || cardsNode.items.length === 0) {
-			return { ranges: [], frontmatterEndLine, hasCards: false };
+			return emptyResult();
 		}
 
 		const lineStarts = buildLineStarts(split.raw);
@@ -299,7 +357,7 @@ export class CardParserService {
 					offsetToLine(lineStarts, e.pos[0]) === cardsKeyLine,
 			);
 			if (badIndent) {
-				return { ranges: [], frontmatterEndLine, hasCards: false };
+				return emptyResult();
 			}
 		}
 
@@ -337,10 +395,14 @@ export class CardParserService {
 			});
 		}
 
+		if (ranges.length === 0) {
+			return emptyResult();
+		}
+
 		return {
 			ranges,
 			frontmatterEndLine,
-			hasCards: ranges.length > 0,
+			hasCards: true,
 		};
 	}
 }

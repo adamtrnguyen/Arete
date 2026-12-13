@@ -204,7 +204,10 @@ describe('cardRangesField', () => {
 		];
 		let kept = 0;
 		for (let round = 0; round < 40; round++) {
-			let state = EditorState.create({ doc: threeCards(), extensions: [cardRangesField] });
+			let state = EditorState.create({
+				doc: round < 20 ? threeCards() : '# Plain note\nLine two\n',
+				extensions: [cardRangesField],
+			});
 			for (let k = 0; k < 15; k++) {
 				const text = state.doc.toString();
 				const close = text.indexOf('\n---\n', 3);
@@ -246,6 +249,69 @@ describe('cardRangesField', () => {
 				.map((e) => e.from);
 			expect(actualFroms).toEqual(expectedFroms);
 		}
+	});
+
+	it('keeps cardRangesField and gutter markers stable on keystrokes in non-frontmatter notes', () => {
+		const g = setup('# Plain note\n\nBody text here.\n');
+		const initialResult = g.view.state.field(cardRangesField);
+		const initialMarkers = g.markers();
+		const parseSpy = jest.spyOn(CardParserService, 'parseCards');
+		try {
+			// Typing in the body skips parsing entirely and preserves identity.
+			g.apply({ changes: { from: g.view.state.doc.length, insert: 'a' } });
+			expect(g.view.state.field(cardRangesField)).toBe(initialResult);
+			expect(g.markers()).toBe(initialMarkers);
+			expect(parseSpy).not.toHaveBeenCalled();
+
+			// Editing line 1 without turning it into `---` still preserves singleton identity.
+			g.apply({ changes: { from: 2, insert: 'My ' } });
+			expect(g.view.state.field(cardRangesField)).toBe(initialResult);
+			expect(g.markers()).toBe(initialMarkers);
+			expect(parseSpy).not.toHaveBeenCalled();
+
+			// Prepending frontmatter with cards transitions out of the empty singleton.
+			g.apply({
+				changes: {
+					from: 0,
+					insert: '---\narete: true\ncards:\n  - Front: Q\n    Back: A\n---\n',
+				},
+			});
+			expect(g.view.state.field(cardRangesField).hasCards).toBe(true);
+			expect(g.view.state.field(cardRangesField).ranges).toHaveLength(1);
+			expect(g.markers()).not.toBe(initialMarkers);
+		} finally {
+			parseSpy.mockRestore();
+		}
+	});
+
+	it('slices only frontmatter instead of calling doc.toString() on frontmatter edits', () => {
+		const body = 'Body paragraph with lots of text.\n'.repeat(2000);
+		const g = setup(threeCards() + '\n' + body);
+		const at = g.view.state.doc.sliceString(0, 300).indexOf('Question 0') + 'Question 0'.length;
+		const toStringSpy = jest.spyOn(g.view.state.doc.constructor.prototype, 'toString');
+		const parseSpy = jest.spyOn(CardParserService, 'parseCards');
+		try {
+			g.apply({ changes: { from: at, insert: '!' } });
+			expect(toStringSpy).not.toHaveBeenCalled();
+			expect(parseSpy).toHaveBeenCalledTimes(1);
+			const passedArg = parseSpy.mock.calls[0][0];
+			expect(passedArg.length).toBeLessThan(1000);
+			expect(g.view.state.field(cardRangesField)).toEqual(
+				CardParserService.parseCards(g.view.state.doc.sliceString(0)),
+			);
+		} finally {
+			toStringSpy.mockRestore();
+			parseSpy.mockRestore();
+		}
+	});
+
+	it('keeps identity when editing non-card frontmatter lines', () => {
+		const g = setup('---\ntitle: Hello\ntags: [math]\n---\n\nBody\n');
+		const initialResult = g.view.state.field(cardRangesField);
+		const initialMarkers = g.markers();
+		g.apply({ changes: { from: 16, insert: ' world' } });
+		expect(g.view.state.field(cardRangesField)).toBe(initialResult);
+		expect(g.markers()).toBe(initialMarkers);
 	});
 });
 
