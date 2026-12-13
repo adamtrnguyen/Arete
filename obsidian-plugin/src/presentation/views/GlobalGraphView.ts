@@ -16,6 +16,7 @@ import { CardNode, GlobalGraphResult, DependencyEdge } from '@/domain/graph/type
 import {
 	bindThemePaint3D,
 	destroyForceGraph3D,
+	escapeTooltipHtml,
 	ForceGraph3DInstance,
 	loadForceGraph3D,
 } from '@/presentation/graph/ForceGraph3D';
@@ -721,7 +722,7 @@ export class GlobalGraphView extends ItemView {
 			.width(width)
 			.height(height)
 			.graphData(graphData3D)
-			.nodeLabel((n: any) => `${n.basename} (${n.cardCount} cards)`)
+			.nodeLabel((n: any) => escapeTooltipHtml(`${n.basename} (${n.cardCount} cards)`))
 			.nodeVal((n: any) => n.val)
 			.linkWidth((l: any) => Math.min(1 + l.weight * 0.5, 5))
 			.linkDirectionalArrowLength((l: any) => (l.type === 'requires' ? 4 : 0))
@@ -800,7 +801,7 @@ export class GlobalGraphView extends ItemView {
 			.width(width)
 			.height(height)
 			.graphData(graphData3D)
-			.nodeLabel((n: any) => `${n.title}\n(${n.id})`)
+			.nodeLabel((n: any) => escapeTooltipHtml(`${n.title}\n(${n.id})`))
 			.nodeVal(1)
 			.linkWidth((l: any) => (l.type === 'requires' ? 1.5 : 0.8))
 			.linkDirectionalArrowLength((l: any) => (l.type === 'requires' ? 3 : 0))

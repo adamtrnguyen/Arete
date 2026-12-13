@@ -106,3 +106,43 @@ describe('global graph Fit to View in 3D', () => {
 		expect(view.graph3D.zoomToFit).toHaveBeenCalledTimes(1);
 	});
 });
+
+/** 3d-force-graph passes string nodeLabel output to float-tooltip's innerHTML sink. */
+describe('3D nodeLabel escapes HTML payloads', () => {
+	const xss = '<img src=x onerror="alert(1)"> & \'quote\'';
+
+	it('escapes card titles and ids in LocalGraphView 3D nodeLabel', () => {
+		const view = localView(LocalGraphView);
+		view.container = element();
+		view.render3DGraph(
+			element(),
+			[{ id: 'arete_1', title: xss, filePath: 'a.md', lineNumber: 1, group: 'center' }],
+			[],
+		);
+		const labelFn = view.graph3D.nodeLabel.mock.calls[0][0];
+		const out = labelFn({ id: '<b>id</b>', title: xss });
+		expect(out).not.toContain('<img');
+		expect(out).not.toContain('<b>');
+		expect(out).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;');
+		expect(out).toContain('&amp; &#39;quote&#39;');
+	});
+
+	it('escapes basenames in GlobalGraphView file 3D nodeLabel', () => {
+		const view = globalView(GlobalGraphView);
+		view.renderFile3D();
+		const labelFn = view.graph3D.nodeLabel.mock.calls[0][0];
+		const out = labelFn({ basename: xss, cardCount: 2 });
+		expect(out).not.toContain('<img');
+		expect(out).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;');
+	});
+
+	it('escapes titles and ids in GlobalGraphView card 3D nodeLabel', () => {
+		const view = globalView(GlobalGraphView);
+		view.renderCard3D();
+		const labelFn = view.graph3D.nodeLabel.mock.calls[0][0];
+		const out = labelFn({ id: '<svg onload=1>', title: xss });
+		expect(out).not.toContain('<img');
+		expect(out).not.toContain('<svg');
+		expect(out).toContain('&lt;svg onload=1&gt;');
+	});
+});

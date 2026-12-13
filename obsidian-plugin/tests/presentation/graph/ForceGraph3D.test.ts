@@ -1,5 +1,6 @@
 import {
 	destroyForceGraph3D,
+	escapeTooltipHtml,
 	loadForceGraph3D,
 	resolveGraphColors,
 } from '@/presentation/graph/ForceGraph3D';
@@ -111,5 +112,14 @@ describe('destroyForceGraph3D', () => {
 
 		expect(order).toEqual(['destructor', 'forceContextLoss', 'remove']);
 		expect(() => destroyForceGraph3D(null)).not.toThrow();
+	});
+});
+
+describe('escapeTooltipHtml', () => {
+	it('escapes HTML special characters without altering safe text', () => {
+		expect(escapeTooltipHtml('<img src=x onerror="a&b">\'ok\'')).toBe(
+			'&lt;img src=x onerror=&quot;a&amp;b&quot;&gt;&#39;ok&#39;',
+		);
+		expect(escapeTooltipHtml('Plain Title (arete_123)')).toBe('Plain Title (arete_123)');
 	});
 });

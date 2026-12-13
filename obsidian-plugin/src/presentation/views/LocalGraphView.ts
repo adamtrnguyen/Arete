@@ -13,6 +13,7 @@ import { debugLog } from '@/domain/debugLog';
 import {
 	bindThemePaint3D,
 	destroyForceGraph3D,
+	escapeTooltipHtml,
 	ForceGraph3DInstance,
 	GraphColors,
 	loadForceGraph3D,
@@ -875,7 +876,7 @@ export class LocalGraphView extends ItemView {
 			.width(width)
 			.height(height)
 			.graphData(graphData)
-			.nodeLabel((node: any) => `${node.title}\n(${node.id})`)
+			.nodeLabel((node: any) => escapeTooltipHtml(`${node.title}\n(${node.id})`))
 			.nodeVal((node: any) => (node.group === 'center' ? 3 : 1))
 			.linkWidth((link: any) => (link.type === 'requires' ? 2 : 1))
 			.linkDirectionalArrowLength((link: any) => (link.type === 'requires' ? 4 : 0))

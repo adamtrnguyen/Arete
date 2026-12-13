@@ -44,6 +44,23 @@ export function destroyForceGraph3D(graph: ForceGraph3DInstance | null | undefin
 	renderer?.domElement?.remove?.();
 }
 
+const HTML_ESCAPE_MAP: Record<string, string> = {
+	'&': '&amp;',
+	'<': '&lt;',
+	'>': '&gt;',
+	'"': '&quot;',
+	"'": '&#39;',
+};
+
+/**
+ * Escape plain text before returning it from `3d-force-graph`'s `nodeLabel`:
+ * `float-tooltip` inserts string labels through `innerHTML`, so unescaped card
+ * titles or note names would execute HTML/JS in Obsidian's Electron renderer.
+ */
+export function escapeTooltipHtml(text: string): string {
+	return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPE_MAP[ch]);
+}
+
 /**
  * `require('3d-force-graph')`, called on the first 3D render rather than at module top:
  * the package pulls in three.js, most of the bundle, and esbuild evaluates it on the
