@@ -10,23 +10,77 @@ import logging
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from arete.application.config import AppConfig, require_vault_root
-
-if TYPE_CHECKING:
-    from arete.application.stats.service import FsrsStatsService
-from arete.application.sync.vault_service import VaultService
 from arete.domain.constants import DEFAULT_ANKI_CONNECT_URL
 from arete.domain.interfaces import AnkiBridge, ContentCache
 from arete.domain.stats.ports import StatsRepository
-from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter
-from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient
-from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter
-from arete.infrastructure.adapters.stats import ConnectStatsRepository, DirectStatsRepository
-from arete.infrastructure.persistence.cache import ContentCache as _CacheImpl
+
+if TYPE_CHECKING:
+    from arete.application.stats.service import FsrsStatsService
+    from arete.application.sync.vault_service import VaultService
+    from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter
+    from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient
+    from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter
+    from arete.infrastructure.adapters.stats.connect_stats import ConnectStatsRepository
+    from arete.infrastructure.adapters.stats.direct_stats import DirectStatsRepository
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_connect_client_cls() -> type[AnkiConnectClient]:
+    if (patched := globals().get("AnkiConnectClient")) is not None:
+        return patched
+    from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient as cls
+
+    return cls
+
+
+def _resolve_connect_adapter_cls() -> type[AnkiConnectAdapter]:
+    if (patched := globals().get("AnkiConnectAdapter")) is not None:
+        return patched
+    from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter as cls
+
+    return cls
+
+
+def _resolve_direct_adapter_cls() -> type[AnkiDirectAdapter]:
+    if (patched := globals().get("AnkiDirectAdapter")) is not None:
+        return patched
+    from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter as cls
+
+    return cls
+
+
+def _resolve_connect_stats_cls() -> type[ConnectStatsRepository]:
+    if (patched := globals().get("ConnectStatsRepository")) is not None:
+        return patched
+    from arete.infrastructure.adapters.stats.connect_stats import ConnectStatsRepository as cls
+
+    return cls
+
+
+def _resolve_direct_stats_cls() -> type[DirectStatsRepository]:
+    if (patched := globals().get("DirectStatsRepository")) is not None:
+        return patched
+    from arete.infrastructure.adapters.stats.direct_stats import DirectStatsRepository as cls
+
+    return cls
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy access for adapter classes so importing factory avoids loading anki/httpx."""
+    resolvers = {
+        "AnkiConnectClient": _resolve_connect_client_cls,
+        "AnkiConnectAdapter": _resolve_connect_adapter_cls,
+        "AnkiDirectAdapter": _resolve_direct_adapter_cls,
+        "ConnectStatsRepository": _resolve_connect_stats_cls,
+        "DirectStatsRepository": _resolve_direct_stats_cls,
+    }
+    if name in resolvers:
+        return resolvers[name]()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 async def _ankiconnect_client_for(config: AppConfig) -> AnkiConnectClient | None:
@@ -38,7 +92,8 @@ async def _ankiconnect_client_for(config: AppConfig) -> AnkiConnectClient | None
     """
     if config.backend == "direct":
         return None
-    client = AnkiConnectClient(url=config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL)
+    client_cls = _resolve_connect_client_cls()
+    client = client_cls(url=config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL)
     if config.backend == "ankiconnect" or await client.is_responsive():
         return client
     await client.close()
@@ -51,8 +106,8 @@ async def get_anki_bridge(config: AppConfig) -> AnkiBridge:
     if config.backend == "auto":
         logger.info("Backend: %s", "AnkiConnect" if client else "AnkiDirect")
     if client is not None:
-        return AnkiConnectAdapter(client=client)
-    return AnkiDirectAdapter(
+        return _resolve_connect_adapter_cls()(client=client)
+    return _resolve_direct_adapter_cls()(
         anki_base=config.anki_base,
         anki_connect_url=config.anki_connect_url or DEFAULT_ANKI_CONNECT_URL,
     )
@@ -71,6 +126,8 @@ async def opened_anki_bridge(config: AppConfig) -> AsyncGenerator[AnkiBridge, No
 @contextmanager
 def opened_cache(db_path: Path | None = None) -> Generator[ContentCache, None, None]:
     """A ContentCache for the block; its database is closed when the block ends."""
+    from arete.infrastructure.persistence.cache import ContentCache as _CacheImpl
+
     cache = _CacheImpl(db_path=db_path)
     try:
         yield cache
@@ -81,6 +138,8 @@ def opened_cache(db_path: Path | None = None) -> Generator[ContentCache, None, N
 @contextmanager
 def opened_vault_service(config: AppConfig) -> Generator[VaultService, None, None]:
     """A VaultService for the block whose underlying cache connection closes on exit."""
+    from arete.application.sync.vault_service import VaultService
+
     vault_root = require_vault_root(config)
     db_path = Path(config.cache_db) if config.cache_db else None
     with opened_cache(db_path) as cache:
@@ -93,8 +152,8 @@ async def get_stats_repo(config: AppConfig) -> StatsRepository:
     """The stats repository over the backend `get_anki_bridge` would choose."""
     client = await _ankiconnect_client_for(config)
     if client is None:
-        return DirectStatsRepository(anki_base=config.anki_base)
-    return ConnectStatsRepository(client=client)
+        return _resolve_direct_stats_cls()(anki_base=config.anki_base)
+    return _resolve_connect_stats_cls()(client=client)
 
 
 async def get_stats_service(config: AppConfig) -> FsrsStatsService:

@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
 
 from arete.application.queue.builder import (
     QueueBuildResult,
@@ -24,12 +23,10 @@ from arete.domain.constants import (
     DEFAULT_MAX_QUEUE_SIZE,
     DEFAULT_PREREQ_DEPTH,
     DEFAULT_QUEUE_DECK,
+    QueueAlgo,
 )
 from arete.domain.graph import DependencyGraph
 from arete.domain.interfaces import QueuePort
-
-# The one queue-algorithm vocabulary. The CLI exposes exactly this.
-QueueAlgo = Literal["static", "dynamic"]
 
 logger = logging.getLogger(__name__)
 

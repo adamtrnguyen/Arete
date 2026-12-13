@@ -38,7 +38,7 @@ src/arete/
 │   │   ├── parser.py              MarkdownParser
 │   │   ├── pipeline.py            vault_claims, vault_models, true_source_lines...
 │   │   ├── prune.py               Prune: delete the Anki notes and decks Arete made that the vault no longer claims
-│   │   ├── vault_service.py       VaultService
+│   │   ├── vault_service.py       card_needs_id_write, VaultService
 │   ├── utils/                    
 │   │   ├── common.py              to_list, sanitize, detect_anki_paths
 │   │   ├── fs.py                  replace_file, read_text_and_newline, replace_text...
@@ -84,10 +84,10 @@ src/arete/
 | Layer | Modules | Lines | May import |
 |---|---|---|---|
 | `interface` | 5 | 1428 | application, composition |
-| `composition` | 2 | 324 | application, infrastructure, domain |
-| `application` | 20 | 6737 | domain (ports only) |
-| `infrastructure` | 11 | 2408 | domain |
-| `domain` | 9 | 899 | nothing in arete |
+| `composition` | 2 | 383 | application, infrastructure, domain |
+| `application` | 20 | 6890 | domain (ports only) |
+| `infrastructure` | 11 | 2431 | domain |
+| `domain` | 9 | 904 | nothing in arete |
 
 The import rules in the last column are enforced by `just layers`
 (import-linter), not by convention.

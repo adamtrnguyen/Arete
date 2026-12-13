@@ -5,15 +5,13 @@ import logging
 import os
 import subprocess
 import sys
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from arete.application.config import AppConfig, VaultRootUnknown, require_vault_root, resolve_config
-from arete.application.queue.service import QueueAlgo
-from arete.domain.constants import DEFAULT_MAX_QUEUE_SIZE, DEFAULT_PREREQ_DEPTH
+from arete.domain.constants import DEFAULT_MAX_QUEUE_SIZE, DEFAULT_PREREQ_DEPTH, QueueAlgo
 from arete.interface._common import (
     _resolve_with_overrides,
     configure_cli_logging,
@@ -54,6 +52,8 @@ def _version_callback(show: bool) -> None:
     """Print the installed arete version and exit."""
     if not show:
         return
+    from importlib.metadata import PackageNotFoundError, version
+
     try:
         ver = version("arete")
     except PackageNotFoundError:

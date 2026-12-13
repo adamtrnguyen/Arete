@@ -10,10 +10,24 @@ import os
 import pickle
 import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from anki.collection import Collection
+if TYPE_CHECKING:
+    from anki.collection import Collection as AnkiCollection
+
+# Deferred until __enter__ so importing Arete/AnkiConnect never pays anki's ~78ms load cost.
+# Tests may patch `arete.infrastructure.anki.repository.Collection` directly.
+Collection: Any = None
 
 logger = logging.getLogger(__name__)
+
+
+def _collection_cls() -> Any:
+    if Collection is not None:
+        return Collection
+    from anki.collection import Collection as _Collection
+
+    return _Collection
 
 
 class AnkiRepository:
@@ -26,7 +40,7 @@ class AnkiRepository:
 
         self.base_path = base_path
         self.profile_name = profile_name
-        self.col: Collection | None = None
+        self.col: AnkiCollection | None = None
         self._saved_cwd: str | None = None
 
     def _resolve_collection_path(self) -> Path:
@@ -68,7 +82,7 @@ class AnkiRepository:
         self._saved_cwd = os.getcwd()
 
         try:
-            self.col = Collection(str(path))
+            self.col = _collection_cls()(str(path))
         except Exception as e:
             # Restore CWD if init fails
             os.chdir(self._saved_cwd)
@@ -97,7 +111,7 @@ class AnkiRepository:
                 os.chdir(self._saved_cwd)
                 self._saved_cwd = None
 
-    def require_col(self) -> Collection:
+    def require_col(self) -> AnkiCollection:
         """Return the open Anki collection, or raise OSError if not open."""
         if self.col is None:
             raise OSError("Anki collection did not open")

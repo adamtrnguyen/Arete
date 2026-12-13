@@ -4,6 +4,8 @@ All magic numbers and configuration defaults live here so every layer
 imports from a single source of truth.
 """
 
+from typing import Literal
+
 # ---------- Pipeline ----------
 CONSUMER_BATCH_SIZE = 50
 # The markdown-to-Anki renderer's version, stored with each cached render. A render from
@@ -27,6 +29,7 @@ BROWSE_POLL_INTERVAL = 0.5  # seconds
 BROWSE_INITIAL_DELAY = 1.0  # seconds
 
 # ---------- Queue Builder ----------
+QueueAlgo = Literal["static", "dynamic"]
 DEFAULT_QUEUE_DECK = "Arete::Queue"
 DEFAULT_PREREQ_DEPTH = 2
 DEFAULT_MAX_QUEUE_SIZE = 50

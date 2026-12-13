@@ -250,3 +250,21 @@ async def test_opened_stats_service_closes_on_exit():
             assert service is fake_service
             fake_service.close.assert_not_awaited()
     fake_service.close.assert_awaited_once()
+
+
+def test_cli_and_factory_defer_heavy_imports():
+    """Fresh CLI/factory imports must not eagerly load anki, httpx, yaml, or networkx."""
+    import json
+    import subprocess
+    import sys
+
+    def imported(target: str, forbidden: tuple[str, ...]) -> list[str]:
+        code = (
+            f"import {target}, json, sys; "
+            f"print(json.dumps([m for m in {forbidden!r} if m in sys.modules]))"
+        )
+        out = subprocess.check_output([sys.executable, "-c", code], text=True).strip()
+        return json.loads(out)
+
+    assert imported("arete.interface.cli", ("anki", "httpx", "yaml", "networkx")) == []
+    assert imported("arete.composition.factory", ("anki", "httpx", "yaml", "networkx")) == []
