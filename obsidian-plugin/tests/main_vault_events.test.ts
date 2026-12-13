@@ -264,4 +264,65 @@ describe('dependency graph invalidation', () => {
 		expect(addCommand).not.toHaveBeenCalled();
 		errSpy.mockRestore();
 	});
+
+	test('onStatsRefreshed suppresses self-triggered sync_on_save and survives broken YAML', async () => {
+		jest.useFakeTimers();
+		const errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const { app, plugin, vaultHandlers } = await setup({});
+			plugin.settings.sync_on_save = true;
+			plugin.settings.sync_on_save_delay = 500;
+			plugin.settings.graph_coloring_enabled = true;
+			plugin.graphService.updateSettings(plugin.settings);
+			(plugin.syncService.runSync as jest.Mock).mockResolvedValue('success');
+			const trigger = jest.fn();
+			(app.workspace as any).trigger = trigger;
+
+			const brokenFile = tfile('broken.md');
+			const goodFile = tfile('good.md');
+			const byPath: Record<string, TFile> = {
+				'broken.md': brokenFile,
+				'good.md': goodFile,
+			};
+			(app.vault as any).getAbstractFileByPath = jest.fn((p: string) => byPath[p] ?? null);
+
+			const contents: Record<string, string> = {
+				'broken.md': '---\ncards: [\n---\n',
+				'good.md': '---\narete: true\ntags: [topic]\n---\n',
+			};
+			(app.vault.process as jest.Mock).mockImplementation(
+				async (file: TFile, fn: (data: string) => string) => {
+					const next = fn(contents[file.path]);
+					if (next !== contents[file.path]) {
+						contents[file.path] = next;
+						// Obsidian fires vault 'modify' when vault.process writes to disk.
+						vaultHandlers.modify(file);
+					}
+					return next;
+				},
+			);
+
+			await plugin.onStatsRefreshed([
+				{ filePath: 'broken.md', score: 0.3 } as any,
+				{ filePath: 'good.md', score: 0.3 } as any,
+			]);
+
+			// Good note got its retention tag and stats-updated still fired despite broken.md.
+			expect(contents['good.md']).toContain('arete/retention/low');
+			expect(trigger).toHaveBeenCalledWith('arete:stats-updated');
+
+			// Self-written retention tag must not trigger sync_on_save or drop dependency graph.
+			await jest.advanceTimersByTimeAsync(1000);
+			expect(plugin.syncService.runSync).not.toHaveBeenCalled();
+			expect(plugin.dependencyResolver.invalidate).not.toHaveBeenCalled();
+
+			// A subsequent real user save on good.md still triggers sync_on_save.
+			vaultHandlers.modify(goodFile);
+			await jest.advanceTimersByTimeAsync(1000);
+			expect(plugin.syncService.runSync).toHaveBeenCalledTimes(1);
+		} finally {
+			errSpy.mockRestore();
+			jest.useRealTimers();
+		}
+	});
 });

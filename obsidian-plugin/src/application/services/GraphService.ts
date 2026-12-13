@@ -4,12 +4,20 @@ import { ConceptStats } from '@/domain/stats';
 import { editFrontmatter } from '@/application/services/FrontmatterService';
 
 export class GraphService {
+	private static readonly MAX_CONCURRENT_WRITES = 8;
+
 	app: App;
 	settings: AretePluginSettings;
+	private onTagWriteAttempt?: (file: TFile) => (wrote: boolean) => void;
 
-	constructor(app: App, settings: AretePluginSettings) {
+	constructor(
+		app: App,
+		settings: AretePluginSettings,
+		onTagWriteAttempt?: (file: TFile) => (wrote: boolean) => void,
+	) {
 		this.app = app;
 		this.settings = settings;
+		this.onTagWriteAttempt = onTagWriteAttempt;
 	}
 
 	updateSettings(settings: AretePluginSettings) {
@@ -52,54 +60,67 @@ export class GraphService {
 		}
 
 		let changed = false;
-		await editFrontmatter(this.app, file, (doc) => {
-			const rawTagsNode = doc.get('tags', true);
-			const rawTags =
-				rawTagsNode && typeof (rawTagsNode as any).toJSON === 'function'
-					? (rawTagsNode as any).toJSON()
-					: rawTagsNode;
-			if (this.hasExactTag(rawTags, prefix, tagToAdd)) return false;
+		const done = this.onTagWriteAttempt?.(file);
+		try {
+			await editFrontmatter(this.app, file, (doc) => {
+				const rawTagsNode = doc.get('tags', true);
+				const rawTags =
+					rawTagsNode && typeof (rawTagsNode as any).toJSON === 'function'
+						? (rawTagsNode as any).toJSON()
+						: rawTagsNode;
+				if (this.hasExactTag(rawTags, prefix, tagToAdd)) return false;
 
-			const tags: unknown[] =
-				rawTags == null ? [] : Array.isArray(rawTags) ? rawTags : [rawTags];
+				const tags: unknown[] =
+					rawTags == null ? [] : Array.isArray(rawTags) ? rawTags : [rawTags];
 
-			// 1. Remove existing retention tags
-			const nextTags = tags.filter((t) => !this.matchesPrefix(t, prefix));
+				// 1. Remove existing retention tags
+				const nextTags = tags.filter((t) => !this.matchesPrefix(t, prefix));
 
-			// 2. Add new tag
-			nextTags.push(tagToAdd);
+				// 2. Add new tag
+				nextTags.push(tagToAdd);
 
-			doc.set('tags', doc.createNode(nextTags));
-			changed = true;
-			return true;
-		});
+				doc.set('tags', doc.createNode(nextTags));
+				changed = true;
+				return true;
+			});
+		} finally {
+			done?.(changed);
+		}
 		return changed;
 	}
 
-	async clearGraphTags(file: TFile) {
+	async clearGraphTags(file: TFile): Promise<boolean> {
 		const prefix = this.normalizedPrefix();
-		if (!prefix) return;
+		if (!prefix) return false;
 
-		await editFrontmatter(this.app, file, (doc) => {
-			const rawTagsNode = doc.get('tags', true);
-			const rawTags =
-				rawTagsNode && typeof (rawTagsNode as any).toJSON === 'function'
-					? (rawTagsNode as any).toJSON()
-					: rawTagsNode;
-			if (rawTags == null) return false;
+		let changed = false;
+		const done = this.onTagWriteAttempt?.(file);
+		try {
+			await editFrontmatter(this.app, file, (doc) => {
+				const rawTagsNode = doc.get('tags', true);
+				const rawTags =
+					rawTagsNode && typeof (rawTagsNode as any).toJSON === 'function'
+						? (rawTagsNode as any).toJSON()
+						: rawTagsNode;
+				if (rawTags == null) return false;
 
-			const tags: unknown[] = Array.isArray(rawTags) ? rawTags : [rawTags];
+				const tags: unknown[] = Array.isArray(rawTags) ? rawTags : [rawTags];
 
-			// Remove all retention tags
-			const newTags = tags.filter((t) => !this.matchesPrefix(t, prefix));
+				// Remove all retention tags
+				const newTags = tags.filter((t) => !this.matchesPrefix(t, prefix));
 
-			// Only update if changes were made
-			if (newTags.length !== tags.length) {
-				doc.set('tags', doc.createNode(newTags));
-				return true;
-			}
-			return false;
-		});
+				// Only update if changes were made
+				if (newTags.length !== tags.length) {
+					doc.set('tags', doc.createNode(newTags));
+					changed = true;
+					return true;
+				}
+				return false;
+			});
+		} finally {
+			done?.(changed);
+		}
+		return changed;
 	}
 
 	calculateRetentionState(stats: ConceptStats): 'high' | 'med' | 'low' {
@@ -134,13 +155,31 @@ export class GraphService {
 			return list.some((t) => this.matchesPrefix(t, prefix));
 		});
 		let count = 0;
+		let failed = 0;
 		new Notice(`Clearing graph tags from ${files.length} files...`);
 
-		for (const file of files) {
-			await this.clearGraphTags(file);
-			count++;
-		}
+		let nextIdx = 0;
+		const workerCount = Math.min(GraphService.MAX_CONCURRENT_WRITES, files.length);
+		await Promise.all(
+			Array.from({ length: workerCount }, async () => {
+				while (nextIdx < files.length) {
+					const file = files[nextIdx++];
+					try {
+						if (await this.clearGraphTags(file)) {
+							count++;
+						}
+					} catch (e) {
+						failed++;
+						console.error(`[Arete] Failed to clear graph tags for ${file.path}:`, e);
+					}
+				}
+			}),
+		);
 
-		new Notice(`Cleared tags from ${count} files.`);
+		new Notice(
+			failed > 0
+				? `Cleared tags from ${count} files (${failed} failed; see console).`
+				: `Cleared tags from ${count} files.`,
+		);
 	}
 }

@@ -91,6 +91,8 @@ export default class AretePlugin extends Plugin {
 
 	// One sync-on-save timer per note, so editing B within the delay does not cancel A.
 	private syncOnSaveTimers: Map<string, number> = new Map();
+	// Paths with an active retention-tag-only write, suppressed from triggering sync_on_save.
+	private suppressedGraphTagWrites: Map<string, number> = new Map();
 
 	// Debounced save of the dashboard's `ui_expanded_*` settings, and what was last written.
 	private uiStateSaveTimer: number | null = null;
@@ -122,7 +124,14 @@ export default class AretePlugin extends Plugin {
 				this.areteClient,
 				this.statsCache,
 			);
-			this.graphService = new GraphService(this.app, this.settings);
+			this.graphService = new GraphService(this.app, this.settings, (file) => {
+				this.suppressedGraphTagWrites.set(file.path, Date.now() + 2000);
+				return (wrote: boolean) => {
+					if (!wrote) {
+						this.suppressedGraphTagWrites.delete(file.path);
+					}
+				};
+			});
 
 			// Initialize New Dashboard Services
 			this.linkCheckerService = new LinkCheckerService(this.app, this.checkService);
@@ -314,6 +323,11 @@ export default class AretePlugin extends Plugin {
 		this.registerEvent(
 			this.app.vault.on('modify', (file) => {
 				if (!(file instanceof TFile)) return;
+				const suppressUntil = this.suppressedGraphTagWrites.get(file.path);
+				if (suppressUntil !== undefined) {
+					this.suppressedGraphTagWrites.delete(file.path);
+					if (Date.now() <= suppressUntil) return;
+				}
 				if (
 					file.path.endsWith('.md') &&
 					mayAffectGraph(this.app.metadataCache.getFileCache(file))
@@ -529,24 +543,44 @@ export default class AretePlugin extends Plugin {
 	 * Post-refresh hook: update graph tags and YAML toolbar after stats refresh.
 	 */
 	async onStatsRefreshed(results: ConceptStats[]): Promise<void> {
-		await this.saveStats();
+		try {
+			await this.saveStats();
 
-		if (this.settings.graph_coloring_enabled) {
-			let updated = 0;
-			for (const concept of results) {
-				const file = this.app.vault.getAbstractFileByPath(concept.filePath);
-				if (file instanceof TFile) {
-					if (await this.graphService.updateGraphTags(file, concept)) {
-						updated++;
+			if (this.settings.graph_coloring_enabled) {
+				const targets: Array<{ file: TFile; concept: ConceptStats }> = [];
+				for (const concept of results) {
+					const file = this.app.vault.getAbstractFileByPath(concept.filePath);
+					if (file instanceof TFile) {
+						targets.push({ file, concept });
 					}
 				}
+				let updated = 0;
+				let nextIdx = 0;
+				const workerCount = Math.min(8, targets.length);
+				await Promise.all(
+					Array.from({ length: workerCount }, async () => {
+						while (nextIdx < targets.length) {
+							const { file, concept } = targets[nextIdx++];
+							try {
+								if (await this.graphService.updateGraphTags(file, concept)) {
+									updated++;
+								}
+							} catch (e) {
+								console.error(
+									`[Arete] Failed to update graph tags for ${file.path}:`,
+									e,
+								);
+							}
+						}
+					}),
+				);
+				if (updated > 0) {
+					new Notice('Graph tags updated.');
+				}
 			}
-			if (updated > 0) {
-				new Notice('Graph tags updated.');
-			}
+		} finally {
+			(this.app.workspace as any).trigger?.('arete:stats-updated');
 		}
-
-		(this.app.workspace as any).trigger?.('arete:stats-updated');
 	}
 
 	/** A sync the user asked for. While another runs, it says so and starts nothing. */

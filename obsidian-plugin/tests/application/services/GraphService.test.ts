@@ -114,7 +114,7 @@ describe('GraphService', () => {
 	test('clearAllTags iterates through vault markdown files', async () => {
 		const files = [{ path: '1.md' }, { path: '2.md' }] as TFile[];
 		(app.vault.getMarkdownFiles as jest.Mock).mockReturnValue(files);
-		service.clearGraphTags = jest.fn().mockResolvedValue(undefined);
+		service.clearGraphTags = jest.fn().mockResolvedValue(true);
 
 		await service.clearAllTags();
 		expect(service.clearGraphTags).toHaveBeenCalledTimes(2);
@@ -185,10 +185,39 @@ describe('GraphService', () => {
 				? { frontmatter: { tags: ['arete/retention/low'] } }
 				: { frontmatter: { tags: ['unrelated'] } },
 		);
-		service.clearGraphTags = jest.fn().mockResolvedValue(undefined);
+		service.clearGraphTags = jest.fn().mockResolvedValue(true);
 
 		await service.clearAllTags();
 		expect(service.clearGraphTags).toHaveBeenCalledTimes(1);
 		expect(service.clearGraphTags).toHaveBeenCalledWith(match);
+	});
+
+	test('clearAllTags continues past broken YAML files and counts only modified files', async () => {
+		const broken = { path: 'broken.md' } as TFile;
+		const unchanged = { path: 'unchanged.md' } as TFile;
+		const valid = { path: 'valid.md' } as TFile;
+		(app.vault.getMarkdownFiles as jest.Mock).mockReturnValue([broken, unchanged, valid]);
+		const contents: Record<string, string> = {
+			'broken.md': '---\ncards: [\n---\n',
+			'unchanged.md': '---\ntags: [other]\n---\n',
+			'valid.md': '---\ntags:\n  - arete/retention/low\n  - keep\n---\n',
+		};
+		(app.vault.process as jest.Mock).mockImplementation(
+			async (f: TFile, fn: (data: string) => string) => {
+				contents[f.path] = fn(contents[f.path]);
+				return contents[f.path];
+			},
+		);
+		const errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			await service.clearAllTags();
+			expect(contents['valid.md']).not.toContain('arete/retention/low');
+			expect(contents['valid.md']).toContain('keep');
+			expect(Notice).toHaveBeenCalledWith(
+				expect.stringContaining('Cleared tags from 1 files'),
+			);
+		} finally {
+			errSpy.mockRestore();
+		}
 	});
 });

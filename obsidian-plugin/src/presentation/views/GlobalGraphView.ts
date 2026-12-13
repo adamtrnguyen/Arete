@@ -137,20 +137,9 @@ export class GlobalGraphView extends ItemView {
 		this.detailPanel = body.createDiv({ cls: 'arete-global-graph-detail' });
 		this.renderDetailEmpty();
 
-		const seq = ++this.loadSeq;
-		try {
-			await this.loadData();
-			if (this.closed || seq !== this.loadSeq) return;
-			this.render();
-		} catch (e) {
-			if (this.closed || seq !== this.loadSeq) return;
-			console.error('[Arete] Failed to load global graph:', e);
-			this.renderEmpty(`Could not load the graph: ${(e as Error).message}`);
-		}
-
-		if (this.closed) return;
-
-		// Follow the canvas size; pause 3D RAF while 0x0 and resume on return.
+		// Register observers and theme listeners before awaiting loadData() so an early
+		// error or superseded load never leaves the view without resize/theme handling,
+		// and an early close cleans everything up via Component.unload().
 		const observer = observeElementResize(
 			this.graphContainer,
 			() => {
@@ -175,6 +164,17 @@ export class GlobalGraphView extends ItemView {
 
 		// 2D follows the theme through CSS; a 3D drawing repaints in place.
 		this.registerEvent(this.app.workspace.on('css-change', () => this.repaint3D?.()));
+
+		const seq = ++this.loadSeq;
+		try {
+			await this.loadData();
+			if (this.closed || seq !== this.loadSeq) return;
+			this.render();
+		} catch (e) {
+			if (this.closed || seq !== this.loadSeq) return;
+			console.error('[Arete] Failed to load global graph:', e);
+			this.renderEmpty(`Could not load the graph: ${(e as Error).message}`);
+		}
 	}
 
 	private async loadData(force = false): Promise<void> {

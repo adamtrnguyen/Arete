@@ -412,12 +412,13 @@ describe('GlobalGraphView search and resize', () => {
 		expect(onCanvasResize).toHaveBeenCalledTimes(2);
 	});
 
-	it('skips rendering and observer registration when closed before initial loadData finishes', async () => {
+	it('skips rendering and disconnects observer when closed before initial loadData finishes', async () => {
 		let resolveBuild!: () => void;
 		const observe = jest.fn();
+		const disconnect = jest.fn();
 		(global as any).ResizeObserver = class {
 			observe = observe;
-			disconnect() {}
+			disconnect = disconnect;
 		};
 		const resolver = {
 			buildGraph: jest.fn(() => new Promise<void>((r) => (resolveBuild = r))),
@@ -430,12 +431,46 @@ describe('GlobalGraphView search and resize', () => {
 		const renderSpy = jest.spyOn(view, 'render').mockImplementation(() => undefined);
 
 		const opening = view.onOpen();
+		// Listeners are wired before awaiting loadData so an early close cleans them up on unload.
+		expect(observe).toHaveBeenCalledTimes(1);
+		expect(view.registerEvent).toHaveBeenCalled();
+
 		await view.onClose();
+		view.unload();
 		resolveBuild();
 		await opening;
 
 		expect(renderSpy).not.toHaveBeenCalled();
-		expect(observe).not.toHaveBeenCalled();
-		expect(view.registerEvent).not.toHaveBeenCalled();
+		expect(disconnect).toHaveBeenCalledTimes(1);
+	});
+
+	it('still registers resize observer and css-change when initial loadData fails or is superseded', async () => {
+		let rejectFirst!: (err: Error) => void;
+		const observe = jest.fn();
+		(global as any).ResizeObserver = class {
+			observe = observe;
+			disconnect() {}
+		};
+		const resolver = {
+			buildGraph: jest.fn(() => new Promise<void>((_res, rej) => (rejectFirst = rej))),
+			getGlobalGraph: jest.fn(() => graph()),
+		};
+		const view: any = new GlobalGraphView({} as any, { dependencyResolver: resolver as any });
+		view.app = new (jest.requireMock('obsidian').App)();
+		view.registerEvent = jest.fn();
+		view.contentEl = createMockElement('div');
+		const errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const opening = view.onOpen();
+			// Superseded by a rebuild before first load settles.
+			view.loadSeq++;
+			rejectFirst(new Error('transient'));
+			await opening;
+
+			expect(observe).toHaveBeenCalledTimes(1);
+			expect(view.registerEvent).toHaveBeenCalled();
+		} finally {
+			errSpy.mockRestore();
+		}
 	});
 });

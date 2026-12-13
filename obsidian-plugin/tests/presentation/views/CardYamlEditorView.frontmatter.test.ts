@@ -151,6 +151,72 @@ describe('CardYamlEditorView: editing the card list in frontmatter', () => {
 			expect(after2).not.toContain('Front: {}');
 		});
 
+		it('serializes overlapping writes so vault.process calls never race', async () => {
+			const { view, app, fm } = makeView(cards());
+			await view.loadCards();
+
+			let active = 0;
+			let maxConcurrent = 0;
+			const origProcess = app.vault.process.getMockImplementation();
+			app.vault.process.mockImplementation(async (f: any, fn: (data: string) => string) => {
+				active++;
+				maxConcurrent = Math.max(maxConcurrent, active);
+				await new Promise((r) => setTimeout(r, 15));
+				try {
+					return await origProcess(f, fn);
+				} finally {
+					active--;
+				}
+			});
+
+			const p1 = view.syncToMain({
+				file: view.app.workspace.getActiveFile(),
+				cardIndex: 0,
+				mode: 'fields',
+				cardSnapshot: { ...view.cards[0], Back: 'edited' },
+			});
+			const p2 = view.deleteCard(2);
+			await Promise.all([p1, p2]);
+
+			expect(maxConcurrent).toBe(1);
+			expect(order(fm)).toEqual(['a', 'b']);
+			expect(fm.cards[0].Back).toBe('edited');
+		});
+
+		it('replays an external metadataCache change that arrived while a write was in flight', async () => {
+			const { view, app, fm, note } = makeView(cards());
+			await view.loadCards();
+
+			let finishWrite!: () => void;
+			const origProcess = app.vault.process.getMockImplementation();
+			app.vault.process.mockImplementationOnce(
+				async (f: any, fn: (data: string) => string) => {
+					const res = await origProcess(f, fn);
+					await new Promise<void>((r) => (finishWrite = r));
+					return res;
+				},
+			);
+
+			const writing = view.syncToMain({
+				file: note,
+				cardIndex: 0,
+				mode: 'fields',
+				cardSnapshot: { ...view.cards[0], Back: 'local-edit' },
+			});
+			await Promise.resolve();
+			await Promise.resolve();
+
+			// External writer (e.g. arete sync) updates note on disk with a newer mtime while write is in flight.
+			fm.cards[1].Front = 'Externally Updated';
+			note.stat.mtime += 10;
+			view.onFileParsed(note);
+
+			finishWrite();
+			await writing;
+
+			expect(view.cards[1].Front).toBe('Externally Updated');
+		});
+
 		it('does nothing without an active note', async () => {
 			const { view, app } = makeView(cards());
 			app.workspace.getActiveFile.mockReturnValue(null);

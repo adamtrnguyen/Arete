@@ -83,6 +83,9 @@ export class CardYamlEditorView extends ItemView {
 
 	private currentFilePath: string | null = null;
 	private inFlightWrites = 0;
+	private writeChain: Promise<void> = Promise.resolve();
+	private writeBusy = false;
+	private pendingExternalReload = false;
 	private ownWrite: { path: string; mtime: number } | null = null;
 	private hasParseError = false;
 	private viewMode: CardEditorViewMode = CardEditorViewMode.Fields;
@@ -736,6 +739,52 @@ export class CardYamlEditorView extends ItemView {
 		}
 	}
 
+	/** Serialize frontmatter writes one at a time; starts synchronously when idle. */
+	private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+		const start = () => task();
+		const run = !this.writeBusy
+			? (() => {
+					this.writeBusy = true;
+					try {
+						return start();
+					} catch (err) {
+						this.writeBusy = false;
+						return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+					}
+				})()
+			: this.writeChain.then(start, start);
+		const done = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		this.writeChain = done;
+		void done.then(() => {
+			if (this.writeChain === done) {
+				this.writeBusy = false;
+			}
+		});
+		return run;
+	}
+
+	/** Replay a metadataCache update that arrived while writes were in flight if cards changed. */
+	private drainExternalReload(): void {
+		if (this.inFlightWrites !== 0 || !this.pendingExternalReload) return;
+		this.pendingExternalReload = false;
+		const activeFile = this.app.workspace.getActiveFile();
+		if (!activeFile || activeFile.path !== this.currentFilePath) return;
+		const cache = this.app.metadataCache.getFileCache(activeFile);
+		const cachedCards = Array.isArray(cache?.frontmatter?.cards)
+			? cache.frontmatter.cards.map((c: CardData) => cloneValue(c))
+			: [];
+		if (JSON.stringify(cachedCards) !== JSON.stringify(this.cards)) {
+			this.ownWrite = null;
+			if (this.pendingSync?.file.path === activeFile.path) {
+				this.cancelPendingSync();
+			}
+			this.syncFromMain();
+		}
+	}
+
 	private async syncToMain(payload?: PendingSync): Promise<boolean> {
 		const target = payload ?? this.capturePendingSync();
 		if (!target) return true;
@@ -762,32 +811,35 @@ export class CardYamlEditorView extends ItemView {
 		}
 
 		const written: { card: CardData | null; index: number } = { card: null, index: -1 };
+		const cardToWrite = updatedCard;
 
 		this.inFlightWrites++;
 		try {
-			await editFrontmatter(this.app, target.file, (doc) => {
-				const cardsNode = doc.get('cards', true);
-				if (!isSeq(cardsNode)) return false;
-				let writeIndex = target.cardIndex;
-				const currentItem = cardsNode.items[writeIndex];
-				const currentId = isMap(currentItem) ? currentItem.get('id') : undefined;
-				if (target.cardId && currentId !== target.cardId) {
-					const found = cardsNode.items.findIndex(
-						(c) => isMap(c) && c.get('id') === target.cardId,
-					);
-					if (found === -1) return false;
-					writeIndex = found;
-				}
-				const existingNode = cardsNode.items[writeIndex];
-				if (!isMap(existingNode)) return false;
-				const existingObj = existingNode.toJSON() as CardData;
-				const merged = this.mergeSyncMetadata(existingObj, updatedCard);
-				syncYamlMap(doc, existingNode, merged);
-				written.card = cloneValue(merged);
-				written.index = writeIndex;
-				return true;
+			await this.enqueueWrite(async () => {
+				await editFrontmatter(this.app, target.file, (doc) => {
+					const cardsNode = doc.get('cards', true);
+					if (!isSeq(cardsNode)) return false;
+					let writeIndex = target.cardIndex;
+					const currentItem = cardsNode.items[writeIndex];
+					const currentId = isMap(currentItem) ? currentItem.get('id') : undefined;
+					if (target.cardId && currentId !== target.cardId) {
+						const found = cardsNode.items.findIndex(
+							(c) => isMap(c) && c.get('id') === target.cardId,
+						);
+						if (found === -1) return false;
+						writeIndex = found;
+					}
+					const existingNode = cardsNode.items[writeIndex];
+					if (!isMap(existingNode)) return false;
+					const existingObj = existingNode.toJSON() as CardData;
+					const merged = this.mergeSyncMetadata(existingObj, cardToWrite);
+					syncYamlMap(doc, existingNode, merged);
+					written.card = cloneValue(merged);
+					written.index = writeIndex;
+					return true;
+				});
+				this.recordOwnWrite(target.file);
 			});
-			this.recordOwnWrite(target.file);
 		} finally {
 			this.inFlightWrites--;
 		}
@@ -818,6 +870,7 @@ export class CardYamlEditorView extends ItemView {
 				}
 			}
 		}
+		this.drainExternalReload();
 		return true;
 	}
 
@@ -829,7 +882,10 @@ export class CardYamlEditorView extends ItemView {
 	onFileParsed(file: TFile) {
 		const activeFile = this.app.workspace.getActiveFile();
 		if (!activeFile || activeFile.path !== file.path) return;
-		if (this.inFlightWrites > 0) return;
+		if (this.inFlightWrites > 0) {
+			this.pendingExternalReload = true;
+			return;
+		}
 		if (
 			this.ownWrite !== null &&
 			this.ownWrite.path === file.path &&
@@ -987,26 +1043,34 @@ export class CardYamlEditorView extends ItemView {
 		if (!(await this.flushPendingSync())) return;
 
 		let updatedCards: CardData[] | null = null;
+		let failed = false;
 		this.inFlightWrites++;
 		try {
-			await editFrontmatter(this.app, activeFile, (doc) => {
-				if (!mutate(doc)) return false;
-				const cardsNode = doc.get('cards', true);
-				if (isSeq(cardsNode)) {
-					const raw = cardsNode.toJSON();
-					if (Array.isArray(raw)) {
-						updatedCards = raw.map((c) => cloneValue(c as CardData));
+			await this.enqueueWrite(async () => {
+				await editFrontmatter(this.app, activeFile, (doc) => {
+					if (!mutate(doc)) return false;
+					const cardsNode = doc.get('cards', true);
+					if (isSeq(cardsNode)) {
+						const raw = cardsNode.toJSON();
+						if (Array.isArray(raw)) {
+							updatedCards = raw.map((c) => cloneValue(c as CardData));
+						}
 					}
-				}
-				return true;
+					return true;
+				});
+				this.recordOwnWrite(activeFile);
 			});
-			this.recordOwnWrite(activeFile);
 		} catch (e) {
+			failed = true;
 			console.error(`[Arete] Failed to ${errorLabel}:`, e);
 			new Notice(`Failed to ${errorLabel}.`);
-			return;
 		} finally {
 			this.inFlightWrites--;
+		}
+
+		if (failed) {
+			this.drainExternalReload();
+			return;
 		}
 
 		if (updatedCards) {
@@ -1017,6 +1081,7 @@ export class CardYamlEditorView extends ItemView {
 		this.currentCardIndex = nextIndex(this.cards.length);
 		this.renderIndex();
 		this.refreshActiveView();
+		this.drainExternalReload();
 	}
 
 	async addCard() {
