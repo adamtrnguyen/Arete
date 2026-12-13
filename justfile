@@ -47,8 +47,8 @@ test *args:
 
 # Focused verification (Z3 proofs, Hypothesis planner fuzzers, real-adapter state machines).
 # The ordinary test recipe already discovers tests/verification.
-verification:
-    {{PYTEST}} tests/verification -q
+verification *args:
+    {{PYTEST}} tests/verification -n {{WORKERS}} -q {{args}}
 
 # Run backend integration tests (auto-starts Docker, random port)
 test-integration *args:
@@ -220,14 +220,31 @@ qa:
 # --- Diagnostics & Audits (on-demand; outside `qa`) ---
 
 # Supply-chain CVE audit for runtime deps (requires network; runs in CI + release).
+# Runs Python and npm audits concurrently and reports both failures if either fails.
 # orjson 3.11.9 is pulled transitively by anki==26.8.1 and not imported by Arete;
 # --ignore-until-fixed re-enables each advisory the moment an upstream fix ships.
 security:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    logs=$(mktemp -d "${TMPDIR:-/tmp}/security.XXXXXX")
+    trap 'rm -rf "$logs"' EXIT
     uv audit --locked --no-dev --preview-features audit-command \
         --ignore-until-fixed PYSEC-2026-4403 \
         --ignore-until-fixed PYSEC-2026-4405 \
-        --ignore-until-fixed PYSEC-2026-4406
-    {{NPM}} audit --omit=dev --audit-level=high
+        --ignore-until-fixed PYSEC-2026-4406 >"$logs/python.out" 2>&1 &
+    pid_py=$!
+    {{NPM}} audit --omit=dev --audit-level=high >"$logs/npm.out" 2>&1 &
+    pid_npm=$!
+    failed=""
+    wait "$pid_py" || failed="$failed python"
+    wait "$pid_npm" || failed="$failed npm"
+    echo "== security: python (uv audit) =="; cat "$logs/python.out"; echo ""
+    echo "== security: obsidian-plugin (npm audit) =="; cat "$logs/npm.out"; echo ""
+    if [ -n "$failed" ]; then
+        echo "SECURITY AUDIT FAILED:$failed"
+        exit 1
+    fi
+    echo "Security audit passed: python npm."
 
 # Copy-paste duplication scan across Python and TypeScript source trees
 dupes:
