@@ -20,9 +20,13 @@ from tests.e2e.conftest import PROFILE, make_anki_base
 
 def _reference(col: Collection, nids: list) -> list[CardStatsAggregate]:
     out = []
+    seen_cids: set[int] = set()
     for nid in nids:
         try:
             for cid in col.find_cards(f"nid:{nid}"):
+                if cid in seen_cids:
+                    continue
+                seen_cids.add(cid)
                 card = col.get_card(cid)
                 deck = col.decks.get(card.did)
                 last = col.db.scalar("SELECT MAX(id) FROM revlog WHERE cid = ?", cid)

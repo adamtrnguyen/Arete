@@ -97,15 +97,19 @@ export class DependencyResolver {
 			file.cardIds.push(node.id);
 		}
 
-		// Collect ALL edges
+		// Collect ALL edges whose target exists in the loaded graph
 		const requiresEdges: DependencyEdge[] = [];
 		const relatedEdges: DependencyEdge[] = [];
 		for (const node of allNodes) {
 			for (const prereqId of this.graphBuilder.getPrerequisites(node.id)) {
-				requiresEdges.push({ type: 'requires', fromId: node.id, toId: prereqId });
+				if (this.graphBuilder.hasNode(prereqId)) {
+					requiresEdges.push({ type: 'requires', fromId: node.id, toId: prereqId });
+				}
 			}
 			for (const relId of this.graphBuilder.getRelated(node.id)) {
-				relatedEdges.push({ type: 'related', fromId: node.id, toId: relId });
+				if (this.graphBuilder.hasNode(relId)) {
+					relatedEdges.push({ type: 'related', fromId: node.id, toId: relId });
+				}
 			}
 		}
 
@@ -134,9 +138,9 @@ export class DependencyResolver {
 		this.walk(cardId, depth, prereqIds, (id) => this.graphBuilder.getPrerequisites(id));
 		this.walk(cardId, depth, dependentIds, (id) => this.graphBuilder.getDependents(id));
 
-		// Get direct related
+		// Get direct related (never list center as related to itself)
 		for (const relId of this.graphBuilder.getRelated(cardId)) {
-			if (this.graphBuilder.hasNode(relId)) {
+			if (relId !== cardId && this.graphBuilder.hasNode(relId)) {
 				relatedIds.add(relId);
 			}
 		}
@@ -218,12 +222,10 @@ export class DependencyResolver {
 			if (distance >= maxDepth) continue;
 
 			for (const nid of getNeighbors(id)) {
-				if (this.graphBuilder.hasNode(nid)) {
+				if (this.graphBuilder.hasNode(nid) && !visited.has(nid)) {
+					visited.add(nid);
 					collected.add(nid);
-					if (!visited.has(nid)) {
-						visited.add(nid);
-						queue.push({ id: nid, distance: distance + 1 });
-					}
+					queue.push({ id: nid, distance: distance + 1 });
 				}
 			}
 		}

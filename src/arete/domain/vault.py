@@ -65,7 +65,11 @@ def extract_card_fields(
         if not fields["Text"]:
             return None, "Cloze card requires non-empty 'Text'."
         return fields, None
-    fields = {k: sanitize_scalar(v) for k, v in card.items() if k not in ARETE_CARD_KEYS}
+    fields = {
+        str(k): sanitize_scalar(v)
+        for k, v in card.items()
+        if k not in ARETE_CARD_KEYS and not (isinstance(k, str) and k.startswith("__"))
+    }
     if not fields:
         return None, f"custom model '{model}' has no content fields."
     return fields, None

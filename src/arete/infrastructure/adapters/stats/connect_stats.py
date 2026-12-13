@@ -83,9 +83,10 @@ class ConnectStatsRepository(StatsRepository):
 
         stats_list: list[CardStatsAggregate] = []
 
+        unique_nids = list(dict.fromkeys(nids))
         # A failed read raises: stats with a chunk missing would look complete.
-        for i in range(0, len(nids), CHUNK_SIZE):
-            chunk = nids[i : i + CHUNK_SIZE]
+        for i in range(0, len(unique_nids), CHUNK_SIZE):
+            chunk = unique_nids[i : i + CHUNK_SIZE]
 
             # 1. Find cards
             query = " OR ".join([f"nid:{n}" for n in chunk])

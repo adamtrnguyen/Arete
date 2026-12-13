@@ -60,6 +60,14 @@ export class TemplateRenderer {
 		return names;
 	}
 
+	private static escapeHtml(text: string): string {
+		return text
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;');
+	}
+
 	/**
 	 * Rewrite Anki's field filters, which Mustache cannot evaluate ({{cloze:F}},
 	 * {{type:F}}, {{text:F}}), into plain variables whose values are computed here.
@@ -80,7 +88,8 @@ export class TemplateRenderer {
 					.split(':')
 					.map((f) => f.trim())
 					.filter(Boolean);
-				const key = `__${filters.join('_')}_${side}_${field}`.replace(/\W/g, '_');
+				// Use a unique index so fields like "Back Extra" vs "Back-Extra" or non-ASCII names never collide.
+				const key = `__arete_filter_${Object.keys(derived).length}`;
 				let value = fields[field] ?? '';
 				// Apply filters right-to-left (innermost first), matching Anki.
 				for (let i = filters.length - 1; i >= 0; i--) {
@@ -93,11 +102,12 @@ export class TemplateRenderer {
 								? '<span class="arete-type-answer">type answer</span>'
 								: value;
 					} else if (kind === 'hint') {
+						const summary = TemplateRenderer.escapeHtml(field);
 						// Blank lines inside <details> let CommonMark/Obsidian parse inner Markdown and math.
 						value = value
 							? mode === 'obsidian'
-								? `<details class="arete-hint"><summary>${field}</summary>\n\n${value}\n\n</details>`
-								: `<details class="arete-hint"><summary>${field}</summary>${value}</details>`
+								? `<details class="arete-hint"><summary>${summary}</summary>\n\n${value}\n\n</details>`
+								: `<details class="arete-hint"><summary>${summary}</summary>${value}</details>`
 							: '';
 					} else if (kind === 'text') {
 						value = value.replace(/<[^>]*>/g, '');
@@ -187,15 +197,16 @@ export class TemplateRenderer {
 			derived,
 			this.mode,
 		);
-		const frontTemplate = cardTemplates['Front']
-			? TemplateRenderer.expandFilters(
-					cardTemplates['Front'],
-					fields,
-					'Front',
-					derived,
-					this.mode,
-				)
-			: undefined;
+		const frontTemplate =
+			templateType === 'Back' && cardTemplates['Front']
+				? TemplateRenderer.expandFilters(
+						cardTemplates['Front'],
+						fields,
+						'Front',
+						derived,
+						this.mode,
+					)
+				: undefined;
 		fields = { ...fields, ...derived };
 
 		const view: Record<string, string> = {};

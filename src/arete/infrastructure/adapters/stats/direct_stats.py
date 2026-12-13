@@ -86,9 +86,9 @@ class DirectStatsRepository(StatsRepository):
             deck_names: dict[int, str] = {}
             fronts: dict[int, str | None] = {}
 
-            for nid in nids:
-                key = _as_int(nid)
-                for cid in cids_of.get(key, []) if key is not None else []:
+            unique_nids = list(dict.fromkeys(n for n in map(_as_int, nids) if n is not None))
+            for nid in unique_nids:
+                for cid in cids_of.get(nid, []):
                     card = col.get_card(cast(Any, cid))
                     home_did = _optional_positive_int(getattr(card, "odid", None)) or card.did
                     if home_did not in deck_names:

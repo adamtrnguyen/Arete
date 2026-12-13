@@ -73,11 +73,14 @@ function roleForKey(key: string): CardFieldRole {
 }
 
 function isPotentialCardsTrigger(trimmed: string): boolean {
-	// Match unquoted/quoted `cards:`, flow root `{...}`, or explicit key `?`.
+	// Match unquoted/quoted `cards:`, flow root `{...}`, explicit key `?`, or YAML tags/anchors
+	// (`!`, `&`) that can prefix a root flow mapping or `cards` key.
 	return (
 		/^["']?cards["']?[ \t]*(?::|$)/.test(trimmed) ||
 		trimmed.startsWith('{') ||
-		trimmed.startsWith('?')
+		trimmed.startsWith('?') ||
+		trimmed.startsWith('!') ||
+		trimmed.startsWith('&')
 	);
 }
 

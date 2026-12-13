@@ -83,9 +83,9 @@ def _check_arete_flags(meta: dict, result: ValidationResult) -> None:
     has_card_decks = (
         isinstance(cards, list)
         and bool(cards)
-        and all(isinstance(c, dict) and bool(c.get("deck")) for c in cards)
+        and all(isinstance(c, dict) and bool(sanitize(c.get("deck")).strip()) for c in cards)
     )
-    if not meta.get("deck") and not has_card_decks:
+    if not sanitize(meta.get("deck")).strip() and not has_card_decks:
         result.ok = False
         result.errors.append(
             {
@@ -187,7 +187,7 @@ def _check_single_card(
         )
         return
 
-    keys = {k for k in card.keys() if not k.startswith("__")}
+    keys = {k for k in card.keys() if not (isinstance(k, str) and k.startswith("__"))}
     if not keys:
         result.ok = False
         result.errors.append(
