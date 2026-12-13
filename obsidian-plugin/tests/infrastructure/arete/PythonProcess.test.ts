@@ -130,12 +130,16 @@ describe('resolvePythonCommand', () => {
 		}
 	});
 
-	test('empty string parts in python_path are filtered out', () => {
+	test('empty string parts and empty quotes in python_path fall back safely', () => {
 		const settings = { ...baseSettings, python_path: 'python3  ' };
 		const result = resolvePythonCommand(settings);
 		expect(result.cmd).toBe('python3');
 		// No empty string args
 		expect(result.args.every((a) => a.trim() !== '')).toBe(true);
+
+		const emptyQuoted = resolvePythonCommand({ ...baseSettings, python_path: '""' });
+		expect(emptyQuoted.cmd).toBe('python3');
+		expect(emptyQuoted.args).toEqual(['-m', 'arete']);
 	});
 });
 
@@ -153,6 +157,7 @@ describe('AreteProcesses', () => {
 		expect(spawn).toHaveBeenCalledWith('python3', ['-m', 'arete', 'anki', 'decks'], {
 			cwd: '/project',
 			env: { A: '1', ARETE_VAULT_ROOT: '/vault' },
+			windowsHide: true,
 		});
 		expect(processes.size).toBe(1);
 		child.emit('close', 0, null);

@@ -24,7 +24,10 @@ export function splitCommand(setting: string): string[] {
 		if (existsSync(expanded)) return [expanded];
 	}
 	const words: string[] = [];
-	for (const m of trimmed.matchAll(/"([^"]*)"|(\S+)/g)) words.push(m[1] ?? m[2]);
+	for (const m of trimmed.matchAll(/"([^"]*)"|(\S+)/g)) {
+		const word = m[1] ?? m[2];
+		if (word) words.push(word);
+	}
 	return words;
 }
 
@@ -65,7 +68,7 @@ export function resolvePythonCommand(
 	const projectRoot = expandHome(settings.project_root || '');
 
 	const parts = splitCommand(pythonSetting);
-	const rawCmd = expandHome(parts[0]);
+	const rawCmd = expandHome(parts[0] || 'python3');
 	const cmd = win && rawCmd === 'python3' ? 'python' : rawCmd;
 	const args = parts.slice(1);
 	const env: Record<string, string | undefined> = Object.assign({}, process.env);
@@ -188,7 +191,11 @@ export class AreteProcesses {
 			);
 		}
 		const withVault = this.vaultRoot ? { ...env, ARETE_VAULT_ROOT: this.vaultRoot } : env;
-		const child = spawn(command.cmd, args, { cwd: command.cwd, env: withVault });
+		const child = spawn(command.cmd, args, {
+			cwd: command.cwd,
+			env: withVault,
+			windowsHide: true,
+		});
 		// Decode as text across chunk boundaries: a UTF-8 character split between two
 		// chunks would otherwise become two replacement characters. The CLI prints UTF-8.
 		child.stdout?.setEncoding('utf8');

@@ -74,20 +74,31 @@ describe('AreteClient: one `arete` process per call, JSON on stdout', () => {
 			await expect(promise).resolves.toBe(false);
 		});
 
-		it('browse passes the query', async () => {
+		it('browse passes the query safely using --query=...', async () => {
 			const child = cli();
-			const promise = client.browse('nid:123');
+			const promise = client.browse('-tag:suspended nid:123');
 			reply(child, '{"ok": true}');
 			await expect(promise).resolves.toBe(true);
-			expect(areteArgs()).toEqual(['anki', 'browse', '--query', 'nid:123', ...BACKEND]);
+			expect(areteArgs()).toEqual([
+				'anki',
+				'browse',
+				'--query=-tag:suspended nid:123',
+				...BACKEND,
+			]);
 		});
 
 		it('model styling returns the css, or an empty string when there is none', async () => {
 			let child = cli();
-			let promise = client.modelStyling('Basic (and reversed)');
+			let promise = client.modelStyling('--Basic (and reversed)');
 			reply(child, '{"css": ".c{}"}');
 			await expect(promise).resolves.toBe('.c{}');
-			expect(areteArgs()).toEqual(['anki', 'model-css', 'Basic (and reversed)', ...BACKEND]);
+			expect(areteArgs()).toEqual([
+				'anki',
+				'model-css',
+				...BACKEND,
+				'--',
+				'--Basic (and reversed)',
+			]);
 
 			child = cli();
 			promise = client.modelStyling('Basic');
@@ -97,10 +108,10 @@ describe('AreteClient: one `arete` process per call, JSON on stdout', () => {
 
 		it('model templates returns what the CLI printed', async () => {
 			const child = cli();
-			const promise = client.modelTemplates('Basic');
+			const promise = client.modelTemplates('-Custom');
 			reply(child, '{"Card 1": {"Front": "F", "Back": "B"}}');
 			await expect(promise).resolves.toEqual({ 'Card 1': { Front: 'F', Back: 'B' } });
-			expect(areteArgs()).toEqual(['anki', 'model-templates', 'Basic', ...BACKEND]);
+			expect(areteArgs()).toEqual(['anki', 'model-templates', ...BACKEND, '--', '-Custom']);
 		});
 
 		it('fetchGraph runs `graph export <vault>` with no backend flags', async () => {
@@ -158,8 +169,7 @@ describe('AreteClient: one `arete` process per call, JSON on stdout', () => {
 				'3',
 				'--max-cards',
 				'25',
-				'--deck',
-				'Math',
+				'--deck=Math',
 				...BACKEND,
 			]);
 		});
@@ -178,12 +188,12 @@ describe('AreteClient: one `arete` process per call, JSON on stdout', () => {
 			expect(areteArgs()).not.toContain('--cross-deck');
 		});
 
-		it('buildStudyQueue passes --cross-deck when requested with a deck filter', async () => {
+		it('buildStudyQueue passes --cross-deck and leading-dash deck names safely', async () => {
 			const child = cli();
-			const promise = client.buildStudyQueue('Math', 3, 25, true);
+			const promise = client.buildStudyQueue('-Math', 3, 25, true);
 			reply(child, '{}');
 			await promise;
-			expect(areteArgs()).toContain('--deck');
+			expect(areteArgs()).toContain('--deck=-Math');
 			expect(areteArgs()).toContain('--cross-deck');
 		});
 

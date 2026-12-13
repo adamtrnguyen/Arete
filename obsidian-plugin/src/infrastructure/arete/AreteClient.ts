@@ -69,19 +69,33 @@ export class AreteClient
 	}
 
 	async browse(query: string): Promise<boolean> {
-		const res = await this.runAnki(['browse', '--query', query]);
+		const res = await this.runAnki(['browse', `--query=${query}`]);
 		return res?.ok === true;
 	}
 
 	async modelStyling(modelName: string): Promise<string> {
-		const res = await this.runAnki(['model-css', modelName]);
+		const res = await this.runCLI([
+			'anki',
+			'model-css',
+			...this.backendArgs(),
+			'--',
+			modelName,
+		]);
 		return res?.css || '';
 	}
 
 	async modelTemplates(
 		modelName: string,
 	): Promise<Record<string, { Front: string; Back: string }>> {
-		return (await this.runAnki(['model-templates', modelName])) || {};
+		return (
+			(await this.runCLI([
+				'anki',
+				'model-templates',
+				...this.backendArgs(),
+				'--',
+				modelName,
+			])) || {}
+		);
 	}
 
 	/** The resolved dependency graph; resolution happens in Python only. */
@@ -110,7 +124,7 @@ export class AreteClient
 		const args = ['queue', this.vaultRoot, '--dry-run', '--json'];
 		args.push('--depth', String(depth), '--max-cards', String(maxCards));
 		if (deck) {
-			args.push('--deck', deck);
+			args.push(`--deck=${deck}`);
 			if (crossDeck) args.push('--cross-deck');
 		}
 		const res = await this.runCLI([...args, ...this.backendArgs()]);

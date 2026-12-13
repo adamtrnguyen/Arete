@@ -116,11 +116,19 @@ function check(cli: Cli, argv: string[]): string[] {
 	if (!cmd) return [...errors, `no command "arete ${key}"`];
 
 	let positional = 0;
+	let endOfOptions = false;
 	while (i < argv.length) {
 		const tok = argv[i];
-		if (tok.startsWith('--')) {
-			if (!cmd.options.has(tok)) errors.push(`"arete ${key}" has no option ${tok}`);
-			i += cmd.flags.has(tok) ? 1 : 2;
+		if (!endOfOptions && tok === '--') {
+			endOfOptions = true;
+			i++;
+			continue;
+		}
+		if (!endOfOptions && tok.startsWith('--')) {
+			const eq = tok.indexOf('=');
+			const opt = eq === -1 ? tok : tok.slice(0, eq);
+			if (!cmd.options.has(opt)) errors.push(`"arete ${key}" has no option ${opt}`);
+			i += eq !== -1 || cmd.flags.has(opt) ? 1 : 2;
 		} else {
 			positional++;
 			i++;
