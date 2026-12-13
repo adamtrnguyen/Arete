@@ -296,7 +296,7 @@ def _resolve_reference(
 
 
 def detect_cycles(graph: DependencyGraph) -> list[list[str]]:
-    """Detect all cycles in the requires graph.
+    """Detect all cycles in the requires graph (including self-loops).
 
     Returns a list of strongly connected components (cycles).
     Each cycle is a list of card IDs that form a co-requisite group.
@@ -306,7 +306,11 @@ def detect_cycles(graph: DependencyGraph) -> list[list[str]]:
     if nx.is_directed_acyclic_graph(graph._graph):
         return []
 
-    return [list(scc) for scc in nx.strongly_connected_components(graph._graph) if len(scc) > 1]
+    return [
+        list(scc)
+        for scc in nx.strongly_connected_components(graph._graph)
+        if len(scc) > 1 or any(graph._graph.has_edge(n, n) for n in scc)
+    ]
 
 
 def find_isolated_nodes(graph: DependencyGraph) -> list[str]:

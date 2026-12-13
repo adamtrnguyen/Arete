@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -475,7 +475,7 @@ async def _run_prune_stage(
     config: AppConfig,
     recorder: RunRecorder,
     anki_bridge: SyncBackend,
-    vault_service: VaultService,
+    unreadable: Sequence[tuple[Path, str]],
     unparsed_files: list[Path],
     scanned: VaultClaims,
     logger: logging.Logger,
@@ -486,7 +486,7 @@ async def _run_prune_stage(
     """Stage 5: prune orphaned Arete notes/decks unless unreadable files block safe pruning."""
     if not config.prune:
         return None
-    blockers = [f"{p.name} ({why})" for p, why in vault_service.unreadable]
+    blockers = [f"{p.name} ({why})" for p, why in unreadable]
     blockers += [f"{p.name} (parse crashed)" for p in unparsed_files]
     if blockers:
         msg = (
@@ -529,24 +529,19 @@ async def run_pipeline(
         parser.dry_run = config.dry_run
     recorder = RunRecorder()
 
-    # -------- Stage 1: vault snapshot --------
+    # -------- Stage 1: immutable vault snapshot --------
     logger.info("[pipeline] Scanning vault...")
-    if isinstance(vault_service, VaultService):
-        snap = vault_service.snapshot()
-        compatible: list[tuple[Path, dict[str, Any], bool]] = [
-            (f.path, f.meta, f.is_fresh) for f in snap.files
-        ]
-        unreadable = list(snap.unreadable)
-    else:
-        compatible = list(vault_service.scan_for_compatible_files())
-        unreadable = list(vault_service.unreadable)
+    snap = vault_service.snapshot()
+    compatible: list[tuple[Path, dict[str, Any], bool]] = [
+        (f.path, f.meta, f.is_fresh) for f in snap.files
+    ]
 
     logger.info(f"[filter] compatible files: {len(compatible)}")
     logger.debug("Compatible files:")
     for c in compatible:
         logger.debug(f"  - {c[0]} (fresh={c[2]})")
 
-    for bad_path, why in unreadable:
+    for bad_path, why in snap.unreadable:
         logger.error(f"[vault-error] {bad_path}: unreadable Arete file ({why})")
         recorder.add_error(bad_path, f"unreadable Arete file ({why})")
 
@@ -607,7 +602,7 @@ async def run_pipeline(
         config,
         recorder,
         anki_bridge,
-        vault_service,
+        snap.unreadable,
         unparsed_files,
         scanned,
         logger,

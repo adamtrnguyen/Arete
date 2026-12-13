@@ -1,5 +1,8 @@
 """Z3 proofs and negative controls for pure sync, prune, cache, media, and queue invariants."""
 
+import ast
+import inspect
+import textwrap
 from itertools import product
 
 import z3 as z
@@ -12,6 +15,7 @@ from arete.domain.reconciliation import (
     allow_media_copy,
     allow_prune,
     allow_queue_card,
+    choose_tagged,
     orphan,
 )
 
@@ -41,6 +45,66 @@ def symbolic(predicate, *args):
     )
 
 
+def _expr_to_z3(node: ast.expr, env: dict[str, z.ExprRef]) -> z.ExprRef:
+    """Compile a pure Python expression AST directly to a Z3 term (no manual transcription)."""
+    if isinstance(node, ast.Name):
+        return env[node.id]
+    if isinstance(node, ast.Constant):
+        return z.BoolVal(node.value) if isinstance(node.value, bool) else z.IntVal(int(node.value))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return z.Not(_expr_to_z3(node.operand, env))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return -_expr_to_z3(node.operand, env)
+    if isinstance(node, ast.BoolOp):
+        vals = [_expr_to_z3(v, env) for v in node.values]
+        return z.And(*vals) if isinstance(node.op, ast.And) else z.Or(*vals)
+    if isinstance(node, ast.IfExp):
+        return z.If(
+            _expr_to_z3(node.test, env),
+            _expr_to_z3(node.body, env),
+            _expr_to_z3(node.orelse, env),
+        )
+    if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        lhs = _expr_to_z3(node.left, env)
+        rhs = _expr_to_z3(node.comparators[0], env)
+        op = node.ops[0]
+        cmp_map = {
+            ast.Eq: lambda a, b: a == b,
+            ast.NotEq: lambda a, b: a != b,
+            ast.Lt: lambda a, b: a < b,
+            ast.LtE: lambda a, b: a <= b,
+            ast.Gt: lambda a, b: a > b,
+            ast.GtE: lambda a, b: a >= b,
+        }
+        return cmp_map[type(op)](lhs, rhs)
+    raise TypeError(f"Unsupported AST node in symbolic lifter: {ast.dump(node)}")
+
+
+def _stmts_to_z3(stmts: list[ast.stmt], env: dict[str, z.ExprRef]) -> z.ExprRef:
+    """Compile a sequence of early-return `if` / `return` statements directly to a Z3 term."""
+    for idx, stmt in enumerate(stmts):
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+            continue  # docstring
+        if isinstance(stmt, ast.Return) and stmt.value is not None:
+            return _expr_to_z3(stmt.value, env)
+        if isinstance(stmt, ast.If):
+            cond = _expr_to_z3(stmt.test, env)
+            then_val = _stmts_to_z3(stmt.body, env)
+            else_val = _stmts_to_z3(stmt.orelse or stmts[idx + 1 :], env)
+            return z.If(cond, then_val, else_val)
+    raise ValueError("Function body did not terminate with a return statement")
+
+
+def lift_function(fn, *args: z.ExprRef) -> z.ExprRef:
+    """Lift a pure Python decision function's actual AST directly into a Z3 expression."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    fdef = next(n for n in tree.body if isinstance(n, ast.FunctionDef))
+    param_names = [a.arg for a in fdef.args.args]
+    assert len(param_names) == len(args)
+    env = dict(zip(param_names, args, strict=True))
+    return _stmts_to_z3(fdef.body, env)
+
+
 def test_tag_fold():
     # Prefix summary and arbitrary available witness from the prefix.
     hits, count, best, nid, witness = z.Ints("hits count best nid witness")
@@ -58,13 +122,19 @@ def test_tag_fold():
     def precedes(i, p, j, q):
         return z.Or(z.And(p, z.Not(q)), z.And(p == q, i <= j))
 
-    # The step contract is checked against the Python body by Nagini.
+    # Lift the actual Python AST of `choose_tagged` directly into Z3 (zero manual transcription).
+    new = lift_function(choose_tagged, best, match, nid, free, equal)
     take = z.And(free, z.Or(best <= 0, precedes(nid, equal, best, match)))
-    new = z.If(take, nid, z.If(best > 0, best, -1))
     preferred = z.If(take, equal, match)
     pre = [shape(hits, count, best), nid > 0]
     prove("empty", [], shape(0, 0, 0))
     prove("prefix", pre, shape(hits + 1, count + z.If(free, 1, 0), new))
+    prove("step result range", [best >= -1, nid > 0], z.Or(new == -1, new > 0))
+    prove(
+        "blocked preserves best or marks -1",
+        [best >= -1, nid > 0, z.Not(free)],
+        z.If(best > 0, new == best, new == -1),
+    )
     prove(
         "membership",
         pre,
@@ -81,6 +151,23 @@ def test_tag_fold():
         pre + [count > 0, witness > 0, precedes(best, match, witness, other)],
         precedes(new, preferred, witness, other),
     )
+
+    # Negative control: lifting a mutated body that returns 0 instead of -1 on blocked hits fails.
+    def _buggy_choose_tagged(
+        best: int, best_matches: bool, nid: int, free: bool, matches: bool
+    ) -> int:
+        if not free:
+            return best if best > 0 else 0
+        if best <= 0:
+            return nid
+        if matches != best_matches:
+            return nid if matches else best
+        return nid if nid < best else best
+
+    bad_new = lift_function(_buggy_choose_tagged, best, match, nid, free, equal)
+    s = z.Solver()
+    s.add(best >= -1, nid > 0, z.Not(z.Or(bad_new == -1, bad_new > 0)))
+    assert s.check() == z.sat
 
 
 def test_no_duplicate_on_retry():
@@ -325,26 +412,19 @@ def test_retype_card_preservation():
 
 
 def test_field_write_safety():
-    has_matched, has_unknown, first_mapped = z.Bools("has_matched has_unknown first_mapped")
-    allowed = z.Or(
-        *[
-            z.And(has_matched == (m > 0), has_unknown == (u > 0), first_mapped == f)
-            for m in (0, 1)
-            for u in (0, 1)
-            for f in (False, True)
-            if allow_field_write(m, u, f)
-        ]
-    )
-    domain = [z.Implies(first_mapped, has_matched)]
-    prove("zero matched fields never wipes a note", domain + [z.Not(has_matched)], z.Not(allowed))
+    matched, unknown = z.Ints("matched unknown")
+    first_mapped = z.Bool("first_mapped")
+    allowed = lift_function(allow_field_write, matched, unknown, first_mapped)
+    domain = [matched >= 0, unknown >= 0, z.Implies(first_mapped, matched > 0)]
+    prove("zero matched fields never wipes a note", domain + [matched == 0], z.Not(allowed))
     prove(
         "unknown fields with missing primary field never wipes a note",
-        domain + [has_unknown, z.Not(first_mapped)],
+        domain + [unknown > 0, z.Not(first_mapped)],
         z.Not(allowed),
     )
     prove(
         "valid mapped fields with no unknown keys are never refused",
-        domain + [has_matched, z.Not(has_unknown)],
+        domain + [matched > 0, unknown == 0],
         allowed,
     )
     prove(
@@ -353,7 +433,7 @@ def test_field_write_safety():
         allowed,
     )
     s = z.Solver()
-    s.add(*domain, has_matched, has_unknown, z.Not(first_mapped))
+    s.add(*domain, matched > 0, unknown > 0, z.Not(first_mapped))
     assert s.check() == z.sat
 
 
@@ -469,9 +549,7 @@ def test_media_purity_and_freshness():
 def test_queue_isolation_and_cap():
     deck_isolated, in_scope = z.Bools("deck_isolated in_scope")
     taken, max_cards, outside = z.Ints("taken max_cards outside")
-    allowed = z.And(z.Or(z.Not(deck_isolated), in_scope), taken < max_cards)
-    for iso, scope, t, cap in product((False, True), (False, True), (0, 1, 2), (0, 1, 2)):
-        assert allow_queue_card(iso, scope, t, cap) == ((not iso or scope) and t < cap)
+    allowed = lift_function(allow_queue_card, deck_isolated, in_scope, taken, max_cards)
 
     pre = [taken >= 0, max_cards >= 0, taken <= max_cards, outside == 0]
     taken_next = taken + z.If(allowed, 1, 0)

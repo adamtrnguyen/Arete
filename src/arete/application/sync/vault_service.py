@@ -287,7 +287,8 @@ class VaultService:
         Return the number of files updated.
         """
         count = 0
-        for md_path, _cached_meta, _is_fresh in self.scan_for_compatible_files():
+        for entry in self.snapshot().files:
+            md_path = entry.path
             try:
                 text, newline = read_text_and_newline(md_path)
                 fresh_meta, body = self.parse(md_path, text)

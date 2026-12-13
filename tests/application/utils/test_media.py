@@ -308,3 +308,85 @@ def test_markdown_image_handles_parentheses_and_angle_brackets(tmp_path, logger)
     assert out == '![first](fig (1).png) and ![second](plot (2).png "Chart (v2)")'
     assert (anki_media / "fig (1).png").read_bytes() == b"fig1"
     assert (anki_media / "plot (2).png").read_bytes() == b"plot2"
+
+
+def test_media_target_collision_is_idempotent_without_repeated_copies(tmp_path, logger):
+    dest = tmp_path / "anki_media"
+    dest.mkdir()
+    (dest / "diagram.png").write_bytes(b"older-other-note-bytes")
+
+    src = tmp_path / "diagram.png"
+    src.write_bytes(b"current-note-bytes")
+
+    first_name = _copy_to_anki_media(src, dest, logger)
+    assert first_name is not None and first_name.startswith("diagram_")
+    assert (dest / first_name).read_bytes() == b"current-note-bytes"
+
+    # Second run must recognize the hashed file is already present and skip shutil.copy2.
+    target_name, already_present = _media_target(dest, src)
+    assert target_name == first_name
+    assert already_present is True
+    with patch(
+        "shutil.copy2", side_effect=AssertionError("should not recopy identical hashed file")
+    ):
+        assert _copy_to_anki_media(src, dest, logger) == first_name
+
+
+def test_media_properties_traversal_collision_idempotence_and_dry_run_purity(
+    tmp_path_factory, logger
+):
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    @settings(max_examples=40, deadline=None)
+    @given(
+        st.lists(
+            st.tuples(
+                st.sampled_from(["a.png", "b.jpg", "fig 1.png"]),
+                st.binary(min_size=1, max_size=32),
+            ),
+            min_size=1,
+            max_size=5,
+        ),
+        st.booleans(),
+    )
+    def check(files, dry_run):
+        base = tmp_path_factory.mktemp("media_prop")
+        vault = base / "vault"
+        vault.mkdir()
+        anki_media = base / "anki_media"
+        outside = base / "outside.png"
+        outside.write_bytes(b"outside-secret")
+
+        expected_names: dict[int, str] = {}
+        for i, (fname, payload) in enumerate(files):
+            folder = vault / f"d{i}"
+            folder.mkdir()
+            (folder / fname).write_bytes(payload)
+            out = transform_images_in_text(
+                f"![[{fname}]] ![[../../outside.png]] ![]({outside})",
+                folder / "note.md",
+                vault,
+                anki_media,
+                logger,
+                build_filename_index(vault, logger),
+                dry_run=dry_run,
+            )
+            assert "![[../../outside.png]]" in out
+            assert f"![]({outside})" in out
+            assert not (anki_media / "outside.png").exists()
+            if dry_run:
+                assert not anki_media.exists()
+            else:
+                rewritten = out.split("![](", 1)[1].split(")", 1)[0]
+                assert (anki_media / rewritten).read_bytes() == payload
+                expected_names[i] = rewritten
+
+        if not dry_run:
+            # Re-copying every file must produce the exact same target name with zero copy2 calls.
+            with patch("shutil.copy2", side_effect=AssertionError("re-copied unchanged media")):
+                for i, (fname, _payload) in enumerate(files):
+                    src = vault / f"d{i}" / fname
+                    assert _copy_to_anki_media(src, anki_media, logger) == expected_names[i]
+
+    check()

@@ -1,195 +1,171 @@
 import json
+import logging
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from typing import Any, cast
 
 import pytest
 
 from arete.application.config import AppConfig
 from arete.application.sync.pipeline import UpdateItem, run_pipeline
+from arete.application.utils.text import card_content_hash
 from arete.domain.models import AnkiNote
-from tests.fakes.pipeline import note_sync_factory_for
+from arete.domain.vault import ScannedFile
+from tests.fakes.pipeline import (
+    FakePipelineBridge,
+    FakePipelineCache,
+    FakePipelineParser,
+    FakePipelineVault,
+    note_sync_factory_for,
+)
+
+LOG = logging.getLogger("test-pipeline-flow")
 
 
-@pytest.fixture
-def mock_components():
-    logger = MagicMock()
-    vault = MagicMock()
-    parser = MagicMock()
-    bridge = AsyncMock()
-    cache = MagicMock()
-
-    # Setup mocks
-    # Return 3-tuple: path, meta, is_fresh=True
-    vault.scan_for_compatible_files.return_value = [
-        (Path("/vault/test.md"), {"deck": "Default"}, True)
-    ]
-
-    # Mock parser to return one note and one inventory item
+def _pipeline_fakes() -> tuple[
+    FakePipelineVault, FakePipelineParser, FakePipelineBridge, FakePipelineCache, AnkiNote
+]:
+    path = Path("/vault/test.md")
     note = AnkiNote(
         model="Basic",
         deck="Default",
         fields={"Front": "Q", "Back": "A"},
         tags=[],
-        source_file=Path("/vault/test.md"),
+        source_file=path,
         source_index=1,
     )
-    # notes, skipped_indices, inventory
-    parser.parse_file.return_value = ([note], [], [{"deck": "Default"}])
-
-    # Mock bridge sync
-    bridge.sync_notes.return_value = [
-        UpdateItem(
-            source_file=Path("/vault/test.md"),
-            source_index=1,
-            new_nid="123",
-            new_cid="456",
-            ok=True,
-            note=note,
-        )
-    ]
-    bridge.get_deck_names.return_value = ["Default"]
-
-    yield logger, vault, parser, bridge, cache
+    vault = FakePipelineVault([ScannedFile(path=path, meta={"deck": "Default"}, is_fresh=True)])
+    parser = FakePipelineParser([note], inventory=[{"deck": "Default"}])
+    bridge = FakePipelineBridge(
+        [
+            UpdateItem(
+                source_file=path,
+                source_index=1,
+                new_nid="123",
+                new_cid="456",
+                ok=True,
+                note=note,
+            )
+        ]
+    )
+    cache = FakePipelineCache()
+    return vault, parser, bridge, cache, note
 
 
 @pytest.mark.asyncio
-async def test_run_pipeline_success(mock_components, tmp_path):
-    logger, vault, parser, bridge, cache = mock_components
-
-    config = AppConfig.model_construct(
-        vault_root=tmp_path,
-        queue_size=10,
-        workers=1,
-        prune=False,
-    )
+async def test_run_pipeline_success(tmp_path):
+    vault, parser, bridge, cache, _note = _pipeline_fakes()
+    config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
 
     stats = await run_pipeline(
         config=config,
-        logger=logger,
-        vault_service=vault,
-        parser=parser,
-        anki_bridge=bridge,
-        cache=cache,
+        logger=LOG,
+        vault_service=cast(Any, vault),
+        parser=cast(Any, parser),
+        anki_bridge=cast(Any, bridge),
+        cache=cast(Any, cache),
         note_sync_factory=note_sync_factory_for(bridge),
     )
 
-    assert stats.total_generated == 1
-    assert stats.total_imported == 1
-    assert stats.total_errors == 0
-    bridge.sync_notes.assert_called()
-    vault.apply_updates.assert_called()
+    assert (stats.total_generated, stats.total_imported, stats.total_errors) == (1, 1, 0)
+    assert len(bridge.sync_batches) == 1
+    assert len(vault.apply_calls) == 1
+    assert vault.apply_calls[0][1] is False
 
 
 @pytest.mark.asyncio
-async def test_run_pipeline_no_files(mock_components, tmp_path):
-    logger, vault, parser, bridge, cache = mock_components
-    vault.scan_for_compatible_files.return_value = []
-
+async def test_run_pipeline_no_files(tmp_path):
+    _vault, parser, bridge, cache, _note = _pipeline_fakes()
+    empty_vault = FakePipelineVault([])
     config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
 
     stats = await run_pipeline(
         config,
-        logger,
-        vault,
-        parser,
-        bridge,
-        cache,
+        LOG,
+        cast(Any, empty_vault),
+        cast(Any, parser),
+        cast(Any, bridge),
+        cast(Any, cache),
         note_sync_factory=note_sync_factory_for(bridge),
     )
     assert stats.total_generated == 0
+    assert bridge.sync_batches == []
 
 
 @pytest.mark.asyncio
-async def test_run_pipeline_dry_run_never_writes(mock_components, tmp_path):
-    """--dry-run plans through a read-only NoteSync, mutates no cache, persists no nid.
-
-    Every stage honours the flag, not only the nid write-back and prune.
-    """
-    logger, vault, parser, bridge, cache = mock_components
-
+async def test_run_pipeline_dry_run_never_writes(tmp_path):
+    """--dry-run plans through a read-only NoteSync, mutates no cache, persists no nid."""
+    vault, parser, bridge, cache, _note = _pipeline_fakes()
     config = AppConfig.model_construct(
         vault_root=tmp_path, queue_size=10, workers=1, prune=False, dry_run=True
     )
 
     stats = await run_pipeline(
         config,
-        logger,
-        vault,
-        parser,
-        bridge,
-        cache,
+        LOG,
+        cast(Any, vault),
+        cast(Any, parser),
+        cast(Any, bridge),
+        cast(Any, cache),
         note_sync_factory=note_sync_factory_for(bridge),
     )
 
-    assert stats.total_generated == 1
-    assert stats.total_errors == 0
+    assert (stats.total_generated, stats.total_errors) == (1, 0)
     assert bridge.dry_run is True, "the run's NoteSync is built read-only"
-    cache.set_notes.assert_not_called()
-    # Vault write-back is invoked but told it is a dry run
-    vault.apply_updates.assert_called_once()
-    assert vault.apply_updates.call_args.kwargs.get("dry_run") is True
+    assert cache.batches == []
+    assert len(vault.apply_calls) == 1
+    assert vault.apply_calls[0][1] is True
 
 
 @pytest.mark.asyncio
-async def test_run_pipeline_refreshes_hot_cache_with_nid(mock_components, tmp_path):
-    """After a real sync the cached note carries the nid Anki assigned.
-
-    A cached note with nid=None would make every warm run re-send the card as new.
-    """
-    logger, vault, parser, bridge, cache = mock_components
-    note = parser.parse_file.return_value[0][0]
+async def test_run_pipeline_refreshes_hot_cache_with_nid(tmp_path):
+    """After a real sync the cached note carries the nid Anki assigned."""
+    vault, parser, bridge, cache, note = _pipeline_fakes()
     note.content_hash = "abc123"
-
     config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
+
     await run_pipeline(
         config,
-        logger,
-        vault,
-        parser,
-        bridge,
-        cache,
+        LOG,
+        cast(Any, vault),
+        cast(Any, parser),
+        cast(Any, bridge),
+        cast(Any, cache),
         note_sync_factory=note_sync_factory_for(bridge),
     )
 
-    cache.set_notes.assert_called_once()
-    [(path, idx, content_hash, note_json)] = cache.set_notes.call_args.args[0]
-    from arete.application.utils.text import card_content_hash
-
+    assert len(cache.batches) == 1
+    [(path, idx, content_hash, note_json)] = cache.batches[0]
     expected_hash = card_content_hash(note.model, note.deck, note.tags, note.fields, "123", "456")
     assert (path, idx, content_hash) == (Path("/vault/test.md"), 1, expected_hash)
     assert json.loads(note_json)["nid"] == "123"
 
 
 @pytest.mark.asyncio
-async def test_run_pipeline_partial_sync_failure(mock_components, tmp_path):
-    logger, vault, parser, bridge, cache = mock_components
-
-    note = parser.parse_file.return_value[0][0]
-    # Sync returns failure item
-    bridge.sync_notes.return_value = [
-        UpdateItem(
-            source_file=Path("/vault/test.md"),
-            source_index=1,
-            new_nid=None,
-            new_cid=None,
-            ok=False,
-            error="Sync Failed",
-            note=note,
-        )
-    ]
-
+async def test_run_pipeline_partial_sync_failure(tmp_path):
+    vault, parser, _bridge, cache, note = _pipeline_fakes()
+    failing_bridge = FakePipelineBridge(
+        [
+            UpdateItem(
+                source_file=Path("/vault/test.md"),
+                source_index=1,
+                new_nid=None,
+                new_cid=None,
+                ok=False,
+                error="Sync Failed",
+                note=note,
+            )
+        ]
+    )
     config = AppConfig.model_construct(vault_root=tmp_path, queue_size=10, workers=1, prune=False)
 
     stats = await run_pipeline(
         config,
-        logger,
-        vault,
-        parser,
-        bridge,
-        cache,
-        note_sync_factory=note_sync_factory_for(bridge),
+        LOG,
+        cast(Any, vault),
+        cast(Any, parser),
+        cast(Any, failing_bridge),
+        cast(Any, cache),
+        note_sync_factory=note_sync_factory_for(failing_bridge),
     )
 
-    assert stats.total_generated == 1  # We generated an attempt
-    assert stats.total_imported == 0
-    assert stats.total_errors == 1
+    assert (stats.total_generated, stats.total_imported, stats.total_errors) == (1, 0, 1)

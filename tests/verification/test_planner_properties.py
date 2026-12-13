@@ -525,6 +525,81 @@ def test_tag_change_properties(vault_tags, held_tags):
     assert tag_change(vault_tags, after) == ((), ())
 
 
+def _advance_batch_state(
+    chunk: list[CardSpec],
+    plan: Any,
+    cur_notes: dict[int, HeldNote],
+    chunk_assigned: dict[tuple[Path, int], int],
+) -> SyncRunState:
+    next_claimed = dict(plan.next_state.claimed_nids)
+    next_fronts = dict(plan.next_state.claimed_fronts)
+    for spec, dec in zip(chunk, plan.decisions, strict=True):
+        if dec.action != "create":
+            continue
+        nid = chunk_assigned[spec.loc]
+        next_claimed[nid] = (spec.loc, spec.label)
+        fkey = held_first_key(cur_notes[nid])
+        if fkey:
+            slot = (cur_notes[nid].model.casefold(), spec.deck.casefold(), fkey)
+            next_fronts[slot] = (spec.loc, spec.label, nid)
+    return SyncRunState(
+        claimed_nids=next_claimed,
+        claimed_fronts=next_fronts,
+        initial_slots=plan.next_state.initial_slots,
+    )
+
+
+@settings(max_examples=80, deadline=None)
+@given(_sync_scenario(), st.integers(min_value=1, max_value=3))
+def test_plan_sync_multi_batch_threading_preserves_invariants_and_idempotence(scenario, batch_size):
+    """Chunking a vault across batches with `SyncRunState` preserves all sync invariants."""
+    notes, specs, claims, state = scenario
+    cur_notes = dict(notes)
+    cur_state = state
+    all_decisions = []
+    assigned: dict[tuple[Path, int], int] = {}
+
+    for start in range(0, len(specs), batch_size):
+        chunk = specs[start : start + batch_size]
+        snap = _build_snapshot(cur_notes)
+        plan = plan_sync(chunk, claims, snap, cur_state)
+        _assert_decision_safety(cur_notes, chunk, claims, snap, plan.decisions)
+        cur_notes, chunk_assigned = _apply_plan(cur_notes, plan.decisions)
+        assigned.update(chunk_assigned)
+        all_decisions.extend(plan.decisions)
+        cur_state = _advance_batch_state(chunk, plan, cur_notes, chunk_assigned)
+
+    accepted_nids = [
+        assigned[s.loc] for s, d in zip(specs, all_decisions, strict=True) if d.action != "refuse"
+    ]
+    assert len(accepted_nids) == len(set(accepted_nids))
+    _assert_post_state_invariants(notes, cur_notes, specs, all_decisions, assigned)
+
+    accepted_specs = [
+        CardSpec.from_fields(
+            source_file=spec.loc[0],
+            source_index=spec.loc[1],
+            arete_id=spec.arete_id,
+            raw_nid=str(assigned[spec.loc]),
+            model=spec.model,
+            deck=spec.deck,
+            fields=spec.fields,
+            tags=spec.tags,
+        )
+        for spec, dec in zip(specs, all_decisions, strict=True)
+        if dec.action != "refuse"
+    ]
+    if accepted_specs:
+        claims2 = VaultClaims(
+            {int(s.raw_nid or "0"): frozenset({s.own_id}) for s in accepted_specs},
+            frozenset(s.own_id for s in accepted_specs if s.own_id),
+        )
+        plan2 = plan_sync(accepted_specs, claims2, _build_snapshot(cur_notes))
+        assert all(
+            d.action == "update" and d.change is None and d.error is None for d in plan2.decisions
+        )
+
+
 @settings(max_examples=80, deadline=None)
 @given(
     st.sampled_from(["Basic", "Cloze", "Basic with Extra"]),

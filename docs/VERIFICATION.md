@@ -3,10 +3,10 @@
 Arete's sync and prune decisions follow a **functional core, imperative shell** layout inside the domain layer:
 
 - [vault.py](../src/arete/domain/vault.py) — single frontmatter classifier (`classify_frontmatter`), card field extractor (`extract_card_fields`), and immutable `VaultSnapshot` shared by `validation.py`, `vault_service.py`, `parser.py`, and `pipeline.py`.
-- [reconciliation.py](../src/arete/domain/reconciliation.py) — nine pure leaf safety predicates checked statically by Nagini ([nagini_check.py](../verification/nagini_check.py)).
+- [reconciliation.py](../src/arete/domain/reconciliation.py) — nine pure leaf safety predicates lifted directly into Z3 from Python truth tables and ASTs ([test_proofs.py](../tests/verification/test_proofs.py)).
 - [planner.py](../src/arete/domain/planner.py) — pure, zero-I/O sync and prune planners (`plan_sync`, `plan_prune_pure`, `compute_note_change`, `tag_change`) called by the thin I/O shells in `note_sync.py` and `prune.py`.
 
-Run `just verification` from the checkout. `just qa` runs Nagini as a separate check and discovers all Z3 proofs, Hypothesis planner fuzzers, adapter state machines, and end-to-end invariant regressions in `tests/verification/`.
+Run `just verification` from the checkout. `just qa` runs all Z3 proofs, Hypothesis planner fuzzers, adapter state machines, and end-to-end invariant regressions in `tests/verification/` with zero JVM or external solver dependencies beyond pure-Python `z3-solver` and `hypothesis`.
 
 ## Verified properties
 
@@ -55,9 +55,9 @@ Run `just verification` from the checkout. `just qa` runs Nagini as a separate c
 
 | Layer | File | What it checks |
 |---|---|---|
-| Static contracts (Nagini / Viper) | [nagini_check.py](../verification/nagini_check.py) | AST-instrumented contracts on all 9 leaf predicates in `reconciliation.py` |
-| SMT proofs (Z3) | [test_proofs.py](../tests/verification/test_proofs.py) | 12 theorem suites with satisfiable-assumption checks and negative controls |
-| Pure planner fuzzing (Hypothesis) | [test_planner_properties.py](../tests/verification/test_planner_properties.py) | High-volume randomized tests directly on `plan_sync`, `plan_prune_pure`, `tag_change`, and vault schema parity (idempotence, convergence, injectivity, subtree safety) |
+| SMT proofs (Z3) | [test_proofs.py](../tests/verification/test_proofs.py) | 12 theorem suites with direct Python truth-table & AST lifting, satisfiable-assumption checks, and negative controls |
+| Pure planner fuzzing (Hypothesis) | [test_planner_properties.py](../tests/verification/test_planner_properties.py) | High-volume randomized tests directly on `plan_sync` (single & multi-batch), `plan_prune_pure`, `tag_change`, and vault schema parity |
+| Pure boundary fuzzing (Hypothesis) | [test_id_properties.py](../tests/application/sync/test_id_properties.py), [test_media.py](../tests/application/utils/test_media.py), [test_graph_properties.py](../tests/application/queue/test_graph_properties.py) | Line-preserving YAML ID writeback, media containment & collision idempotence, and cyclic dependency queue builders |
 | Real-adapter conformance (Hypothesis) | [test_machine.py](../tests/verification/test_machine.py) | Stateful `SyncMachine` and randomized `direct`-vs-`addon` differential equivalence over disposable SQLite/Anki collections |
 | End-to-end invariant regressions | [test_invariants_e2e.py](../tests/verification/test_invariants_e2e.py) | All 20 audit failure reproductions across `direct` and `addon` |
 

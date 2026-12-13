@@ -45,12 +45,9 @@ default:
 test *args:
     {{PYTEST}} {{UNIT}} -n {{WORKERS}} {{args}}
 
-# Verify contracts on production functions in an isolated, pinned tool environment.
-nagini:
-    uv run --no-project --python 3.12 --with nagini==1.3.1 --with jdk4py==21.0.13.1 python verification/nagini_check.py
-
-# Focused verification. The ordinary test recipe already discovers tests/verification.
-verification: nagini
+# Focused verification (Z3 proofs, Hypothesis planner fuzzers, real-adapter state machines).
+# The ordinary test recipe already discovers tests/verification.
+verification:
     {{PYTEST}} tests/verification -q
 
 # Run backend integration tests (auto-starts Docker, random port)
@@ -72,20 +69,20 @@ coverage-all *args:
 
 # Lint backend code with Ruff (no fixes)
 lint:
-    {{RUFF}} check --no-fix {{SRC}} {{TESTS}} {{ADDON}} scripts/ verification/
+    {{RUFF}} check --no-fix {{SRC}} {{TESTS}} {{ADDON}} scripts/
 
 # The tree stays formatted (fix with `just format`)
 fmt-check:
-    {{RUFF}} format --check {{SRC}} {{TESTS}} {{ADDON}} scripts/ verification/
+    {{RUFF}} format --check {{SRC}} {{TESTS}} {{ADDON}} scripts/
 
 # Format backend code with Ruff
 @format:
-    {{RUFF}} format {{SRC}} {{TESTS}} {{ADDON}} scripts/ verification/
+    {{RUFF}} format {{SRC}} {{TESTS}} {{ADDON}} scripts/
 
 # Fixers, opt-in and never part of qa: ruff fixes + format, prettier on the plugin
 @fix:
-    {{RUFF}} check --fix {{SRC}} {{TESTS}} {{ADDON}} scripts/ verification/
-    {{RUFF}} format {{SRC}} {{TESTS}} {{ADDON}} scripts/ verification/
+    {{RUFF}} check --fix {{SRC}} {{TESTS}} {{ADDON}} scripts/
+    {{RUFF}} format {{SRC}} {{TESTS}} {{ADDON}} scripts/
     {{NPM}} run format
 
 # Static type checking
@@ -192,7 +189,7 @@ verify: qa
 qa:
     #!/usr/bin/env bash
     set -uo pipefail
-    names=(lint fmt-check types layers dead test nagini check-docs check-versions lint-obsidian fmt-check-obsidian lint-deps-obsidian min-app-version-obsidian types-obsidian test-obsidian)
+    names=(lint fmt-check types layers dead test check-docs check-versions lint-obsidian fmt-check-obsidian lint-deps-obsidian min-app-version-obsidian types-obsidian test-obsidian)
     logs=$(mktemp -d "${TMPDIR:-/tmp}/qa.XXXXXX")
     trap 'rm -rf "$logs"' EXIT
     echo "== qa: ${#names[@]} checks, concurrent (${names[*]}); output replayed in that order =="

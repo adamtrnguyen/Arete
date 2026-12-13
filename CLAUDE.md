@@ -82,7 +82,7 @@ Plugin must be reloaded (restart Anki) after code changes.
 
 | Recipe | What it does |
 |--------|-------------|
-| `just verification` | Nagini contracts, Z3 proofs and stateful adapter checks ([scope](docs/VERIFICATION.md)) |
+| `just verification` | Z3 proofs, Hypothesis planner fuzzers, and stateful adapter checks ([scope](docs/VERIFICATION.md)) |
 | `just test` | Unit and e2e tests on 6 pytest-xdist workers (`ARETE_TEST_WORKERS` overrides); no Anki needed |
 | `just test-integration` | Integration tests (requires Dockerized Anki) |
 | `just coverage` | The same tests with a coverage report; fails under the threshold in `pyproject.toml` |

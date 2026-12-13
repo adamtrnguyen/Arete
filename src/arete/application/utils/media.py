@@ -21,23 +21,29 @@ WIKILINK_RE = re.compile(r"(?<!!)\[\[([^\]]+)\]\]")  # [[Target]] or [[Target|di
 _MD_IMG_TITLE_RE = re.compile(r'^(.*?)\s+("[^"]*"|\'[^\']*\')$')
 
 
+def _same_bytes(cand: Path, src: Path) -> bool:
+    """Return True iff `cand` and `src` exist with identical size and MD5 content."""
+    try:
+        return cand.stat().st_size == src.stat().st_size and file_md5(cand) == file_md5(src)
+    except Exception as e:
+        logging.getLogger(__name__).debug(f"[media] could not compare {cand} with {src}: {e}")
+        return False
+
+
 def _media_target(dest_dir: Path, src: Path) -> tuple[str, bool]:
     """The name `src` gets in `dest_dir`, and whether that file already holds its bytes."""
     base = normalize_filename(src.name)
     cand = dest_dir / base
     if not cand.exists():
         return base, False
-    try:
-        if cand.stat().st_size == src.stat().st_size:
-            if file_md5(cand) == file_md5(src):
-                return base, True
-    except Exception as e:
-        # Cannot compare -> fall through to a uniquified name (a duplicate copy, not data loss).
-        logging.getLogger(__name__).debug(f"[media] could not compare {cand} with {src}: {e}")
+    if _same_bytes(cand, src):
+        return base, True
     norm_path = Path(base)
     stem, suf = norm_path.stem, norm_path.suffix
     short = file_md5(src)[:8]
-    return f"{stem}_{short}{suf}", False
+    hashed = f"{stem}_{short}{suf}"
+    hashed_cand = dest_dir / hashed
+    return hashed, hashed_cand.exists() and _same_bytes(hashed_cand, src)
 
 
 def snapshot_media_dep(src: Path, dest_name: str) -> dict[str, Any]:
