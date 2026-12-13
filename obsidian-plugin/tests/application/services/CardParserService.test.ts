@@ -205,3 +205,20 @@ describe('CardParserService.noCardsResult', () => {
 		expect(full).toBeLessThan(2900);
 	});
 });
+
+describe('CardParserService index alignment', () => {
+	it('keeps real cards array index when an earlier item is a non-mapping (- null / empty)', () => {
+		const doc = [
+			'---',
+			'arete: true',
+			'cards:',
+			'  -',
+			'  - Front: Second item',
+			'    Back: Answer',
+			'---',
+		].join('\n');
+		const result = CardParserService.parseCards(doc);
+		expect(result.ranges).toHaveLength(1);
+		expect(result.ranges[0].index).toBe(1);
+	});
+});

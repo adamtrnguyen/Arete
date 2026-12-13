@@ -107,6 +107,50 @@ describe('CardYamlEditorView: editing the card list in frontmatter', () => {
 			expect(fm.cards).toEqual([{ model: 'Basic', Front: '', Back: '' }]);
 		});
 
+		it('preserves ISO dates parsed as Date objects by Obsidian metadataCache (js-yaml)', async () => {
+			const jsYaml = jest.requireActual('js-yaml');
+			const raw = [
+				'---',
+				'arete: true',
+				'cards:',
+				'  - Front: 2024-01-15 # keep comment',
+				'    Back: Original',
+				'---',
+				'body',
+				'',
+			].join('\n');
+			const cachedFm = jsYaml.load(splitFrontmatter(raw)!.raw) as Record<string, any>;
+			expect(cachedFm.cards[0].Front).toBeInstanceOf(Date);
+
+			const { view, setRawText, getRawText } = makeView(cachedFm.cards);
+			setRawText(raw);
+			await view.loadCards();
+			expect(view.cards[0].Front).toBe('2024-01-15');
+
+			await view.syncToMain({
+				file: view.app.workspace.getActiveFile(),
+				cardIndex: 0,
+				mode: 'fields',
+				cardSnapshot: { ...view.cards[0], Back: 'Updated' },
+			});
+			const after = getRawText();
+			expect(after).toContain('Front: 2024-01-15 # keep comment');
+			expect(after).toContain('Back: Updated');
+			expect(after).not.toContain('Front: {}');
+
+			// Also verify FrontmatterService.syncYamlMap handles raw Date directly without corrupting.
+			await view.syncToMain({
+				file: view.app.workspace.getActiveFile(),
+				cardIndex: 0,
+				mode: 'fields',
+				cardSnapshot: { Front: new Date('2024-01-15T00:00:00.000Z'), Back: 'Updated 2' },
+			});
+			const after2 = getRawText();
+			expect(after2).toContain('Front: 2024-01-15 # keep comment');
+			expect(after2).toContain('Back: Updated 2');
+			expect(after2).not.toContain('Front: {}');
+		});
+
 		it('does nothing without an active note', async () => {
 			const { view, app } = makeView(cards());
 			app.workspace.getActiveFile.mockReturnValue(null);
@@ -174,9 +218,12 @@ describe('CardYamlEditorView: editing the card list in frontmatter', () => {
 	});
 
 	describe('drag and drop', () => {
-		const drop = (data: string) => ({
+		const MIME = 'application/x-arete-card-index';
+		const drop = (data: string, mime = MIME) => ({
 			preventDefault: jest.fn(),
-			dataTransfer: { getData: jest.fn().mockReturnValue(data) },
+			dataTransfer: {
+				getData: jest.fn((type: string) => (type === mime ? data : '')),
+			},
 		});
 
 		it('dropping card 0 on position 2 reorders the frontmatter', async () => {
@@ -193,19 +240,41 @@ describe('CardYamlEditorView: editing the card list in frontmatter', () => {
 			expect(app.vault.process).not.toHaveBeenCalled();
 		});
 
-		it('dropping something that is not a card index writes nothing', async () => {
-			const { view, app } = makeView(cards());
+		it('dropping invalid, blank, out-of-range, or foreign text/plain data writes nothing', async () => {
+			const { view, app, fm } = makeView(cards());
 			await view.loadCards();
-			await view.handleDrop(drop('not-a-number'), 1);
+			for (const bad of [
+				drop('not-a-number'),
+				drop(''),
+				drop('   '),
+				drop('-1'),
+				drop('999'),
+				drop('1.5'),
+				drop('0', 'text/plain'),
+			]) {
+				await view.handleDrop(bad, 1);
+			}
 			expect(app.vault.process).not.toHaveBeenCalled();
+			expect(order(fm)).toEqual(['a', 'b', 'c']);
 		});
 
-		it('drag start records the index and marks the element', () => {
+		it('reorderCards and deleteCard reject out-of-bounds indices without inserting null', async () => {
+			const { view, fm } = makeView(cards());
+			await view.loadCards();
+			await view.reorderCards(99, 0);
+			await view.reorderCards(-1, 0);
+			await view.reorderCards(0, 99);
+			await view.deleteCard(-1);
+			await view.deleteCard(99);
+			expect(order(fm)).toEqual(['a', 'b', 'c']);
+		});
+
+		it('drag start records the index under custom MIME and marks the element', () => {
 			const { view } = makeView(cards());
 			const target = createMockElement('div');
 			const e: any = { dataTransfer: { setData: jest.fn() }, target };
 			view.handleDragStart(e, 2);
-			expect(e.dataTransfer.setData).toHaveBeenCalledWith('text/plain', '2');
+			expect(e.dataTransfer.setData).toHaveBeenCalledWith(MIME, '2');
 			expect(e.dataTransfer.effectAllowed).toBe('move');
 			expect(target.addClass).toHaveBeenCalledWith('is-dragging');
 		});

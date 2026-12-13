@@ -17,7 +17,7 @@ export function cloneValue<T>(value: T): T {
 	}
 	if (value && typeof value === 'object') {
 		if (value instanceof Date) {
-			return new Date(value.getTime()) as unknown as T;
+			return formatYamlScalar(value) as unknown as T;
 		}
 		const copy: Record<string, unknown> = {};
 		for (const [k, v] of Object.entries(value)) {

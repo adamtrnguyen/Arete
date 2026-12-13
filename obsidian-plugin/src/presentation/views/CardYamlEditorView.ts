@@ -321,9 +321,11 @@ export class CardYamlEditorView extends ItemView {
 		}
 	}
 
+	private static readonly DRAG_MIME = 'application/x-arete-card-index';
+
 	private handleDragStart(e: DragEvent, index: number) {
 		if (e.dataTransfer) {
-			e.dataTransfer.setData('text/plain', String(index));
+			e.dataTransfer.setData(CardYamlEditorView.DRAG_MIME, String(index));
 			e.dataTransfer.effectAllowed = 'move';
 		}
 		const el = e.target as HTMLElement;
@@ -364,8 +366,20 @@ export class CardYamlEditorView extends ItemView {
 
 	private async handleDrop(e: DragEvent, toIndex: number) {
 		e.preventDefault();
-		const fromIndex = Number(e.dataTransfer?.getData('text/plain'));
-		if (isNaN(fromIndex) || fromIndex === toIndex) return;
+		const raw = e.dataTransfer?.getData(CardYamlEditorView.DRAG_MIME) ?? '';
+		if (!/^\d+$/.test(raw)) return;
+		const fromIndex = Number(raw);
+		if (
+			!Number.isInteger(fromIndex) ||
+			fromIndex < 0 ||
+			fromIndex >= this.cards.length ||
+			!Number.isInteger(toIndex) ||
+			toIndex < 0 ||
+			toIndex >= this.cards.length ||
+			fromIndex === toIndex
+		) {
+			return;
+		}
 
 		await this.reorderCards(fromIndex, toIndex);
 	}
@@ -1029,11 +1043,12 @@ export class CardYamlEditorView extends ItemView {
 	}
 
 	async deleteCard(index: number) {
+		if (!Number.isInteger(index) || index < 0) return;
 		await this.mutateCards(
 			'delete card',
 			(doc) => {
 				const cardsNode = doc.get('cards', true);
-				if (!isSeq(cardsNode)) return false;
+				if (!isSeq(cardsNode) || index >= cardsNode.items.length) return false;
 				cardsNode.items.splice(index, 1);
 				return true;
 			},
@@ -1043,11 +1058,26 @@ export class CardYamlEditorView extends ItemView {
 	}
 
 	async reorderCards(fromIndex: number, toIndex: number) {
+		if (
+			!Number.isInteger(fromIndex) ||
+			!Number.isInteger(toIndex) ||
+			fromIndex < 0 ||
+			toIndex < 0 ||
+			fromIndex === toIndex
+		) {
+			return;
+		}
 		await this.mutateCards(
 			'reorder cards',
 			(doc) => {
 				const cardsNode = doc.get('cards', true);
-				if (!isSeq(cardsNode)) return false;
+				if (
+					!isSeq(cardsNode) ||
+					fromIndex >= cardsNode.items.length ||
+					toIndex >= cardsNode.items.length
+				) {
+					return false;
+				}
 				const [removed] = cardsNode.items.splice(fromIndex, 1);
 				cardsNode.items.splice(toIndex, 0, removed);
 				return true;

@@ -386,7 +386,7 @@ export class CardParserService {
 			collectCardSpans(item, split.contentStart, split.raw, spans);
 
 			ranges.push({
-				index: ranges.length,
+				index: idx,
 				startLine,
 				endLine,
 				nid,

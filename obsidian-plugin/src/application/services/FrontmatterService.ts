@@ -8,9 +8,31 @@
 
 import { App, TFile } from 'obsidian';
 import { Document, isMap, isPair, isScalar, isSeq, parseDocument, Scalar, YAMLMap } from 'yaml';
-import { splitFrontmatter } from '@/domain/frontmatter';
+import { formatYamlScalar, splitFrontmatter } from '@/domain/frontmatter';
 
 const PRESERVE_PLAIN_KEYS = new Set(['id', 'nid', 'cid', 'deck', 'model']);
+
+/**
+ * Recursively normalize JS `Date` instances (produced by Obsidian's YAML 1.1 `js-yaml`
+ * metadata cache for unquoted ISO dates) into YAML 1.2 strings so `yaml` v2 never
+ * serializes them as empty `{}` mappings or flags untouched date fields as changed.
+ */
+function normalizeYamlValue(value: unknown): unknown {
+	if (value instanceof Date) {
+		return formatYamlScalar(value);
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => normalizeYamlValue(item));
+	}
+	if (value !== null && typeof value === 'object') {
+		const out: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(value)) {
+			out[k] = normalizeYamlValue(v);
+		}
+		return out;
+	}
+	return value;
+}
 
 /** Whether a card field string should use `|-` literal block style (matches Python `_LiteralDumper`). */
 export function shouldUseBlockScalar(value: string): boolean {
@@ -42,7 +64,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
  * string values, keeping metadata keys (`id`, `deck`, `model`, `nid`, `cid`) single-line.
  */
 export function createStyledYamlNode(doc: Document, value: unknown, parentKey?: string): unknown {
-	const node = doc.createNode(value);
+	const node = doc.createNode(normalizeYamlValue(value));
 	applyBlockScalarStyle(node, parentKey);
 	return node;
 }
@@ -95,7 +117,8 @@ export function syncYamlMap(
 	}
 
 	// Update changed keys in place and append new keys.
-	for (const [key, nextVal] of Object.entries(nextData)) {
+	for (const [key, rawNextVal] of Object.entries(nextData)) {
+		const nextVal = normalizeYamlValue(rawNextVal);
 		const existingPair = mapNode.items.find(
 			(item) => isPair(item) && isScalar(item.key) && String(item.key.value) === key,
 		);
@@ -112,8 +135,7 @@ export function syncYamlMap(
 				isMap(existingPair.value) &&
 				nextVal !== null &&
 				typeof nextVal === 'object' &&
-				!Array.isArray(nextVal) &&
-				!(nextVal instanceof Date)
+				!Array.isArray(nextVal)
 			) {
 				syncYamlMap(doc, existingPair.value, nextVal as Record<string, unknown>);
 				continue;
