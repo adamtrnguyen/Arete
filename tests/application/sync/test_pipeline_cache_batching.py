@@ -167,3 +167,50 @@ def test_set_notes_writes_all_rows_or_none(tmp_path: Path):
     cache.set_notes([(p, 1, "h1", "{}"), (p, 2, "h2", '{"x": 1}')])
     assert cache.get_note(p, 2) == ("h2", '{"x": 1}')
     cache.set_notes([])
+
+
+def test_warm_noop_sync_skips_writeback_file_reads(root: Path, tmp_path: Path):
+    """A warm no-op sync where every card already holds its nid/cid skips write-back reads."""
+    write_vault(root, files=3, cards=5)
+    cache = SpyCache(tmp_path / "cache.db")
+    anki = FakeAnki()
+
+    class CountingVaultService(VaultService):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.writeback_file_calls = 0
+
+        def _apply_file_updates(self, md_path, ups, *, dry_run):
+            self.writeback_file_calls += 1
+            return super()._apply_file_updates(md_path, ups, dry_run=dry_run)
+
+    fields: dict[str, Any] = {
+        "root_input": root,
+        "vault_root": root,
+        "anki_media_dir": root / "media",
+        "dry_run": False,
+        "workers": 1,
+        "queue_size": 1000,
+        "prune": False,
+        "force": False,
+    }
+    config = AppConfig.model_construct(**fields)
+
+    def run_once() -> int:
+        vault = CountingVaultService(root, cache, ignore_cache=False)
+        parser = MarkdownParser(root, root / "media", ignore_cache=False, logger=LOG)
+        asyncio.run(
+            run_pipeline(
+                config,
+                LOG,
+                vault,
+                parser,
+                cast(AnkiBridge, anki),
+                cache,
+                note_sync_factory=note_sync_factory_for(anki),
+            )
+        )
+        return vault.writeback_file_calls
+
+    assert run_once() == 3  # cold sync writes nid/cid into all 3 files
+    assert run_once() == 0  # warm no-op sync reads 0 files in Stage 4 write-back

@@ -32,6 +32,20 @@ UNREADABLE_REASONS = ("stat_error", "read_error", "no_or_bad_yaml")
 NOT_ARETE_META: dict[str, Any] = {"__not_arete__": True}
 
 
+def card_needs_id_write(card: Any, nid: str | None, cid: str | None) -> bool:
+    """Whether `card` does not already hold the requested `nid`/`cid` values."""
+    if not (nid or cid):
+        return False
+    if not isinstance(card, dict):
+        return True
+    anki = card.get("anki")
+    if not isinstance(anki, dict):
+        return True
+    if nid and sanitize(anki.get("nid", "")).strip() != nid:
+        return True
+    return bool(cid and sanitize(anki.get("cid", "")).strip() != cid)
+
+
 class VaultService:
     def __init__(self, root: Path, cache: ContentCache, ignore_cache: bool = False):
         """Initialize VaultService."""
@@ -270,25 +284,31 @@ class VaultService:
         the meta the write would give. Raises when the file cannot be read or written.
         """
         text = read_exact(md_path)
-        meta, _ = self.parse(md_path, text)
+        meta, body = self.parse(md_path, text)
         cards = meta.get("cards")
         edits = [
             CardIds(i, id=generate_arete_id())
             for i, card in enumerate(cards if isinstance(cards, list) else [])
             if isinstance(card, dict) and not sanitize(card.get("id", "")).strip()
         ]
-        result = write_card_ids(text, edits)
+        if not edits:
+            return 0, meta, {}
+        lf_only = "\r\n" not in text
+        result = write_card_ids(text, edits, preparsed=(meta, body) if lf_only else None)
         if result.refused or result.text == text:
             return 0, meta, result.refused
         if not dry_run:
             write_exact(md_path, result.text)
+        if lf_only and result.meta is not None and result.body is not None:
+            self._parsed[md_path] = (result.text, copy.deepcopy(result.meta), result.body)
+            return len(edits), result.meta, {}
         new_meta, _ = self.parse(md_path, result.text)
         return len(edits), new_meta, {}
 
     def _apply_file_updates(self, md_path: Path, ups: list[UpdateItem], *, dry_run: bool) -> bool:
         """Apply nid/cid write-back to a single file; return True when written to disk."""
         text = read_exact(md_path)
-        meta, _ = self.parse(md_path, text)
+        meta, body = self.parse(md_path, text)
         if not meta or "__yaml_error__" in meta:
             return False
         cards = meta.get("cards", [])
@@ -296,8 +316,14 @@ class VaultService:
             (u, CardIds(i, nid=u.new_nid, cid=u.new_cid))
             for u in ups
             if (i := self._card_position(cards, u)) is not None
+            and card_needs_id_write(cards[i], u.new_nid, u.new_cid)
         ]
-        result = write_card_ids(text, [e for _, e in edits])
+        if not edits:
+            return False
+        lf_only = "\r\n" not in text
+        result = write_card_ids(
+            text, [e for _, e in edits], preparsed=(meta, body) if lf_only else None
+        )
         if result.refused:
             for u, e in edits:
                 if e.index in result.refused:
@@ -314,6 +340,8 @@ class VaultService:
             self.logger.info(f"[dry-run] Would write nid/cid into {md_path}")
             return False
         write_exact(md_path, result.text)
+        if lf_only and result.meta is not None and result.body is not None:
+            self._parsed[md_path] = (result.text, copy.deepcopy(result.meta), result.body)
         self.logger.debug(f"[write] {md_path}: persisted nid/cid into frontmatter")
         return True
 

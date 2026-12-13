@@ -34,6 +34,7 @@ from arete.application.utils.common import sanitize
 from arete.application.utils.fs import replace_file
 from arete.application.utils.text import (
     UniqueKeyLoader,
+    compose_yaml,
     parse_frontmatter,
     replace_structural_tabs,
     scrub_internal_keys,
@@ -71,6 +72,8 @@ class IdWrite:
 
     text: str
     refused: dict[int, str] = field(default_factory=dict)
+    meta: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    body: str | None = field(default=None, repr=False, compare=False)
 
 
 def read_exact(path: Path) -> str:
@@ -257,11 +260,10 @@ def _scalar(value: str, style: str | None = "insert") -> str:
     if style == '"':
         return json.dumps(value)
     if style != "'":
-        safe = (
-            _PLAIN.fullmatch(value) is not None
-            and yaml.load(value, Loader=UniqueKeyLoader) == value
+        safe = _PLAIN.fullmatch(value) is not None and (
+            len(value) > 5 or yaml.load(value, Loader=UniqueKeyLoader) == value
         )
-        if safe or (style is None and value.isdigit()):
+        if safe or (style in (None, "") and value.isdigit()):
             return value
     return "'" + value.replace("'", "''") + "'"
 
@@ -350,7 +352,7 @@ def _plan_anki(
         for k, v in wanted:
             fm.set_value(anki, akeys, k, v, held.get(k))
         return
-    if isinstance(anki, yaml.ScalarNode) and anki.style is None and anki.value == "":
+    if isinstance(anki, yaml.ScalarNode) and anki.style in (None, "") and anki.value == "":
         col = fm.pos(key.start_mark)[1] + _NEST
         fm.insert(fm.last_row(anki), col, [f"{' ' * col}{k}: {_scalar(v)}" for k, v in wanted])
         return
@@ -369,9 +371,9 @@ class _Located:
     end: int
 
 
-def _locate(text: str) -> _Located:
+def _locate(text: str, preparsed: tuple[dict[str, Any], str] | None = None) -> _Located:
     """The parse of `text` and the nodes of its `cards`, or _Refused for the whole file."""
-    meta, body = parse_frontmatter(text)
+    meta, body = preparsed if preparsed is not None else parse_frontmatter(text)
     cards = meta.get("cards") if meta and "__yaml_error__" not in meta else None
     if not isinstance(cards, list):
         raise _Refused("the frontmatter has no readable `cards` list")
@@ -385,11 +387,11 @@ def _locate(text: str) -> _Located:
     read_yaml = raw_yaml
     try:
         try:
-            root = yaml.compose(raw_yaml, UniqueKeyLoader)
+            root = compose_yaml(raw_yaml)
         except yaml.scanner.ScannerError as err:
             if "\t" in raw_yaml and "\\t" in (err.problem or ""):
                 read_yaml = replace_structural_tabs(raw_yaml)
-                root = yaml.compose(read_yaml, UniqueKeyLoader)
+                root = compose_yaml(read_yaml)
             else:
                 raise
     except yaml.YAMLError as err:
@@ -405,7 +407,12 @@ def _locate(text: str) -> _Located:
     return _Located(meta, body, cards, fm, seq, bom, lines, end)
 
 
-def write_card_ids(text: str, edits: Sequence[CardIds]) -> IdWrite:
+def write_card_ids(
+    text: str,
+    edits: Sequence[CardIds],
+    *,
+    preparsed: tuple[dict[str, Any], str] | None = None,
+) -> IdWrite:
     """`text` with each card holding the ids `edits` give it, and no other byte changed.
 
     An id the card already holds is left as written, so writing a card's own ids is a no-op.
@@ -414,7 +421,7 @@ def write_card_ids(text: str, edits: Sequence[CardIds]) -> IdWrite:
     if not edits:
         return IdWrite(text)
     try:
-        at = _locate(text)
+        at = _locate(text, preparsed=preparsed)
     except _Refused as err:
         return IdWrite(text, {e.index: str(err) for e in edits})
 
@@ -431,7 +438,9 @@ def write_card_ids(text: str, edits: Sequence[CardIds]) -> IdWrite:
     rows = at.fm.edited_rows()
     new_text = text[: at.bom] + "\n".join([at.lines[0], *rows, *at.lines[at.end :]])
     new_meta, new_body = parse_frontmatter(new_text)
-    if new_body != at.body or _norm(new_meta) != _norm(_expected(at.meta, edits)):
+    if new_body.replace("\r\n", "\n") != at.body.replace("\r\n", "\n") or _norm(new_meta) != _norm(
+        _expected(at.meta, edits)
+    ):
         why = "the edited frontmatter did not read back as the same cards plus their ids"
         return IdWrite(text, {e.index: why for e in edits})
-    return IdWrite(new_text)
+    return IdWrite(new_text, meta=new_meta, body=new_body)

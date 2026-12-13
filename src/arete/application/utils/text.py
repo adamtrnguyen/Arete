@@ -411,6 +411,24 @@ def _load_yaml(raw: str) -> Any:
     return yaml.load(raw, Loader=UniqueKeyLoader)
 
 
+def compose_yaml(raw: str) -> yaml.Node | None:
+    """Compose `raw` to a PyYAML node tree using libyaml when safe, else UniqueKeyLoader."""
+    if _FastUniqueKeyLoader is None or _PURE_PYTHON_ONLY.search(raw) is not None:
+        return yaml.compose(raw, UniqueKeyLoader)
+    loader = _FastUniqueKeyLoader(raw)
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            return None
+        if not _flow_scalar_has_question_mark(node):
+            return node
+    except Exception:  # noqa: S110 - UniqueKeyLoader below raises the error users see
+        pass
+    finally:
+        loader.dispose()
+    return yaml.compose(raw, UniqueKeyLoader)
+
+
 def validate_frontmatter(md_text: str) -> dict[str, Any]:
     """Parse frontmatter and raise detailed exceptions on failure.
 

@@ -15,7 +15,7 @@ from arete.application.sync.converter import markdown_to_anki_html
 from arete.application.sync.note_sync import NoteSync, VaultClaims
 from arete.application.sync.parser import MarkdownParser
 from arete.application.sync.prune import PruneConfirm, PruneReport, prune_orphans
-from arete.application.sync.vault_service import VaultService
+from arete.application.sync.vault_service import VaultService, card_needs_id_write
 from arete.application.utils.common import sanitize
 from arete.application.utils.logging import RunRecorder
 from arete.application.utils.media import FilenameIndex, transform_wikilinks_to_uri
@@ -503,6 +503,40 @@ async def _run_sync_workers(
     return updates
 
 
+def _pending_id_updates(
+    updates: list[UpdateItem], compatible: list[tuple[Path, dict[str, Any], bool]]
+) -> list[UpdateItem]:
+    """Updates whose card in the scanned frontmatter does not already hold `new_nid`/`new_cid`."""
+    by_path: dict[Path, tuple[list[Any], dict[str, Any]]] = {}
+    for path, meta, _fresh in compatible:
+        cards = meta.get("cards") if isinstance(meta, dict) else None
+        if isinstance(cards, list):
+            by_id = {
+                cid: c
+                for c in cards
+                if isinstance(c, dict) and (cid := sanitize(c.get("id", "")).strip())
+            }
+            by_path[path] = (cards, by_id)
+    pending: list[UpdateItem] = []
+    for u in updates:
+        if not (u.ok and (u.new_nid or u.new_cid)):
+            continue
+        entry = by_path.get(u.source_file)
+        if entry is None:
+            pending.append(u)
+            continue
+        cards, by_id = entry
+        arete_id = u.note.arete_id if u.note else None
+        if arete_id:
+            card = by_id.get(arete_id)
+        else:
+            idx = u.source_index - 1
+            card = cards[idx] if 0 <= idx < len(cards) else None
+        if card is None or card_needs_id_write(card, u.new_nid, u.new_cid):
+            pending.append(u)
+    return pending
+
+
 async def _persist_writeback(
     updates: list[UpdateItem],
     compatible: list[tuple[Path, dict[str, Any], bool]],
@@ -516,9 +550,11 @@ async def _persist_writeback(
     failed_files: set[Path],
 ) -> None:
     """Stage 4: persist assigned NIDs/CIDs, refresh source lines, and record clean files."""
-    if updates:
+    written: set[Path] = set()
+    pending = _pending_id_updates(updates, compatible)
+    if pending:
         logger.info("[pipeline] Persisting NIDs/CIDs to frontmatter...")
-        written = vault_service.apply_updates(updates, dry_run=config.dry_run)
+        written = vault_service.apply_updates(pending, dry_run=config.dry_run)
         for path, index, why in vault_service.write_refused:
             failed_files.add(path)
             recorder.add_error(
@@ -533,7 +569,9 @@ async def _persist_writeback(
 
     if not config.dry_run:
         vault_service.record_synced(
-            p for p, _meta, is_fresh in compatible if is_fresh and p not in failed_files
+            p
+            for p, _meta, is_fresh in compatible
+            if (is_fresh or p in written) and p not in failed_files
         )
 
 
