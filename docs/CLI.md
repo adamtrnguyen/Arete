@@ -19,6 +19,23 @@ cd Arete
 uv sync
 ```
 
+## CLI Philosophy & Contract
+
+Arete serves both human terminal users and machine callers (the Obsidian plugin and coding agents). Every command follows one shared contract:
+
+- **Stream separation:** `stdout` carries data only (human report in plain mode, or **one valid JSON value** in JSON mode). Logs, warnings, progress bars, and errors go to `stderr`. JSON commands run library work inside `stdout_to_stderr()` so stray output cannot corrupt `stdout`.
+- **Command tiers:**
+  - **User commands** (`sync`, `queue`, `report`, `vault check`, `vault fix`, `graph check`): human-readable by default, with opt-in `--json`.
+  - **Plumbing commands** (`anki *`, `graph export`, `config show`): JSON by default for programmatic consumers (`anki stats` also accepts `--no-json` for a terminal table).
+- **Exit-code parity:** `--json` changes output format, never semantics. Exit codes match across plain and JSON modes:
+  - `0` — success / check passed
+  - `1` — failure, failed check (`vault check`, `graph check`), or refused operation
+  - `2` — invalid CLI usage or parameter value (e.g. invalid `--backend` or negative `--clear`)
+  - `75` — sync lock held by another Arete process (`sync`, `vault format`)
+  - `143` — terminated cleanly by `SIGTERM`
+- **Non-interactive safety:** `--json` never prompts on `stdin` and never draws progress bars. Destructive prune never deletes without `--yes` or an interactive TTY confirmation.
+- **Secret hygiene & config paths:** `arete config show` redacts `anki_connect_api_key` (`"***"`), and the API key is configured only via `ARETE_ANKI_CONNECT_API_KEY` or `config.toml` (never as a CLI flag, so secrets stay out of shell history and process lists). Default config/state paths live under `~/.config/arete` so GUI apps (Anki, Obsidian) and terminal runs always agree; global `--config PATH` overrides `config.toml` for any command.
+
 ## Commands Reference
 
 ### Root Commands
@@ -27,6 +44,7 @@ uv sync
 | :--- | :--- |
 | `arete --version` / `-V` | Print the installed Arete version and exit. |
 | `arete -v <cmd>` | Enable `DEBUG` logging (`-v` sets verbosity 2, overriding `config.toml`). |
+| `arete --config PATH <cmd>` | Load TOML configuration from `PATH` instead of the default `config.toml`. |
 | `arete sync` | Standard sync from Obsidian to Anki. |
 | `arete sync --prune` | Sync, then list the Arete notes whose card left the vault and ask before deleting them. |
 | `arete sync --prune --yes` | The same, without asking. |
@@ -40,9 +58,9 @@ uv sync
 
 | Command | Description |
 | :--- | :--- |
-| `arete vault check PATH` | Validate a single file for arete compatibility (`--json`). Reports an Arete id declared by two cards of the file (case-insensitive). It cannot see ids shared between files: `arete graph check` reports them, and a sync refuses them. |
-| `arete vault fix PATH` | Auto-fix common format errors in a file. |
-| `arete vault format [PATH]` | Normalize YAML frontmatter serialization. |
+| `arete vault check PATH` | Validate a single file for arete compatibility (`--json`). Exits `1` when invalid in both plain and `--json` modes. Reports an Arete id declared by two cards of the file (case-insensitive). It cannot see ids shared between files: `arete graph check` reports them, and a sync refuses them. |
+| `arete vault fix PATH` | Auto-fix common format errors in a file (`--json` outputs `{"changed", "still_has_errors"}`). |
+| `arete vault format [PATH]` | Normalize YAML frontmatter serialization (acquires the sync lock; exits `75` if a sync is running). |
 
 ### Anki Management (`arete anki`)
 

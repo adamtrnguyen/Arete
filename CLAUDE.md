@@ -112,8 +112,11 @@ Details (image, ports, `ANKI_CONNECT_URL`) are in `tests/integration/conftest.py
 
 ## CLI
 
-Commands: `docs/CLI.md` or `arete <cmd> --help`. Agent workflows: `skills/arete`.
-The Obsidian plugin and agents call the CLI and read its JSON output. `arete queue` covers
+Commands & philosophy: `docs/CLI.md` (see **CLI Philosophy & Contract**) or `arete <cmd> --help`.
+Agent workflows: `skills/arete`. Shared Typer option types live in `interface/_options.py`;
+global state (`CliState`) and config/error handling live in `interface/_common.py`.
+The Obsidian plugin and agents call the CLI and read its JSON output (`stdout` = data only,
+`stderr` = diagnostics, exit codes match across plain and `--json` modes). `arete queue` covers
 every deck unless `--deck` is set, and a named deck is an isolated set unless `--cross-deck`
 is given.
 

@@ -13,9 +13,13 @@ The tree below is generated from the package by `scripts/gen_architecture.py`, a
 src/arete/
 │
 ├── interface/                 How a person or a client reaches the system: CLI.
-│   ├── _common.py                 Shared utilities for all CLI submodules
-│   ├── anki_commands.py           Anki card management and debugging commands
-│   ├── cli.py                     Arete CLI — root commands and subgroup registration
+│   ├── _common.py                 Shared CLI runtime utilities: typed state, config boundary, streams, and OS launcher
+│   ├── _options.py                Shared Typer option types and help panels — single source of truth across commands
+│   ├── anki_commands.py           Anki card management and debugging commands (JSON plumbing surface)
+│   ├── cli.py                     Arete CLI — root router, global options, and subgroup registration
+│   ├── config_commands.py         Configuration inspection/editing and Anki review issue report commands
+│   ├── queue_commands.py          Study queue builder and dependency graph diagnostics commands
+│   ├── sync_commands.py           Sync command and terminal progress/prompt adapters
 │   ├── vault_commands.py          Vault maintenance commands: validate, fix, format
 │   ├── wizard.py                  run_init_wizard
 │
@@ -42,10 +46,10 @@ src/arete/
 │   ├── utils/                    
 │   │   ├── common.py              to_list, sanitize, detect_anki_paths
 │   │   ├── fs.py                  replace_file, read_text_and_newline, replace_text...
-│   │   ├── logging.py             LogEntry, RunRecorder, setup_logging...
+│   │   ├── logging.py             LogEntry, RunRecorder, DynamicStderrHandler...
 │   │   ├── media.py               build_filename_index, FilenameIndex, transform_images_in_text...
 │   │   ├── text.py                normalize_filename, frontmatter_slice, split_frontmatter...
-│   ├── config.py                  VaultRootUnknown, find_vault_root, require_vault_root...
+│   ├── config.py                  config_dir, default_config_path, default_log_dir...
 │   ├── report_service.py          Service for reading and managing card issue reports
 │   ├── validation.py              Vault file validation: check YAML frontmatter for arete compatibility
 │
@@ -63,7 +67,7 @@ src/arete/
 │   │   ├── repository.py          Anki Repository
 │   │   ├── search.py              Anki search terms built from a name, so the name matches only itself
 │   ├── persistence/              
-│   │   ├── cache.py               cache_path, ContentCache
+│   │   ├── cache.py               ContentCache
 │   │   ├── sync_lock.py           One sync at a time per cache: an exclusive, non-blocking lock on a file beside the cache
 │
 ├── domain/                    Types and ports. True whatever the technology is.
@@ -83,10 +87,10 @@ src/arete/
 
 | Layer | Modules | Lines | May import |
 |---|---|---|---|
-| `interface` | 5 | 1428 | application, composition |
-| `composition` | 2 | 393 | application, infrastructure, domain |
-| `application` | 20 | 6903 | domain (ports only) |
-| `infrastructure` | 11 | 2475 | domain |
+| `interface` | 9 | 1696 | application, composition |
+| `composition` | 2 | 425 | application, infrastructure, domain |
+| `application` | 20 | 7034 | domain (ports only) |
+| `infrastructure` | 11 | 2468 | domain |
 | `domain` | 9 | 904 | nothing in arete |
 
 The import rules in the last column are enforced by `just layers`
