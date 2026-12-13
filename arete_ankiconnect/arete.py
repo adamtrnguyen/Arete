@@ -121,12 +121,23 @@ def copy_obsidian_source():
     tooltip(f"Copied: {file_path}" + (f" [{arete_id}]" if arete_id else ""))
 
 
-REPORTS_PATH = os.path.join(os.path.expanduser("~"), ".config", "arete", "reports.json")
+def _default_reports_path() -> str:
+    """Resolve `~/.config/arete/reports.json` dynamically (matching Arete's Python CLI)."""
+    return os.path.join(os.path.expanduser("~"), ".config", "arete", "reports.json")
+
+
+# Optional override for tests; None resolves dynamically via `_default_reports_path()`.
+REPORTS_PATH: str | None = None
 
 
 def _append_report_atomic(report: dict, reports_path: str | None = None) -> bool:
     """Append a report to reports_path atomically; refuse to overwrite corrupt files."""
-    target = REPORTS_PATH if reports_path is None else reports_path
+    if reports_path is not None:
+        target = reports_path
+    elif REPORTS_PATH is not None:
+        target = REPORTS_PATH
+    else:
+        target = _default_reports_path()
     reports_dir = os.path.dirname(target)
     os.makedirs(reports_dir, exist_ok=True)
 

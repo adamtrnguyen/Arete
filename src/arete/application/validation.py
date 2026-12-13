@@ -348,3 +348,26 @@ def validate_arete_file(path: Path) -> ValidationResult:
         result.stats["model"] = meta.get("model")
 
     return result
+
+
+@dataclass(frozen=True)
+class FixFileResult:
+    """Outcome of attempting to auto-fix a single Arete markdown file."""
+
+    changed: bool
+    still_has_errors: bool
+
+
+def fix_arete_file(path: Path) -> FixFileResult:
+    """Apply automatic YAML frontmatter fixes to `path`, preserving line endings atomically."""
+    from arete.application.utils.fs import read_text_and_newline, replace_text
+    from arete.application.utils.text import apply_fixes
+
+    content, newline = read_text_and_newline(path)
+    fixed_content = apply_fixes(content)
+
+    if fixed_content == content:
+        return FixFileResult(changed=False, still_has_errors=not validate_arete_file(path).ok)
+
+    replace_text(path, fixed_content, newline)
+    return FixFileResult(changed=True, still_has_errors=not validate_arete_file(path).ok)

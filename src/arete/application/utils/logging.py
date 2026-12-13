@@ -46,6 +46,49 @@ class RunRecorder:
         self.errors.append(LogEntry(file.name, msg, context))
 
 
+class DynamicStderrHandler(logging.StreamHandler):
+    """StreamHandler that always targets the current `sys.stderr`."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.stream = sys.stderr
+        super().emit(record)
+
+
+def verbosity_to_level(verbose: int) -> int:
+    """Map Arete verbosity (0=WARNING, 1=INFO, >=2=DEBUG) to a logging level."""
+    if verbose <= 0:
+        return logging.WARNING
+    if verbose == 1:
+        return logging.INFO
+    return logging.DEBUG
+
+
+def configure_stderr_logging(verbose: int) -> logging.Logger:
+    """Ensure the `arete` logger has one stderr handler at `verbose`, preserving file handlers."""
+    level = verbosity_to_level(verbose)
+    arete_logger = logging.getLogger("arete")
+    has_file = any(isinstance(h, logging.FileHandler) for h in arete_logger.handlers)
+    # Keep logger at DEBUG when a run file handler is attached so the log file captures everything.
+    arete_logger.setLevel(logging.DEBUG if has_file else level)
+
+    stderr_handlers = [
+        h
+        for h in arete_logger.handlers
+        if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+    ]
+    if not stderr_handlers:
+        handler = DynamicStderrHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(message)s"))
+        handler.setLevel(level)
+        arete_logger.addHandler(handler)
+    else:
+        for handler in stderr_handlers:
+            if isinstance(handler, DynamicStderrHandler):
+                handler.stream = sys.stderr
+            handler.setLevel(level)
+    return arete_logger
+
+
 def setup_logging(log_dir: Path, verbose: int) -> tuple[logging.Logger, Path, str]:
     """Return (logger, log_path, run_id). Prunes old run logs first (see `rotate_logs`)."""
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -54,10 +97,7 @@ def setup_logging(log_dir: Path, verbose: int) -> tuple[logging.Logger, Path, st
     run_id = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{os.getpid()}"
     main_log_path = log_dir / f"run_{run_id}.log"
 
-    # Determine console level based on verbose flag
-    console_level = (
-        logging.WARNING if verbose == 0 else logging.INFO if verbose == 1 else logging.DEBUG
-    )
+    console_level = verbosity_to_level(verbose)
 
     # Main logger: Capture EVERYTHING at root, handlers will filter.
     logger = logging.getLogger("arete")
@@ -65,7 +105,7 @@ def setup_logging(log_dir: Path, verbose: int) -> tuple[logging.Logger, Path, st
     close_run_log(logger)
 
     # Console handler (Filtered by verbosity; logs go to stderr so stdout stays clean)
-    sh = logging.StreamHandler(sys.stderr)
+    sh = DynamicStderrHandler(sys.stderr)
     sh.setLevel(console_level)
     sh.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
 

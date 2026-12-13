@@ -17,16 +17,9 @@ def _key(md_path: Path) -> str:
     return Path(md_path).as_posix()
 
 
-def cache_path(configured: Path | None = None) -> Path:
-    """The cache database a run uses: the configured path, else ~/.config/arete/cache.db."""
-    return configured if configured is not None else Path.home() / ".config/arete/cache.db"
-
-
 class ContentCache(ContentCachePort):
-    def __init__(self, db_path: Path | None = None):
-        """Open the cache database at `db_path`, or at the default `cache_path()`."""
-        if db_path is None:
-            db_path = cache_path()
+    def __init__(self, db_path: Path):
+        """Open the cache database at `db_path` (or `Path(":memory:")` for an in-memory DB)."""
         if str(db_path) != ":memory:":
             db_path.parent.mkdir(parents=True, exist_ok=True)
 

@@ -7,12 +7,19 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
+from arete.application.config import default_reports_path
 from arete.application.utils.fs import replace_text
 from arete.domain.interfaces import AnkiAdminPort
 
 logger = logging.getLogger(__name__)
 
-REPORTS_PATH = Path.home() / ".config" / "arete" / "reports.json"
+# Optional override for tests; None resolves dynamically via `default_reports_path()`.
+REPORTS_PATH: Path | None = None
+
+
+def reports_path() -> Path:
+    """Path to the card issue reports file (respecting test overrides)."""
+    return REPORTS_PATH if REPORTS_PATH is not None else default_reports_path()
 
 
 @dataclass(frozen=True)
@@ -27,13 +34,14 @@ class ClearReportsResult:
 
 def load_reports() -> list[dict]:
     """Load all reports from the reports file."""
-    if not REPORTS_PATH.exists():
+    path = reports_path()
+    if not path.exists():
         return []
     try:
-        data = json.loads(REPORTS_PATH.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, list) else []
     except (json.JSONDecodeError, OSError) as e:
-        logger.warning(f"[reports] cannot read {REPORTS_PATH}, treating as empty: {e}")
+        logger.warning(f"[reports] cannot read {path}, treating as empty: {e}")
         return []
 
 
@@ -46,9 +54,10 @@ def clear_reports(indices: list[int] | None = None) -> list[dict]:
     if not reports:
         return []
 
+    path = reports_path()
     if indices is None:
-        REPORTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        replace_text(REPORTS_PATH, "[]")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        replace_text(path, "[]")
         return reports
 
     # Convert 1-based indices to 0-based, filter valid
@@ -58,8 +67,8 @@ def clear_reports(indices: list[int] | None = None) -> list[dict]:
 
     cleared = [r for idx, r in enumerate(reports) if idx in to_remove]
     remaining = [r for idx, r in enumerate(reports) if idx not in to_remove]
-    REPORTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    replace_text(REPORTS_PATH, json.dumps(remaining, indent=2, ensure_ascii=False))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    replace_text(path, json.dumps(remaining, indent=2, ensure_ascii=False))
     return cleared
 
 

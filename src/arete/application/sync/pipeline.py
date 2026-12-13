@@ -1,14 +1,11 @@
 import asyncio
 import json
 import logging
-import sys
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
-from rich.console import Console
-from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn
 
 from arete.application.config import AppConfig
 from arete.application.sync.converter import markdown_to_anki_html
@@ -433,26 +430,25 @@ def _attach_outdated_abort(
         consumer.add_done_callback(_on_done)
 
 
-async def _await_producers(producer_tasks: list[asyncio.Task[None]], recorder: RunRecorder) -> None:
-    """Await all producer tasks while updating the progress bar on stderr."""
-    with Progress(
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        TaskProgressColumn(),
-        TextColumn("{task.fields[status]}"),
-        console=Console(stderr=True),
-        disable=not sys.stderr.isatty(),
-        transient=True,
-    ) as progress:
-        task_id = progress.add_task("Processing", total=len(producer_tasks), status="")
+ProgressAdvance = Callable[[int, int, int], None]
+ProgressTracker = Callable[[int], AbstractContextManager[ProgressAdvance]]
+
+
+async def _await_producers(
+    producer_tasks: list[asyncio.Task[None]],
+    recorder: RunRecorder,
+    progress_tracker: ProgressTracker | None = None,
+) -> None:
+    """Await all producer tasks, optionally reporting file progress through `progress_tracker`."""
+    if progress_tracker is None:
         for coro in asyncio.as_completed(producer_tasks):
             await coro
-            status = (
-                f"gen={recorder.cards_generated} "
-                f"ok={recorder.cards_synced} "
-                f"err={recorder.cards_failed}"
-            )
-            progress.update(task_id, advance=1, status=status)
+        return
+
+    with progress_tracker(len(producer_tasks)) as advance:
+        for coro in asyncio.as_completed(producer_tasks):
+            await coro
+            advance(recorder.cards_generated, recorder.cards_synced, recorder.cards_failed)
 
 
 async def _feed_queue(
@@ -460,9 +456,10 @@ async def _feed_queue(
     work_q: asyncio.Queue[WorkItem | None],
     consumer_count: int,
     recorder: RunRecorder,
+    progress_tracker: ProgressTracker | None = None,
 ) -> None:
     """Await all producers, then enqueue one stop sentinel per consumer."""
-    await _await_producers(producer_tasks, recorder)
+    await _await_producers(producer_tasks, recorder, progress_tracker=progress_tracker)
     for _ in range(consumer_count):
         await work_q.put(None)
 
@@ -479,6 +476,7 @@ async def _run_sync_workers(
     recorder: RunRecorder,
     failed_files: set[Path],
     unparsed_files: list[Path],
+    progress_tracker: ProgressTracker | None = None,
 ) -> list[UpdateItem]:
     """Stage 3: run file producers and batched NoteSync consumers."""
     work_q: asyncio.Queue[WorkItem | None] = asyncio.Queue(maxsize=max(1, config.queue_size))
@@ -527,7 +525,13 @@ async def _run_sync_workers(
         if p not in unwritten_ids
     ]
     feeder = asyncio.create_task(
-        _feed_queue(producer_tasks, work_q, max_sync_concurrency, recorder)
+        _feed_queue(
+            producer_tasks,
+            work_q,
+            max_sync_concurrency,
+            recorder,
+            progress_tracker=progress_tracker,
+        )
     )
     all_tasks = [feeder, *producer_tasks, *consumers]
     outdated_error: list[AddonOutdated] = []
@@ -661,6 +665,7 @@ async def run_pipeline(
     *,
     confirm_prune: bool = False,
     prompt: PruneConfirm | None = None,
+    progress_tracker: ProgressTracker | None = None,
     note_sync_factory: Callable[..., Any] = NoteSync,
 ) -> RunStats:
     """Sync the vault to Anki, then prune if asked.
@@ -716,6 +721,7 @@ async def run_pipeline(
             recorder,
             failed_files,
             unparsed_files,
+            progress_tracker=progress_tracker,
         )
         await _persist_writeback(
             updates,

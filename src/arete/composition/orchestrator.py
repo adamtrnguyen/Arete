@@ -7,19 +7,23 @@ import platform
 import signal
 import sys
 from collections.abc import Generator
-from contextlib import ExitStack
 from pathlib import Path
 
-from arete.application.config import AppConfig, VaultRootUnknown, require_vault_root
+from arete.application.config import (
+    AppConfig,
+    VaultRootUnknown,
+    cache_path_for,
+    populate_anki_paths,
+    require_vault_root,
+)
 from arete.application.sync.parser import MarkdownParser
-from arete.application.sync.pipeline import RunStats, run_pipeline
+from arete.application.sync.pipeline import ProgressTracker, RunStats, run_pipeline
 from arete.application.sync.prune import PruneConfirm
 from arete.application.sync.vault_service import VaultService
 from arete.application.utils.logging import close_run_log, setup_logging
-from arete.composition.factory import opened_anki_bridge, opened_cache
+from arete.composition.factory import opened_anki_bridge, opened_cache, opened_vault_service
 from arete.domain.interfaces import ContentCache
 from arete.domain.models import AddonOutdated
-from arete.infrastructure.persistence.cache import cache_path
 from arete.infrastructure.persistence.sync_lock import LockHeld, exclusive_lock, lock_path_for
 
 # The exit status of a sync refused because another sync holds the lock (EX_TEMPFAIL).
@@ -44,8 +48,33 @@ class SyncLocked(Exception):
         self.lock_file = lock_file
 
 
+@contextlib.contextmanager
+def _hold_cache_lock(cache_file: Path) -> Generator[None, None, None]:
+    """Acquire the exclusive lock beside `cache_file`, raising `SyncLocked` if busy."""
+    if str(cache_file) == ":memory:":
+        yield
+        return
+    try:
+        with exclusive_lock(lock_path_for(cache_file)):
+            yield
+    except LockHeld as e:
+        raise SyncLocked(e.path) from e
+
+
+@contextlib.contextmanager
+def opened_locked_vault_service(config: AppConfig) -> Generator[VaultService, None, None]:
+    """A VaultService guarded by the sync lock so vault maintenance cannot race a sync."""
+    require_vault_root(config)
+    with _hold_cache_lock(cache_path_for(config)), opened_vault_service(config) as vault:
+        yield vault
+
+
 async def execute_sync(
-    config: AppConfig, *, confirm_prune: bool = False, prompt: PruneConfirm | None = None
+    config: AppConfig,
+    *,
+    confirm_prune: bool = False,
+    prompt: PruneConfirm | None = None,
+    progress_tracker: ProgressTracker | None = None,
 ) -> RunStats:
     """Core sync execution logic. Returns stats object instead of exiting.
 
@@ -57,24 +86,38 @@ async def execute_sync(
     its plan, read while another sync writes, would describe neither state.
     """
     require_vault_root(config)
-    cache_file = cache_path(Path(config.cache_db) if config.cache_db else None)
-    with ExitStack() as held:
-        if str(cache_file) != ":memory:":
-            try:
-                held.enter_context(exclusive_lock(lock_path_for(cache_file)))
-            except LockHeld as e:
-                raise SyncLocked(e.path) from e
-        return await _execute_locked(config, cache_file, confirm_prune, prompt)
+    cache_file = cache_path_for(config)
+    with _hold_cache_lock(cache_file):
+        return await _execute_locked(
+            config,
+            cache_file,
+            confirm_prune,
+            prompt,
+            progress_tracker=progress_tracker,
+        )
 
 
 async def _execute_locked(
-    config: AppConfig, cache_file: Path, confirm_prune: bool, prompt: PruneConfirm | None
+    config: AppConfig,
+    cache_file: Path,
+    confirm_prune: bool,
+    prompt: PruneConfirm | None,
+    *,
+    progress_tracker: ProgressTracker | None = None,
 ) -> RunStats:
     """The run, with its log file and cache database open for exactly its length."""
     logger, _main_log_path, run_id = setup_logging(config.log_dir, config.verbose)
     try:
         with opened_cache(cache_file) as cache:
-            stats = await _run(config, cache, logger, run_id, confirm_prune, prompt)
+            stats = await _run(
+                config,
+                cache,
+                logger,
+                run_id,
+                confirm_prune,
+                prompt,
+                progress_tracker=progress_tracker,
+            )
         pruned = f" prune: {stats.prune.summary()}" if stats.prune else ""
         logging.getLogger("arete.main").info(
             f"=== summary === generated={stats.total_generated} "
@@ -95,7 +138,10 @@ async def _run(
     run_id: str,
     confirm_prune: bool,
     prompt: PruneConfirm | None,
+    *,
+    progress_tracker: ProgressTracker | None = None,
 ) -> RunStats:
+    populate_anki_paths(config)
     logger.info(f"=== obsidian → anki (run_id={run_id}) ===")
     logger.info(f"System: {platform.system()} {platform.release()} ({platform.machine()})")
     logger.info(f"Python: {sys.version.split()[0]}")
@@ -139,6 +185,7 @@ async def _run(
             cache,
             confirm_prune=confirm_prune,
             prompt=prompt,
+            progress_tracker=progress_tracker,
         )
 
 
@@ -152,7 +199,11 @@ class SyncFailedError(Exception):
 
 
 async def run_sync_logic(
-    config: AppConfig, *, confirm_prune: bool = False, prompt: PruneConfirm | None = None
+    config: AppConfig,
+    *,
+    confirm_prune: bool = False,
+    prompt: PruneConfirm | None = None,
+    progress_tracker: ProgressTracker | None = None,
 ) -> RunStats:
     """Orchestrates the sync process using the provided config.
 
@@ -163,7 +214,12 @@ async def run_sync_logic(
     logger = logging.getLogger("arete.main")
     try:
         with sigterm_cancels():
-            stats = await execute_sync(config, confirm_prune=confirm_prune, prompt=prompt)
+            stats = await execute_sync(
+                config,
+                confirm_prune=confirm_prune,
+                prompt=prompt,
+                progress_tracker=progress_tracker,
+            )
     except VaultRootUnknown as e:
         logger.error(f"[sync] {e}")
         raise SyncFailedError(str(e)) from e

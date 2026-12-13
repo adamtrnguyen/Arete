@@ -13,6 +13,41 @@ from arete.application.utils.common import detect_anki_paths
 from arete.domain.constants import DEFAULT_ANKI_CONNECT_URL
 
 
+def config_dir(home_dir: Path | None = None) -> Path:
+    """Arete's config and state directory: `~/.config/arete` (single source of truth)."""
+    base = home_dir if home_dir is not None else Path.home()
+    return base / ".config" / "arete"
+
+
+def default_config_path(home_dir: Path | None = None) -> Path:
+    """Default TOML configuration file path."""
+    return config_dir(home_dir) / "config.toml"
+
+
+def default_log_dir(home_dir: Path | None = None) -> Path:
+    """Default directory for sync run logs."""
+    return config_dir(home_dir) / "logs"
+
+
+def default_cache_path(home_dir: Path | None = None) -> Path:
+    """Default SQLite content cache path."""
+    return config_dir(home_dir) / "cache.db"
+
+
+def default_reports_path(home_dir: Path | None = None) -> Path:
+    """Default card issue reports JSON path."""
+    return config_dir(home_dir) / "reports.json"
+
+
+def cache_path_for(config: "AppConfig") -> Path:
+    """The cache database a run uses: configured `cache_db`, else `default_cache_path()`."""
+    if config.cache_db:
+        if config.cache_db == ":memory:":
+            return Path(":memory:")
+        return Path(config.cache_db).expanduser()
+    return default_cache_path()
+
+
 class VaultRootUnknown(ValueError):
     """No vault root is configured and none can be found above the path given."""
 
@@ -72,7 +107,7 @@ class AppConfig(BaseSettings):
     anki_media_dir: Path | None = None
     anki_base: Path | None = None
     cache_db: str | None = None
-    log_dir: Path = Field(default_factory=lambda: Path.home() / ".config/arete/logs")
+    log_dir: Path = Field(default_factory=default_log_dir)
 
     # Execution Settings
     backend: Literal["auto", "direct", "ankiconnect"] = "auto"
@@ -103,7 +138,7 @@ class AppConfig(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         from pydantic_settings import TomlConfigSettingsSource
 
-        toml_file = Path.home() / ".config/arete/config.toml"
+        toml_file = default_config_path()
         if toml_file.exists():
             # Priority order: CLI overrides > ENV vars > TOML config file
             return (
@@ -137,22 +172,44 @@ class AppConfig(BaseSettings):
         return Path(v).expanduser().resolve()
 
 
+def populate_anki_paths(config: AppConfig) -> AppConfig:
+    """Fill missing `anki_base` / `anki_media_dir` via OS auto-detection (lazy I/O)."""
+    if config.anki_media_dir is None or config.anki_base is None:
+        detected_base, detected_media = detect_anki_paths()
+        if config.anki_media_dir is None:
+            config.anki_media_dir = detected_media
+        if config.anki_base is None:
+            config.anki_base = detected_base
+    return config
+
+
 def resolve_config(
-    cli_overrides: dict[str, Any] | None = None, config_file: Path | None = None
+    cli_overrides: dict[str, Any] | None = None,
+    config_file: Path | None = None,
+    *,
+    detect_anki: bool = False,
 ) -> AppConfig:
     """Multi-layered configuration resolution.
 
     1. Defaults in AppConfig
-    2. ~/.config/arete/config.toml (if exists) OR explicit config_file
+    2. `default_config_path()` (if exists) OR explicit `config_file`
     3. Environment variables (ARETE_*)
     4. cli_overrides (passed from Typer).
+
+    Anki filesystem probing (`detect_anki_paths`) is skipped unless `detect_anki=True`;
+    sync and direct-backend callers call `populate_anki_paths(config)` on demand.
     """
     init_kwargs = cli_overrides or {}
 
-    if config_file:
+    if config_file is not None:
+        resolved_file = Path(config_file).expanduser()
+        if not resolved_file.exists():
+            raise FileNotFoundError(f"Config file not found: {config_file}")
+        if resolved_file.is_dir():
+            raise IsADirectoryError(f"Config path is a directory, expected a file: {config_file}")
+
         from pydantic_settings import TomlConfigSettingsSource
 
-        # Create a custom class on the fly or just instantiate with valid sources
         class ExplicitConfig(AppConfig):
             @classmethod
             def settings_customise_sources(
@@ -167,14 +224,14 @@ def resolve_config(
                 return (
                     init_settings,  # CLI overrides - HIGHEST priority
                     env_settings,
-                    TomlConfigSettingsSource(settings_cls, toml_file=config_file),
+                    TomlConfigSettingsSource(settings_cls, toml_file=resolved_file),
                 )
 
         config = ExplicitConfig(**init_kwargs)
     else:
         config = AppConfig(**init_kwargs)
 
-    # Final cleanup of vault_root and anki_media_dir if they were missed during init
+    # Final cleanup of vault_root if missed during init
     if config.root_input is None:
         # No CLI path provided? Prefer configured vault_root, else CWD.
         config.root_input = config.vault_root if config.vault_root else Path.cwd()
@@ -192,11 +249,7 @@ def resolve_config(
     if config.vault_root is None:
         config.vault_root = _guess_vault_root(config.root_input)
 
-    if config.anki_media_dir is None or config.anki_base is None:
-        detected_base, detected_media = detect_anki_paths()
-        if config.anki_media_dir is None:
-            config.anki_media_dir = detected_media
-        if config.anki_base is None:
-            config.anki_base = detected_base
+    if detect_anki:
+        populate_anki_paths(config)
 
     return config
