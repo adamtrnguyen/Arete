@@ -321,6 +321,8 @@ class GuiActions:
     @util.api()
     def guiImportFile(self, path=None):
         """Open Import File (Ctrl+Shift+I) dialog with provided file path."""
+        util.requirePackageFileAccess()
+        safe_path = None if path is None else util.validatePackagePath(path, allow_existing=True)
         from aqt.import_export.importing import import_file, prompt_for_file_then_import
 
         WindowOnTopFlag = Qt.WindowType.WindowStaysOnTopHint
@@ -332,10 +334,10 @@ class GuiActions:
             self.window().setWindowFlags(self.window().windowFlags() & ~WindowOnTopFlag)
             self.window().show()
 
-        if path is None:
+        if safe_path is None:
             prompt_for_file_then_import(self.window())
         else:
-            import_file(self.window(), path)
+            import_file(self.window(), safe_path)
 
     @util.api()
     def guiExitAnki(self):

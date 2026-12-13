@@ -693,7 +693,11 @@ def test_insert_reviews_parameterized_and_get_reviews_supports_optional_data_col
     assert reviews_with_data[cid_a][0]["data"] == '{"s":1.5}'
 
 
-def test_media_actions_block_path_traversal(host: AddonHost, tmp_path: Path):
+def test_media_actions_block_path_traversal(
+    host: AddonHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    addon_util = host._addon.handler.__globals__["util"]
+
     # Bad filenames rejected
     assert (
         _call(host, "storeMediaFile", filename="../evil.txt", data=base64.b64encode(b"x").decode())[
@@ -703,20 +707,63 @@ def test_media_actions_block_path_traversal(host: AddonHost, tmp_path: Path):
     )
     assert _call(host, "deleteMediaFile", filename="../evil.txt")["error"] is not None
 
-    # Arbitrary path outside allowed roots and `..` traversal rejected
+    # Arbitrary path outside allowed roots (including /tmp!) and `..` traversal rejected
     assert _call(host, "storeMediaFile", filename="ok.txt", path="/etc/passwd")["error"] is not None
     assert (
         _call(host, "storeMediaFile", filename="ok.txt", path=str(tmp_path / ".." / "x"))["error"]
         is not None
     )
+    tmp_file = tmp_path / "in_tmp.txt"
+    tmp_file.write_bytes(b"tmp")
+    assert _call(host, "storeMediaFile", filename="ok.txt", path=str(tmp_file))["error"] is not None
 
-    # Valid path inside tmp_path (under tempfile.gettempdir()) succeeds, incl. `..` inside filename
-    sample = tmp_path / "sample.txt"
+    # Overly broad vault_root (/ or $HOME) must be ignored and still refuse reads.
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    sample = vault / "sample.txt"
     sample.write_bytes(b"hello")
+    for broad in ("/", str(Path.home())):
+        monkeypatch.setattr(
+            addon_util, "setting", lambda k, b=broad: b if k == "vault_root" else None
+        )
+        assert (
+            _call(host, "storeMediaFile", filename="ok.txt", path=str(sample))["error"] is not None
+        )
+
+    # Configured vault_root allows regular vault files, incl. `..` inside filename
+    monkeypatch.setattr(addon_util, "setting", lambda k: str(vault) if k == "vault_root" else None)
     assert _ok(host, "storeMediaFile", filename="a..b.png", path=str(sample)) == "a..b.png"
     assert _ok(host, "getMediaFilesNames", pattern="a..b.png") == ["a..b.png"]
     assert _ok(host, "retrieveMediaFile", filename="..") is False
     assert _ok(host, "retrieveMediaFile", filename=".") is False
+
+    # Dot-directories (.obsidian, .git) and hidden dotfiles (.env) inside vault_root are blocked
+    (vault / ".obsidian").mkdir()
+    (vault / ".obsidian" / "secret.json").write_text("{}", encoding="utf-8")
+    (vault / ".git").mkdir()
+    (vault / ".git" / "config").write_text("[core]", encoding="utf-8")
+    (vault / ".env").write_text("TOKEN=1", encoding="utf-8")
+    for hidden in (
+        vault / ".obsidian" / "secret.json",
+        vault / ".git" / "config",
+        vault / ".env",
+    ):
+        assert (
+            _call(host, "storeMediaFile", filename="h.txt", path=str(hidden))["error"] is not None
+        )
+
+    # Size cap enforced for local path reads and base64 data
+    monkeypatch.setattr(addon_util, "MAX_MEDIA_BYTES", 4)
+    assert _call(host, "storeMediaFile", filename="big.txt", path=str(sample))["error"] is not None
+    assert (
+        _call(
+            host,
+            "storeMediaFile",
+            filename="big.txt",
+            data=base64.b64encode(b"12345").decode(),
+        )["error"]
+        is not None
+    )
 
     # Pattern traversal rejected
     assert _call(host, "getMediaFilesNames", pattern="..")["error"] is not None
@@ -897,13 +944,43 @@ def test_get_fsrs_stats_returns_fsrs6_fields(host: AddonHost):
     assert stats[2]["last_review_time"] is None
 
 
-def test_export_and_import_package_use_anki_26_native_api(host: AddonHost, tmp_path: Path):
+def test_export_and_import_package_use_anki_26_native_api(
+    host: AddonHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     _seed(host, count=1, deck="ExportMe")
     apkg = tmp_path / "export.apkg"
+
+    # Disabled by default when neither apiKey nor allowPackageFileAccess is set.
+    assert "disabled" in _call(host, "exportPackage", deck="ExportMe", path=str(apkg))["error"]
+    assert "disabled" in _call(host, "importPackage", path=str(apkg))["error"]
+    assert "disabled" in _call(host, "guiImportFile", path=str(apkg))["error"]
+
+    # Opt in via allowPackageFileAccess=True.
+    addon_util = host._addon.handler.__globals__["util"]
+    monkeypatch.setattr(
+        addon_util, "setting", lambda k: True if k == "allowPackageFileAccess" else None
+    )
+
+    # Rejects non-.apkg/.colpkg extensions, traversal, and symlinks.
+    assert (
+        _call(host, "exportPackage", deck="ExportMe", path=str(tmp_path / "evil.txt"))["error"]
+        is not None
+    )
+    assert (
+        _call(host, "exportPackage", deck="ExportMe", path=str(tmp_path / ".." / "x.apkg"))["error"]
+        is not None
+    )
+    link = tmp_path / "link.apkg"
+    link.symlink_to(tmp_path / "target.apkg")
+    assert _call(host, "exportPackage", deck="ExportMe", path=str(link))["error"] is not None
 
     assert _ok(host, "exportPackage", deck="NoSuchDeck", path=str(apkg)) is False
     assert _ok(host, "exportPackage", deck="ExportMe", path=str(apkg), includeSched=False) is True
     assert apkg.is_file() and apkg.stat().st_size > 0
+
+    # Refuses to overwrite an existing file on export.
+    overwrite = _call(host, "exportPackage", deck="ExportMe", path=str(apkg))
+    assert overwrite["error"] is not None and "overwrite" in overwrite["error"]
 
     dest = AddonHost(tmp_path / "dest.anki2")
     try:
@@ -914,6 +991,20 @@ def test_export_and_import_package_use_anki_26_native_api(host: AddonHost, tmp_p
         assert dest.col.note_count() == 1
     finally:
         dest.close()
+
+    # Also allowed when apiKey is configured and supplied on the request.
+    apkg2 = tmp_path / "export2.apkg"
+    monkeypatch.setattr(addon_util, "setting", lambda k: "pkg-secret" if k == "apiKey" else False)
+    reply = host._addon.handler(
+        {
+            "action": "exportPackage",
+            "version": 6,
+            "key": "pkg-secret",
+            "params": {"deck": "ExportMe", "path": str(apkg2)},
+        }
+    )
+    assert reply == {"result": True, "error": None}
+    assert apkg2.is_file()
 
 
 def test_parse_anki_version_handles_prerelease_suffixes():
@@ -1158,8 +1249,90 @@ def test_util_download_closes_http_client(tmp_path: Path):
             return b"payload"
 
     util_mod.anki.sync.AnkiRequestsClient = FakeClient  # type: ignore[attr-defined]
+    util_mod.socket.getaddrinfo = lambda _host, _port, **_kw: [  # type: ignore[attr-defined]
+        (0, 0, 0, "", ("93.184.216.34", 443))
+    ]
     assert util_mod.download("https://example.test/a.png") == b"payload"
     assert closed == [True]
+
+
+def test_util_download_blocks_ssrf_redirects_and_oversized_payloads(tmp_path: Path):
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    util_mod, _ = _load_util_module(tmp_path, lambda _name: {})
+
+    # Disallowed schemes and non-public IP literals are rejected before any HTTP request.
+    for bad_url in (
+        "file:///etc/passwd",
+        "ftp://93.184.216.34/a.png",
+        "http://127.0.0.1:8765/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/internal",
+        "http://[::1]:8765/",
+        "http://[::ffff:127.0.0.1]/",
+    ):
+        with pytest.raises(Exception, match="unsupported URL scheme|non-public"):
+            util_mod.download(bad_url)
+
+    # Hostname resolving to a private IP is rejected.
+    util_mod.socket.getaddrinfo = lambda host, _port, **_kw: [  # type: ignore[attr-defined]
+        (0, 0, 0, "", ("127.0.0.1" if host == "rebind.test" else "93.184.216.34", 443))
+    ]
+    with pytest.raises(Exception, match="non-public"):
+        util_mod.download("https://rebind.test/secret.png")
+
+    # Redirect from a public URL to localhost is blocked.
+    class RedirectClient:
+        timeout = 0.0
+        verify = True
+
+        class _Session:
+            def get(self, url: str, **_kw):
+                if "start.test" in url:
+                    return types.SimpleNamespace(
+                        status_code=302,
+                        headers={"Location": "http://127.0.0.1:8765/"},
+                        close=lambda: None,
+                    )
+                raise AssertionError(f"should never fetch redirected private URL: {url}")
+
+        session = _Session()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+    util_mod.anki.sync.AnkiRequestsClient = RedirectClient  # type: ignore[attr-defined]
+    with pytest.raises(Exception, match="non-public"):
+        util_mod.download("https://start.test/img.png")
+
+    # Oversized streamed response is aborted at MAX_MEDIA_BYTES.
+    util_mod.MAX_MEDIA_BYTES = 10
+
+    class OversizeClient:
+        timeout = 0.0
+        verify = True
+
+        class _Session:
+            def get(self, _url: str, **_kw):
+                return types.SimpleNamespace(
+                    status_code=200,
+                    headers={},
+                    iter_content=lambda chunk_size=65536: [b"123456", b"789012"],
+                )
+
+        session = _Session()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+    util_mod.anki.sync.AnkiRequestsClient = OversizeClient  # type: ignore[attr-defined]
+    with pytest.raises(Exception, match="exceeds"):
+        util_mod.download("https://93.184.216.34/huge.png")
 
 
 @pytest.mark.asyncio

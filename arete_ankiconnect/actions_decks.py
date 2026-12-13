@@ -196,12 +196,14 @@ class DeckActions:
 
     @util.api()
     def exportPackage(self, deck, path, includeSched=False):
+        util.requirePackageFileAccess()
+        safe_path = util.validatePackagePath(path, allow_existing=False)
         collection = self.collection()
         deck_dict = collection.decks.by_name(deck)
         if deck_dict is None:
             return False
         collection.export_anki_package(
-            out_path=path,
+            out_path=safe_path,
             options=ExportAnkiPackageOptions(
                 with_scheduling=bool(includeSched),
                 with_media=True,
@@ -212,6 +214,8 @@ class DeckActions:
 
     @util.api()
     def importPackage(self, path):
-        self.collection().import_anki_package(ImportAnkiPackageRequest(package_path=path))
+        util.requirePackageFileAccess()
+        safe_path = util.validatePackagePath(path, allow_existing=True)
+        self.collection().import_anki_package(ImportAnkiPackageRequest(package_path=safe_path))
         self.scheduleRefresh()
         return True

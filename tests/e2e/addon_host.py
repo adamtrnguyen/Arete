@@ -86,11 +86,25 @@ def addon_get_obsidian_source():
 
 @functools.cache
 def _addon_class() -> type:
-    util_ns = load_addon_names("util.py", ["api", "MediaType"], {"enum": enum})
-    web_ns = load_addon_names("web.py", ["format_success_reply", "format_exception_reply"], {})
     util = types.SimpleNamespace(
-        api=util_ns["api"], MediaType=util_ns["MediaType"], setting=lambda _key: None
+        setting=lambda _key: None,
+        MAX_MEDIA_BYTES=64 * 1024 * 1024,
     )
+    util_ns = load_addon_names(
+        "util.py",
+        ["api", "MediaType", "requirePackageFileAccess", "validatePackagePath"],
+        {
+            "enum": enum,
+            "Path": Path,
+            "_PACKAGE_EXTENSIONS": frozenset({".apkg", ".colpkg"}),
+            "setting": lambda key: util.setting(key),
+        },
+    )
+    util.api = util_ns["api"]
+    util.MediaType = util_ns["MediaType"]
+    util.requirePackageFileAccess = util_ns["requirePackageFileAccess"]
+    util.validatePackagePath = util_ns["validatePackagePath"]
+    web_ns = load_addon_names("web.py", ["format_success_reply", "format_exception_reply"], {})
     shared: dict[str, Any] = {
         "anki": anki,
         "int_time": anki.utils.int_time,

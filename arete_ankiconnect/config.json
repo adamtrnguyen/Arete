@@ -1,6 +1,7 @@
 {
     "apiKey": null,
     "apiLogPath": null,
+    "allowPackageFileAccess": false,
     "webBindAddress": "127.0.0.1",
     "webBindPort": 8765,
     "webCorsOriginList": ["http://localhost"],

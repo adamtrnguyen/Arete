@@ -5,7 +5,6 @@ import glob
 import hashlib
 import os
 import re
-import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -30,27 +29,45 @@ class MediaActions:
             raise Exception(f"invalid media filename: {filename!r}")
         return filename
 
-    def _validateMediaSourcePath(self, path):
-        if not isinstance(path, str) or not path:
-            raise Exception("invalid media path")
-        raw = Path(path)
-        if ".." in raw.parts:
-            raise Exception("media path must not contain path traversal segments")
-        resolved = raw.resolve()
-        allowed_roots = [
-            Path(self.media().dir()).resolve(),
-            Path(tempfile.gettempdir()).resolve(),
-        ]
+    @staticmethod
+    def _isOverlyBroadRoot(root):
+        if root == Path(root.anchor):
+            return True
+        home = Path.home().resolve()
+        return home == root or home.is_relative_to(root)
+
+    def _allowedMediaRoots(self):
+        allowed_roots = [Path(self.media().dir()).resolve()]
         try:
             vault_root = util.setting("vault_root")
         except Exception:
             vault_root = None
         if vault_root:
-            allowed_roots.append(Path(vault_root).expanduser().resolve())
-        if not any(resolved.is_relative_to(root) for root in allowed_roots):
+            vault_resolved = Path(vault_root).expanduser().resolve()
+            if not self._isOverlyBroadRoot(vault_resolved):
+                allowed_roots.append(vault_resolved)
+        return allowed_roots
+
+    def _validateMediaSourcePath(self, path):
+        if not isinstance(path, str) or not path or "\0" in path:
+            raise Exception("invalid media path")
+        raw = Path(path)
+        if ".." in raw.parts:
+            raise Exception("media path must not contain path traversal segments")
+        resolved = raw.resolve()
+        matched_root = next(
+            (root for root in self._allowedMediaRoots() if resolved.is_relative_to(root)),
+            None,
+        )
+        if matched_root is None:
             raise Exception("media path is outside allowed directories")
+        rel = resolved.relative_to(matched_root)
+        if any(part.startswith(".") for part in rel.parts):
+            raise Exception("media path must not access hidden files or directories")
         if not resolved.is_file():
             raise Exception(f"media file not found: {path}")
+        if resolved.stat().st_size > util.MAX_MEDIA_BYTES:
+            raise Exception(f"media file exceeds {util.MAX_MEDIA_BYTES} byte limit")
         return resolved
 
     def addMediaFromNote(self, ankiNote, note):
@@ -97,6 +114,23 @@ class MediaActions:
             if media is not None and len(media["fields"]) > 0:
                 self._attachMediaItem(ankiNote, media, mediaType)
 
+    def _readMediaPayload(self, data, path, url):
+        if data:
+            if not isinstance(data, str) or len(data) > (util.MAX_MEDIA_BYTES * 4 // 3) + 8:
+                raise Exception(f"media data exceeds {util.MAX_MEDIA_BYTES} byte limit")
+            mediaData = base64.b64decode(data)
+            if len(mediaData) > util.MAX_MEDIA_BYTES:
+                raise Exception(f"media data exceeds {util.MAX_MEDIA_BYTES} byte limit")
+            return mediaData
+        if path:
+            resolved = self._validateMediaSourcePath(path)
+            with open(resolved, "rb") as f:
+                mediaData = f.read(util.MAX_MEDIA_BYTES + 1)
+            if len(mediaData) > util.MAX_MEDIA_BYTES:
+                raise Exception(f"media file exceeds {util.MAX_MEDIA_BYTES} byte limit")
+            return mediaData
+        return util.download(url)
+
     @util.api()
     def storeMediaFile(
         self, filename, data=None, path=None, url=None, skipHash=None, deleteExisting=True
@@ -104,14 +138,7 @@ class MediaActions:
         if not (data or path or url):
             raise Exception('You must provide a "data", "path", or "url" field.')
         safe_filename = self._validateMediaFilename(filename)
-        if data:
-            mediaData = base64.b64decode(data)
-        elif path:
-            resolved = self._validateMediaSourcePath(path)
-            with open(resolved, "rb") as f:
-                mediaData = f.read()
-        elif url:
-            mediaData = util.download(url)
+        mediaData = self._readMediaPayload(data, path, url)
 
         if skipHash is None:
             skip = False
@@ -140,6 +167,8 @@ class MediaActions:
         path = (media_dir / filename).resolve()
         if not path.is_relative_to(media_dir) or not path.is_file():
             return False
+        if path.stat().st_size > util.MAX_MEDIA_BYTES:
+            raise Exception(f"media file exceeds {util.MAX_MEDIA_BYTES} byte limit")
 
         with open(path, "rb") as file:
             return base64.b64encode(file.read()).decode("ascii")

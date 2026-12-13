@@ -6,6 +6,7 @@ Arete AnkiConnect is an AnkiConnect-compatible add-on with custom Arete sync, qu
 
 - `apiKey`: Optional API key required on requests (`null` disables authentication). Can also be set via `ANKICONNECT_API_KEY`.
 - `apiLogPath`: Optional file path to log requests and replies (`null` disables logging).
+- `allowPackageFileAccess`: Allow unauthenticated `exportPackage`, `importPackage`, and `guiImportFile` calls (default `false`; always allowed when `apiKey` is configured).
 - `webBindAddress`: Bind address for the HTTP server (default `"127.0.0.1"`). Can also be overridden via `ANKICONNECT_BIND_ADDRESS`.
 - `webBindPort`: Listening port for the HTTP server (default `8765`). Can also be overridden via `ANKICONNECT_BIND_PORT`.
 - `webCorsOriginList`: Allowed browser `Origin` headers (default `["http://localhost"]`).
