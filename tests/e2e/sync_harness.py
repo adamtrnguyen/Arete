@@ -109,11 +109,15 @@ class FakeAnkiPlus(FakeAnki):
     def _a_addNote(self, note):
         if note["deckName"] not in self.decks:
             raise Exception("deck was not found: {}".format(note["deckName"]))
-        n_cards = 1
-        if note["modelName"] == "Cloze":
+        ords: list[int] | None = None
+        if note["modelName"] in self.cloze_models:
             text = note["fields"].get("Text", "")
-            n_cards = max(1, len(set(re.findall(r"\{\{c(\d+)::", text))))
-        return self.add(note["fields"], note["deckName"], note["modelName"], note["tags"], n_cards)
+            ords = sorted({int(m) - 1 for m in re.findall(r"\{\{c(\d+)::", text) if int(m) >= 1})
+            if not ords:
+                ords = [0]
+        return self.add(
+            note["fields"], note["deckName"], note["modelName"], note["tags"], ords=ords
+        )
 
     def _a_changeNoteType(self, notes, modelName, newFields):
         for nid in notes:

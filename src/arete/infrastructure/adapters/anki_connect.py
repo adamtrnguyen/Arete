@@ -112,16 +112,20 @@ class ConnectNoteSession(NoteStoreSession):
                 out[nid] = _held(info, homes)
         return out
 
-    async def _homes_of(self, cids: list[int]) -> dict[int, tuple[str | None, bool | None]]:
-        """Per card: its home deck and whether it is queued; a failed chunk stays unknown."""
-        homes: dict[int, tuple[str | None, bool | None]] = {}
+    async def _homes_of(
+        self, cids: list[int]
+    ) -> dict[int, tuple[str | None, bool | None, int | None]]:
+        """Per card: home deck, whether queued, and card ordinal; a failed chunk stays unknown."""
+        homes: dict[int, tuple[str | None, bool | None, int | None]] = {}
         for i in range(0, len(cids), CHUNK_SIZE):
             chunk = [int(c) for c in cids[i : i + CHUNK_SIZE]]
             try:
                 reply = await self._client.invoke("getHomeDecks", cards=chunk)
                 for cid, home in zip(chunk, reply, strict=True):
                     if home:
-                        homes[cid] = (home.get("homeDeck"), bool(home.get("filteredDeck")))
+                        raw_ord = home.get("ord")
+                        ord_ = raw_ord if type(raw_ord) is int else None
+                        homes[cid] = (home.get("homeDeck"), bool(home.get("filteredDeck")), ord_)
             except Exception as e:
                 if outdated := _outdated("getHomeDecks", e):
                     raise outdated from e
@@ -263,13 +267,14 @@ def _model_info(name: str, info: Any) -> NoteTypeInfo | None:
     return NoteTypeInfo(canonical, fields, info.get("type") == 1, int(info.get("templates") or 0))
 
 
-def _held(info: dict, homes: dict[int, tuple[str | None, bool | None]]) -> HeldNote:
+def _held(info: dict, homes: dict[int, tuple[str | None, bool | None, int | None]]) -> HeldNote:
     """A notesInfo entry as a held note; card order is Anki's `ord` order."""
     raw = info.get("fields") or {}
     names = sorted(raw, key=lambda n: (raw[n] or {}).get("order", 0))
     cards = tuple(
-        HeldCard(int(c), i, *homes.get(int(c), (None, None)))
+        HeldCard(int(c), ord_ if ord_ is not None else i, home_deck, in_filtered)
         for i, c in enumerate(info.get("cards") or [])
+        for home_deck, in_filtered, ord_ in (homes.get(int(c), (None, None, None)),)
     )
     return HeldNote(
         int(info["noteId"]),

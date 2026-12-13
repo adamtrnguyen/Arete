@@ -47,6 +47,7 @@ class FakeAnki:
         self.cloze_models: set[str] = {"Cloze"}
         # card -> the deck it returns to, while `card_deck` names the filtered deck it sits in
         self.card_home: dict[int, str] = {}
+        self.card_ord: dict[int, int] = {}
         # actions answered "unsupported action", as an add-on without them answers
         self.missing_actions: set[str] = set()
         self._next_id = 1000
@@ -60,19 +61,23 @@ class FakeAnki:
         model: str = "Basic",
         tags: list[str] | None = None,
         n_cards: int = 1,
+        ords: list[int] | None = None,
     ) -> int:
         self._next_id += 1
         nid = self._next_id
         self.decks.add(deck)
         names = self.models[model]
+        card_ords = list(ords) if ords is not None else list(range(n_cards))
+        cids = [nid * 10 + i for i in range(len(card_ords))]
         self.notes[nid] = {
             "model": model,
             "fields": {name: fields.get(name, "") for name in names},
             "tags": anki_tags(tags or []),  # as Anki stores them: `A B` is two tags
-            "cards": [nid * 10 + i for i in range(n_cards)],
+            "cards": cids,
         }
-        for cid in self.notes[nid]["cards"]:
+        for cid, ord_ in zip(cids, card_ords, strict=True):
             self.card_deck[cid] = deck
+            self.card_ord[cid] = ord_
         return nid
 
     def reset_counts(self) -> None:
@@ -273,9 +278,21 @@ class FakeAnki:
             if cid not in self.card_deck:
                 out.append(None)
             elif cid in self.card_home:
-                out.append({"homeDeck": self.card_home[cid], "filteredDeck": self.card_deck[cid]})
+                out.append(
+                    {
+                        "homeDeck": self.card_home[cid],
+                        "filteredDeck": self.card_deck[cid],
+                        "ord": self.card_ord.get(cid, 0),
+                    }
+                )
             else:
-                out.append({"homeDeck": self.card_deck[cid], "filteredDeck": None})
+                out.append(
+                    {
+                        "homeDeck": self.card_deck[cid],
+                        "filteredDeck": None,
+                        "ord": self.card_ord.get(cid, 0),
+                    }
+                )
         return out
 
     def _a_setHomeDeck(self, cards, deck):

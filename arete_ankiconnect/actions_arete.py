@@ -118,10 +118,10 @@ class AreteActions:
         ids = [cid for cid in cards if type(cid) is int]
         rows = {}
         if ids:
-            for cid, did, odid in self.database().all(
-                f"select id, did, odid from cards where id in {anki.utils.ids2str(ids)}"
+            for cid, did, odid, ord_ in self.database().all(
+                f"select id, did, odid, ord from cards where id in {anki.utils.ids2str(ids)}"
             ):
-                rows[cid] = (did, odid)
+                rows[cid] = (did, odid, ord_)
         names = {}
 
         def name(did):
@@ -135,11 +135,11 @@ class AreteActions:
             if type(cid) is not int or cid not in rows:
                 result.append(None)
                 continue
-            did, odid = rows[cid]
+            did, odid, ord_ = rows[cid]
             if odid:
-                result.append({"homeDeck": name(odid), "filteredDeck": name(did)})
+                result.append({"homeDeck": name(odid), "filteredDeck": name(did), "ord": ord_})
             else:
-                result.append({"homeDeck": name(did), "filteredDeck": None})
+                result.append({"homeDeck": name(did), "filteredDeck": None, "ord": ord_})
         return result
 
     @util.api()
@@ -187,33 +187,58 @@ class AreteActions:
             }
         return result
 
+    @staticmethod
+    def _validateNoteIds(notes):
+        if not isinstance(notes, list) or not notes:
+            raise Exception("no notes provided")
+        for nid in notes:
+            if type(nid) is not int:
+                raise Exception(f"invalid note id: {nid!r}")
+        return list(dict.fromkeys(notes))
+
+    @staticmethod
+    def _validateNewFields(newFields, modelName, old_count, new_count):
+        if not isinstance(newFields, list) or len(newFields) != new_count:
+            raise Exception(f"newFields length must match {modelName} field count ({new_count})")
+        for idx in newFields:
+            if type(idx) is not int or idx < -1 or idx >= old_count:
+                raise Exception(f"invalid field mapping index: {idx!r}")
+
     @util.api()
     def changeNoteType(self, notes, modelName, newFields):
         """Convert notes of one type to modelName in place; cards and reviews are kept.
 
         newFields: for each field of modelName, the index of the old field it takes, or -1.
         """
-        if not notes:
-            raise Exception("no notes provided")
+        unique_nids = self._validateNoteIds(notes)
+        if not isinstance(modelName, str):
+            raise Exception(f"invalid model name: {modelName!r}")
         col = self.collection()
         new_type = col.models.by_name(modelName)
         if new_type is None:
             raise Exception(f"model was not found: {modelName}")
-        if not isinstance(newFields, list) or len(newFields) != len(new_type["flds"]):
-            raise Exception(
-                f"newFields length must match {modelName} field count ({len(new_type['flds'])})"
-            )
-        old_ids = {col.get_note(int(nid)).mid for nid in notes}
+        old_ids = {self.getNote(nid).mid for nid in unique_nids}
         if len(old_ids) != 1:
             raise Exception("changeNoteType takes notes of one type at a time")
         old_id = old_ids.pop()
+        old_type = col.models.get(old_id)
+        if old_type is None:
+            raise Exception(f"source model was not found: {old_id}")
+        self._validateNewFields(newFields, modelName, len(old_type["flds"]), len(new_type["flds"]))
         if old_id == new_type["id"] and newFields == list(range(len(new_type["flds"]))):
             return True
+        if new_type.get("type") != 1:
+            n_templates = len(new_type["tmpls"])
+            ords = self.database().list(
+                f"select distinct ord from cards where nid in {anki.utils.ids2str(unique_nids)}"
+            )
+            if any(ord_ >= n_templates for ord_ in ords):
+                raise Exception(f"changing note type to {modelName} would delete existing cards")
         info = col.models.change_notetype_info(
             old_notetype_id=old_id, new_notetype_id=new_type["id"]
         )
         request = info.input
-        request.note_ids.extend(int(nid) for nid in notes)
+        request.note_ids.extend(unique_nids)
         request.new_fields[:] = newFields
         col.models.change_notetype_of_notes(request)
         self.scheduleRefresh()

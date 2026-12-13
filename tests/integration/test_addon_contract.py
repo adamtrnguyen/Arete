@@ -192,9 +192,9 @@ def test_get_home_decks_names_a_queued_cards_home(anki_url, notes):
         call(anki_url, "deleteDecks", decks=[name], cardsToo=True)
     assert reply == {
         "result": [
-            {"homeDeck": DECK, "filteredDeck": name},
+            {"homeDeck": DECK, "filteredDeck": name, "ord": 0},
             None,
-            {"homeDeck": DECK, "filteredDeck": None},
+            {"homeDeck": DECK, "filteredDeck": None, "ord": 0},
         ],
         "error": None,
     }
@@ -216,8 +216,8 @@ def test_set_home_deck_moves_a_card_and_keeps_a_queued_one_queued(anki_url, note
     finally:
         call(anki_url, "deleteDecks", decks=[name], cardsToo=True)
     assert homes == [
-        {"homeDeck": moved, "filteredDeck": name},
-        {"homeDeck": moved, "filteredDeck": None},
+        {"homeDeck": moved, "filteredDeck": name, "ord": 0},
+        {"homeDeck": moved, "filteredDeck": None, "ord": 0},
     ]
     assert (after["deckName"], after["due"], after["queue"]) == (
         name,

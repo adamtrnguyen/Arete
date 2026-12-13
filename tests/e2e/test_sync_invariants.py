@@ -554,6 +554,34 @@ async def test_inv6_a_conversion_that_would_delete_cards_is_refused(name: str, t
         world.backend.close()
 
 
+CLOZE_C2_ONLY = CARD.replace("model: Basic", "model: Cloze").replace(
+    "  Front: What does the vault hold?\n  Back: The vault's answer.\n",
+    "  Text: 'Only {{c2::second}} cloze'\n  Back Extra: x\n",
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ALL)
+async def test_inv6_sparse_ordinal_cloze_to_basic_conversion_is_refused(name: str, tmp_path: Path):
+    """A 1-card Cloze note at ord=1 ({{c2::...}}) -> Basic (1 template) would wipe its card."""
+    world = _world(name, tmp_path, CLOZE_C2_ONLY)
+    try:
+        await world.sync()
+        nid = world.nid()
+        assert len(world.backend.note(nid).cards) == 1
+        edit_card(world.md, _set(model="Basic", Text=None, Front="Q", Back="A"))
+
+        stats, updates = await world.sync()
+
+        assert stats.total_errors == 1
+        assert [u.ok for u in updates] == [False]
+        assert "would delete 1 of its 1 cards" in (updates[0].error or "")
+        note = world.backend.note(nid)
+        assert (note.model, len(note.cards)) == ("Cloze", 1)
+    finally:
+        world.backend.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ALL)
 async def test_inv3_a_note_converts_to_a_custom_cloze_type_on_every_backend(

@@ -577,8 +577,8 @@ def test_set_home_deck_rejects_filtered_deck_and_validates_cids(host: AddonHost)
     _ok(host, "setHomeDeck", cards=[cid_a, cid_b], deck="Target")
     assert len(refreshes) == 1
     assert _ok(host, "getHomeDecks", cards=[cid_a, cid_b]) == [
-        {"homeDeck": "Target", "filteredDeck": "Arete::Queue"},
-        {"homeDeck": "Target", "filteredDeck": None},
+        {"homeDeck": "Target", "filteredDeck": "Arete::Queue", "ord": 0},
+        {"homeDeck": "Target", "filteredDeck": None, "ord": 0},
     ]
 
     # No-op move (already in Target) does not trigger scheduleRefresh
@@ -818,7 +818,7 @@ def test_fixed_upstream_actions_and_edge_cases(host: AddonHost):
     # getDecks ignores missing card IDs; getHomeDecks handles unhashable items
     assert _ok(host, "getDecks", cards=[cid_a, 9999999999]) == {"Default": [cid_a]}
     assert _ok(host, "getHomeDecks", cards=[cid_a, ["unhashable"]]) == [
-        {"homeDeck": "Default", "filteredDeck": None},
+        {"homeDeck": "Default", "filteredDeck": None, "ord": 0},
         None,
     ]
 
@@ -929,11 +929,42 @@ def test_card_id_sql_and_query_injection_rejected(host: AddonHost):
     _ok(host, "createFilteredDeck", name="Arete::Queue", cids=[cid_a])
     _ok(host, "changeDeck", cards=[cid_a, cid_b], deck="Moved")
     assert _ok(host, "getHomeDecks", cards=[cid_a, cid_b]) == [
-        {"homeDeck": "Moved", "filteredDeck": None},
-        {"homeDeck": "Moved", "filteredDeck": None},
+        {"homeDeck": "Moved", "filteredDeck": None, "ord": 0},
+        {"homeDeck": "Moved", "filteredDeck": None, "ord": 0},
     ]
     assert _ok(host, "cardsToNotes", cards=[cid_a]) == [nid_a]
     assert _ok(host, "cardsToNotes", cards=[]) == []
+
+
+def test_change_note_type_guards_card_loss_and_validates_inputs(host: AddonHost):
+    # Create a Cloze note with only {{c2::...}} (single card at ord=1)
+    nid = _ok(
+        host,
+        "addNote",
+        note={
+            "deckName": "Default",
+            "modelName": "Cloze",
+            "fields": {"Text": "Only {{c2::second}}", "Back Extra": "x"},
+            "tags": [],
+        },
+    )
+    cid = host.col.card_ids_of_note(nid)[0]
+    assert _ok(host, "getHomeDecks", cards=[cid]) == [
+        {"homeDeck": "Default", "filteredDeck": None, "ord": 1}
+    ]
+
+    # Direct changeNoteType to Basic (1 template) refuses because ord=1 would be deleted
+    err = _call(host, "changeNoteType", notes=[nid], modelName="Basic", newFields=[0, 1])
+    assert err["error"] is not None and "would delete existing cards" in err["error"]
+
+    # Invalid newFields bounds and bad input types are rejected
+    assert _call(host, "changeNoteType", notes="123", modelName="Basic", newFields=[0, 1])["error"]
+    assert _call(host, "changeNoteType", notes=[True], modelName="Basic", newFields=[0, 1])["error"]
+    assert _call(host, "changeNoteType", notes=[nid], modelName="Cloze", newFields=[99, 0])["error"]
+    assert _call(host, "changeNoteType", notes=[nid], modelName="Cloze", newFields=[-2, 0])["error"]
+    assert _call(host, "changeNoteType", notes=[nid], modelName="Cloze", newFields=[True, 0])[
+        "error"
+    ]
 
 
 def test_web_advance_clients_reentrancy_preserves_reply_and_new_clients():

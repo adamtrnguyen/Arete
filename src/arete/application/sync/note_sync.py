@@ -841,11 +841,11 @@ class NoteSync:
         retype = None
         if held.model.casefold() != info.name.casefold():
             n_cards = len(held.cards)
-            keeps = n_cards if info.is_cloze else info.n_templates
-            if n_cards > keeps:
+            lost = 0 if info.is_cloze else sum(1 for c in held.cards if c.ord >= info.n_templates)
+            if lost:
                 card.fail(
                     f"Changing note {held.nid} from {held.model} to {info.name} would delete "
-                    f"{n_cards - keeps} of its {n_cards} cards and their reviews; not "
+                    f"{lost} of its {n_cards} cards and their reviews; not "
                     "converting. Split the card in the vault, or change the type in Anki."
                 )
                 return None
