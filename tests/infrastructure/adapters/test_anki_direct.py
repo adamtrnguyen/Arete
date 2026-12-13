@@ -394,15 +394,15 @@ async def test_create_topo_deck_creates_reorders_and_empties_existing(
         fdeck = col.decks.get(fdid)
         assert fdeck is not None and fdeck["dyn"] == 1
         assert col.get_card(cid2).did == fdid
-        assert col.get_card(cid2).due == 1000
+        assert col.get_card(cid2).due == -200_000
         assert col.get_card(cid1).did == fdid
-        assert col.get_card(cid1).due == 1001
+        assert col.get_card(cid1).due == -199_999
 
     # Rebuilding the existing filtered deck empties old cards back to their home deck.
     assert await adapter.create_topo_deck("Arete::Queue", [cid1]) is True
     with _open_col(anki_base) as col:
         assert col.get_card(cid1).did == fdid
-        assert col.get_card(cid1).due == 1000
+        assert col.get_card(cid1).due == -200_000
         assert col.get_card(cid2).did == home_did
         assert col.get_card(cid2).odid == 0
 
@@ -435,9 +435,9 @@ async def test_create_topo_deck_skips_suspended_and_missing_cards(
     with _open_col(anki_base) as col:
         fdid = col.decks.id("Queue", create=False)
         assert fdid is not None
-        assert col.get_card(cid1).did == fdid and col.get_card(cid1).due == 1000
+        assert col.get_card(cid1).did == fdid and col.get_card(cid1).due == -200_000
         assert col.get_card(cid_suspended).did == home_did
-        assert col.get_card(cid3).did == fdid and col.get_card(cid3).due == 1003
+        assert col.get_card(cid3).did == fdid and col.get_card(cid3).due == -199_997
 
 
 @pytest.mark.asyncio
@@ -455,11 +455,12 @@ async def test_create_topo_deck_preserves_learning_card_timestamp_due(
         card_l.due = 1_700_000_000
         card_l.left = 1001
         col.update_card(card_l)
+        col.crt -= 100 * 86400
         card_r = col.get_card(cid_review)
         card_r.type = 2
         card_r.queue = 2
         card_r.ivl = 5
-        card_r.due = 0
+        card_r.due = 50
         col.update_card(card_r)
 
     assert await adapter.create_topo_deck("Queue", [cid_learning, cid_review]) is True
@@ -469,11 +470,11 @@ async def test_create_topo_deck_preserves_learning_card_timestamp_due(
         assert fdid is not None
         c_learn = col.get_card(cid_learning)
         c_rev = col.get_card(cid_review)
-        # Learning card stays in queue 1 and is NOT overwritten with positional due 1000
+        # Learning card stays in queue 1 and is NOT overwritten with positional due -200_000
         assert c_learn.did == fdid
         assert c_learn.queue == 1
-        assert c_learn.due != 1000
-        assert c_rev.did == fdid and c_rev.due == 1001
+        assert c_learn.due != -200_000
+        assert c_rev.did == fdid and c_rev.due == -199_999
 
 
 # ---------------------------------------------------------------------------

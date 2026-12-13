@@ -147,8 +147,8 @@ def test_filtered_deck_orders_cards_by_request_position(anki_url, notes):
     assert isinstance(did, int)
     infos = call(anki_url, "cardsInfo", cards=[a, b, c])["result"]
     assert [i["deckName"] for i in infos] == [name] * 3
-    # due = 1000 + position in the request; a repeated card takes its last position
-    assert [i["due"] for i in infos] == [1001, 1003, 1004]
+    # due = -200_000 + position in the request; a repeated card takes its last position
+    assert [i["due"] for i in infos] == [-199_999, -199_997, -199_996]
     call(anki_url, "deleteDecks", decks=[name], cardsToo=True)
 
 

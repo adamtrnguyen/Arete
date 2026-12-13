@@ -269,21 +269,25 @@ class AnkiDirectAdapter(AnkiBridge):
             if not deck:
                 return False
 
-            query = " OR ".join([f"cid:{cid}" for cid in cids])
-            deck["terms"] = [[query, len(cids), 0]]
+            unique_cids = list(dict.fromkeys(cids))
+            query = "cid:" + ",".join(str(cid) for cid in unique_cids)
+            deck["terms"] = [[query, len(unique_cids), 0]]
             deck["resched"] = reschedule
             col.decks.save(deck)
 
             # 3. Rebuild (pull cards into filtered deck)
             col.sched.rebuild_filtered_deck(did)
 
-            # 4. Enforce topological order via due values (never overwrite learning cards'
-            # epoch-timestamp `due` when `queue == 1`).
+            # 4. Enforce topological order via strictly negative ascending due values so
+            # `due <= col.sched.today` holds for collections of any age. Skip intraday
+            # learning cards (`queue == 1`) and cards with `odue == 0` (no backed-up due,
+            # e.g. day-0 cards) so emptying the filtered deck never alters scheduling.
+            base = -max(200_000, len(cids) + 100_000)
             for i, cid in enumerate(cids):
                 try:
                     card = col.get_card(cast(Any, cid))
-                    if card.did == did and card.queue != 1:
-                        card.due = i + 1000
+                    if card.did == did and card.queue != 1 and card.odue != 0:
+                        card.due = base + i
                         col.update_card(card)
                 except Exception as e:
                     # Card may not have been pulled into the filtered deck (suspended, etc.)

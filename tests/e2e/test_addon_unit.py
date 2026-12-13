@@ -715,8 +715,33 @@ def test_create_filtered_deck_validation_and_learning_card_safety(host: AddonHos
     after_a = host.col.get_card(cid_a)
     after_b = host.col.get_card(cid_b)
     if after_a.did == did and after_a.queue == 1:
-        assert after_a.due != 1000
-    assert after_b.did == did and after_b.due == 1001
+        assert after_a.due != -200_000
+    assert after_b.did == did and after_b.due == -199_999
+
+
+def test_create_filtered_deck_review_scheduling_and_over_1000_cids(host: AddonHost):
+    (_, cid_a), (_, cid_b), (_, cid_c) = _seed(host, count=3)
+    host.col.crt -= 100 * 86400
+    for cid, orig_due in ((cid_a, 50), (cid_b, 80), (cid_c, 0)):
+        c = host.col.get_card(cid)
+        c.type, c.queue, c.due, c.ivl = 2, 2, orig_due, 10
+        host.col.update_card(c, skip_undo_entry=True)
+
+    did = _ok(host, "createFilteredDeck", name="Arete::Queue", cids=[cid_b, cid_a, cid_c])
+    host.col.decks.select(did)
+    assert host.col.sched.counts() == (0, 0, 3)
+    queued = [item.card.id for item in host.col.sched.get_queued_cards(fetch_limit=10).cards]
+    assert queued[:2] == [cid_b, cid_a]
+
+    host.col.sched.empty_filtered_deck(did)
+    assert [host.col.get_card(c).due for c in (cid_a, cid_b, cid_c)] == [50, 80, 0]
+
+    # > 1000 CIDs must use `cid:1,2,...` and not hit SQLite expression depth limit
+    many = [cid_a, cid_b] + [900_000_000 + i for i in range(1050)]
+    did_big = _ok(host, "createFilteredDeck", name="Arete::Queue", cids=many, reschedule=False)
+    assert isinstance(did_big, int)
+    host.col.decks.select(did_big)
+    assert host.col.sched.counts() == (0, 0, 2)
 
 
 def test_refresh_called_for_delete_retype_and_model_field_add(host: AddonHost):

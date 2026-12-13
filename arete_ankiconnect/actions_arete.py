@@ -40,17 +40,20 @@ class AreteActions:
 
     @staticmethod
     def _applyFilteredDeckOrder(col, did, cids):
-        # Enforce topological order via due values. One update for all cards; a repeated cid
-        # keeps its last position. Intraday learning cards (queue == 1) store a Unix timestamp
-        # in `due`, so leave their `due` untouched.
+        # Enforce topological order via strictly negative ascending due values so
+        # `due <= col.sched.today` holds for review/day-learn/reschedule=False cards in
+        # collections of any age. Skip intraday learning cards (`queue == 1`) and cards
+        # whose original due was not backed up (`odue == 0`, e.g. day-0 cards) so
+        # `empty_filtered_deck` restores original scheduling losslessly.
+        base = -max(200_000, len(cids) + 100_000)
         pulled: dict[int, Card] = {}
         for i, cid in enumerate(cids):
             try:
                 card = col.get_card(cid)
             except NotFoundError:
                 continue  # Card may not exist
-            if card.did == did and card.queue != 1:
-                card.due = i + 1000
+            if card.did == did and card.queue != 1 and card.odue != 0:
+                card.due = base + i
                 pulled[card.id] = card
 
         if not pulled:
@@ -93,8 +96,9 @@ class AreteActions:
         col = self.collection()
         did, deck = self._ensureFilteredDeck(col, name)
 
-        query = " OR ".join(f"cid:{cid}" for cid in cids)
-        deck["terms"] = [[query, len(cids), 0]]  # [query, limit, order=oldest]
+        unique_cids = list(dict.fromkeys(cids))
+        query = "cid:" + ",".join(str(cid) for cid in unique_cids)
+        deck["terms"] = [[query, len(unique_cids), 0]]  # [query, limit, order=oldest]
         deck["resched"] = reschedule
         col.decks.save(deck)
 
