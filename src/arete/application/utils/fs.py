@@ -6,7 +6,7 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 # Windows refuses to replace a file another program holds open (an editor, a virus scanner,
@@ -92,16 +92,20 @@ def replace_text(path: Path, text: str, newline: str = "\n") -> None:
     replace_file(path, text.replace("\n", newline).encode("utf-8"))
 
 
-def iter_markdown_files(root: Path) -> Iterable[Path]:
+def iter_markdown_files(
+    root: Path, *, onerror: Callable[[OSError], None] | None = None
+) -> Iterable[Path]:
     """Recursively find markdown files in a vault, skipping common hidden and system dirs."""
     if root.is_file():
         if root.suffix.lower() == ".md":
             yield root
         return
     if not root.is_dir():
+        if onerror is not None:
+            onerror(NotADirectoryError(errno.ENOTDIR, "Cannot scan vault", str(root)))
         return
     skip_dirs = {".git", ".obsidian", ".trash", ".venv", "node_modules"}
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
         dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs and not d.startswith("."))
         base = Path(dirpath)
         for name in sorted(filenames):

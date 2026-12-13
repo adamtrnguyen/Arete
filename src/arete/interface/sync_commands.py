@@ -78,7 +78,7 @@ def _confirm_prune_at_prompt(_report) -> bool:
     return val.strip().lower() == "yes"
 
 
-def _run_sync_cli(config: AppConfig, *, confirm_prune: bool, json_output: bool) -> None:
+def _run_sync_cli(config: AppConfig, *, confirm_prune: bool | str, json_output: bool) -> None:
     """Run sync with one shared exception/exit policy for plain and --json modes.
 
     In --json mode, everything the run prints goes to stderr so stdout holds the JSON
@@ -169,6 +169,9 @@ def sync(
             rich_help_panel=SYNC_PANEL,
         ),
     ] = False,
+    confirm_plan: Annotated[
+        str | None, typer.Option("--confirm-plan", help="Confirm just this prune preview digest.")
+    ] = None,
     clear_cache: Annotated[
         bool | None,
         typer.Option(
@@ -227,4 +230,5 @@ def sync(
         workers=workers,
     )
 
-    _run_sync_cli(config, confirm_prune=yes, json_output=json_output)
+    approval = confirm_plan if confirm_plan is not None else yes
+    _run_sync_cli(config, confirm_prune=approval, json_output=json_output)

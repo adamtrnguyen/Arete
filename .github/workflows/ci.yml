@@ -73,6 +73,9 @@ jobs:
     - name: Dead code
       run: uv run just dead
 
+    - name: Verify reconciliation contracts
+      run: uv run just nagini
+
     - name: Generated docs
       run: uv run just check-docs
 

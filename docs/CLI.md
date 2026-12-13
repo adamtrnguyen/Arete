@@ -87,6 +87,11 @@ Arete serves both human terminal users and machine callers (the Obsidian plugin 
 ## Advanced Sync Options
 
 - `--dry-run`: Preview changes without applying to Anki.
+- `--confirm-plan DIGEST` with prune confirms only the reviewed target list. The plugin
+  takes `prune.plan_digest` from the unconfirmed JSON preview. If the next run proposes
+  different targets, it returns `aborted` and deletes nothing. Review a fresh preview.
+  Keep the same Anki profile open between calls. The digest covers note IDs, Arete tags
+  and deck names, and does not authenticate the caller or identify the profile.
 - `--clear-cache`: Empty the content cache first, so every file is parsed again.
 - `--prune`: Delete Anki notes Arete created whose card is gone from the vault, and decks
   that hold only such notes. A note without an Arete id tag (`arete_` + 26-char ULID) is

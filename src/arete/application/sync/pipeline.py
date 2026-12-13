@@ -629,7 +629,7 @@ async def _run_prune_stage(
     scanned: VaultClaims,
     logger: logging.Logger,
     *,
-    confirm_prune: bool,
+    confirm_prune: bool | str,
     prompt: PruneConfirm | None,
 ) -> PruneReport | None:
     """Stage 5: prune orphaned Arete notes/decks unless unreadable files block safe pruning."""
@@ -663,7 +663,7 @@ async def run_pipeline(
     anki_bridge: SyncBackend,
     cache: ContentCache,
     *,
-    confirm_prune: bool = False,
+    confirm_prune: bool | str = False,
     prompt: PruneConfirm | None = None,
     progress_tracker: ProgressTracker | None = None,
     note_sync_factory: Callable[..., Any] = NoteSync,

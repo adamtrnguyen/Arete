@@ -72,7 +72,7 @@ def opened_locked_vault_service(config: AppConfig) -> Generator[VaultService, No
 async def execute_sync(
     config: AppConfig,
     *,
-    confirm_prune: bool = False,
+    confirm_prune: bool | str = False,
     prompt: PruneConfirm | None = None,
     progress_tracker: ProgressTracker | None = None,
 ) -> RunStats:
@@ -100,7 +100,7 @@ async def execute_sync(
 async def _execute_locked(
     config: AppConfig,
     cache_file: Path,
-    confirm_prune: bool,
+    confirm_prune: bool | str,
     prompt: PruneConfirm | None,
     *,
     progress_tracker: ProgressTracker | None = None,
@@ -136,7 +136,7 @@ async def _run(
     cache: ContentCache,
     logger: logging.Logger,
     run_id: str,
-    confirm_prune: bool,
+    confirm_prune: bool | str,
     prompt: PruneConfirm | None,
     *,
     progress_tracker: ProgressTracker | None = None,
@@ -201,7 +201,7 @@ class SyncFailedError(Exception):
 async def run_sync_logic(
     config: AppConfig,
     *,
-    confirm_prune: bool = False,
+    confirm_prune: bool | str = False,
     prompt: PruneConfirm | None = None,
     progress_tracker: ProgressTracker | None = None,
 ) -> RunStats:

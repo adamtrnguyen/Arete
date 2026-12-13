@@ -24,7 +24,7 @@ from arete.domain.interfaces import ContentCache
 from arete.domain.models import UpdateItem
 
 # _quick_check_file reasons for an Arete file whose cards (and nids) could not be read.
-UNREADABLE_REASONS = ("stat_error", "read_error", "no_or_bad_yaml")
+UNREADABLE_REASONS = ("stat_error", "read_error", "no_or_bad_yaml", "invalid_cards")
 
 # Stat-cache meta for a file whose text is not an Arete note. The entry matches only the
 # mtime and size it was read at, so any edit (one that adds `arete:` included) misses it
@@ -91,7 +91,11 @@ class VaultService:
         self.unreadable = []
         self._not_arete = []
         self._parsed = {}
-        for p in iter_markdown_files(self.root):
+
+        def failed_directory(exc: OSError) -> None:
+            self.unreadable.append((Path(exc.filename or self.root), f"scan_error:{exc}"))
+
+        for p in iter_markdown_files(self.root, onerror=failed_directory):
             ok, _, reason, meta, is_fresh = self._quick_check_file(p)
             if not ok and reason and reason.startswith(UNREADABLE_REASONS):
                 self.unreadable.append((p, reason))
@@ -145,6 +149,8 @@ class VaultService:
                 return (False, 0, "not_arete_file", None, False)
             if cached_meta and cached_meta.get("arete") is True:
                 cards = cached_meta.get("cards", [])
+                if not isinstance(cards, list) or any(not isinstance(c, dict) for c in cards):
+                    return None  # Re-read malformed entries cached by an older scanner.
                 return (True, len(cards), None, cached_meta, False)
         except Exception as e:
             self.logger.warning(f"[vault] cache miss (error) for {md_file.name}: {e}")
@@ -195,7 +201,9 @@ class VaultService:
             return (False, 0, "not_arete_file", None, True)
 
         cards = meta.get("cards", [])
-        if not isinstance(cards, list) or not cards:
+        if not isinstance(cards, list) or any(not isinstance(c, dict) for c in cards):
+            return (False, 0, "invalid_cards", None, True)
+        if not cards:
             return (False, 0, "no_cards", None, True)
 
         # Deckless `arete: true` notes fall back consistently to `default_deck` in MarkdownParser

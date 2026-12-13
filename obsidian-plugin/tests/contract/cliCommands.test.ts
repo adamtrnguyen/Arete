@@ -190,14 +190,21 @@ async function pluginCommandLines(): Promise<{
 		workers: 4,
 		debug_mode: true,
 	};
-	// A prune without --yes answers with a preview, so the confirmed run is spawned too.
+	// A prune without --confirm-plan answers with a preview, so the confirmed run is spawned too.
 	const preview = JSON.stringify({
 		ok: true,
-		prune: { status: 'unconfirmed', notes: [], decks: ['Old'], note_count: 0, deck_count: 1 },
+		prune: {
+			status: 'unconfirmed',
+			plan_digest: 'a'.repeat(64),
+			notes: [],
+			decks: ['Old'],
+			note_count: 0,
+			deck_count: 1,
+		},
 	});
 	(spawn as jest.Mock).mockImplementation((_cmd: string, argv: string[]) => {
 		const child = createMockChildProcess();
-		const previewing = argv.includes('--prune') && !argv.includes('--yes');
+		const previewing = argv.includes('--prune') && !argv.includes('--confirm-plan');
 		setImmediate(() => {
 			child.stdout.emit('data', previewing ? preview : '{}');
 			child.emit('close', 0);
@@ -273,7 +280,7 @@ describe('plugin command lines against the registered CLI', () => {
 		const { lines } = await pluginCommandLines();
 		expect(lines).toHaveLength(14);
 		expect(lines).toContainEqual(
-			expect.arrayContaining(['sync', '--json', '--prune', '--yes']),
+			expect.arrayContaining(['sync', '--json', '--prune', '--confirm-plan']),
 		);
 		const errors = lines.flatMap((argv) =>
 			check(cli, argv).map((e) => `${argv.join(' ')}: ${e}`),

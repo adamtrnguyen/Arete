@@ -275,6 +275,7 @@ describe('SyncService', () => {
 			});
 		const preview = {
 			status: 'unconfirmed',
+			plan_digest: 'a'.repeat(64),
 			message: 'Prune not confirmed, so nothing was deleted.',
 			notes: [{ nid: 7, arete_id: 'arete_X', deck: 'Old' }],
 			decks: ['Old'],
@@ -306,7 +307,7 @@ describe('SyncService', () => {
 			expect(notices()).toContain('Sync completed, 2 cards changed in Anki.');
 		});
 
-		test('prune runs without --yes, shows the preview, and deletes only after a yes', async () => {
+		test('prune runs without --confirm-plan, shows the preview, and deletes only after a yes', async () => {
 			scriptedRuns([report(preview), 0], [report(deleted, { changed: 0 }), 0]);
 			const confirm = jest.fn().mockResolvedValue(true);
 
@@ -316,11 +317,23 @@ describe('SyncService', () => {
 			expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ note_count: 1 }));
 			expect(argvs()).toHaveLength(2);
 			expect(argvs()[0]).toContain('--prune');
-			expect(argvs()[0]).not.toContain('--yes');
-			expect(argvs()[1]).toEqual(expect.arrayContaining(['--prune', '--yes', '--json']));
+			expect(argvs()[0]).not.toContain('--confirm-plan');
+			expect(argvs()[1]).toEqual(
+				expect.arrayContaining(['--prune', '--confirm-plan', 'a'.repeat(64), '--json']),
+			);
 			expect(lastNotice()).toBe(
 				'Sync completed, Anki was already up to date. Deleted 1 note and 1 deck from Anki.',
 			);
+		});
+
+		test('an old CLI cannot authorize an unbound second run', async () => {
+			scriptedRuns([report({ ...preview, plan_digest: undefined }), 0]);
+			const confirm = jest.fn().mockResolvedValue(true);
+			expect(await service.runSync(true, null, false, updateStatusBar, confirm)).toBe(
+				'failed',
+			);
+			expect(argvs()).toHaveLength(1);
+			expect(confirm).not.toHaveBeenCalled();
 		});
 
 		test('cancelling the preview deletes nothing and says so', async () => {
@@ -337,7 +350,7 @@ describe('SyncService', () => {
 			scriptedRuns([report(preview), 0]);
 			await service.runSync(true, null, false, updateStatusBar);
 			expect(argvs()).toHaveLength(1);
-			expect(argvs()[0]).not.toContain('--yes');
+			expect(argvs()[0]).not.toContain('--confirm-plan');
 		});
 
 		test('nothing to prune asks nothing and says so', async () => {

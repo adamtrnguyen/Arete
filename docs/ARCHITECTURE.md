@@ -81,17 +81,18 @@ src/arete/
 │   ├── models.py                  deck_parents, AnkiNote, WorkItem...
 │   ├── note_types.py              Field mapping for changing a note's type in place
 │   ├── ownership.py               Which Anki notes Arete owns
+│   ├── reconciliation.py          Pure decisions shared by sync and the verification harness
 │
 ├── __main__.py
 ```
 
 | Layer | Modules | Lines | May import |
 |---|---|---|---|
-| `interface` | 9 | 1696 | application, composition |
+| `interface` | 9 | 1700 | application, composition |
 | `composition` | 2 | 425 | application, infrastructure, domain |
-| `application` | 20 | 7034 | domain (ports only) |
+| `application` | 20 | 7079 | domain (ports only) |
 | `infrastructure` | 11 | 2468 | domain |
-| `domain` | 9 | 904 | nothing in arete |
+| `domain` | 10 | 929 | nothing in arete |
 
 The import rules in the last column are enforced by `just layers`
 (import-linter), not by convention.

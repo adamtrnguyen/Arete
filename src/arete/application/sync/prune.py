@@ -11,7 +11,8 @@ Four rules keep this from touching anything else:
    Anki records no creator for a deck, so there is no way to tell that Arete made it.
    It is listed in the report as "empty, not deleted".
 3. Confirmation. Nothing is deleted unless the caller confirmed (`--yes`) or a person
-   typed "yes" at a terminal prompt. Off a terminal (an agent, a script) the prompt is
+   typed "yes" at a terminal prompt, or confirmed an exact preview digest.
+   Off a terminal (an agent, a script) the prompt is
    never shown: the run returns the preview.
 4. Claims. A note is an orphan only if the vault claims it neither by its note id nor by
    its Arete id: a note carrying an id some vault card declares is kept, ids compared
@@ -22,6 +23,8 @@ Four rules keep this from touching anything else:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import sys
 from collections.abc import Callable, Collection
@@ -33,6 +36,7 @@ from arete.application.utils.logging import RunRecorder
 from arete.domain.interfaces import PrunePort
 from arete.domain.models import deck_parents
 from arete.domain.ownership import is_arete_id
+from arete.domain.reconciliation import allow_prune, orphan
 
 PruneStatus = Literal[
     "clean",  # nothing to delete
@@ -85,8 +89,15 @@ class PruneReport:
             "withheld": f"withheld, the run had errors; deleted nothing ({listed} listed)",
         }[self.status]
 
+    def digest(self) -> str:
+        """Bind cross-process consent to the displayed note identities and deck names."""
+        targets = [sorted((n.nid, n.arete_id, n.deck) for n in self.notes), sorted(self.decks)]
+        return hashlib.sha256(json.dumps(targets).encode()).hexdigest()
+
     def to_dict(self) -> dict:
         out = asdict(self)
+        if self.status == "unconfirmed":
+            out["plan_digest"] = self.digest()
         out["deck_count"] = len(self.decks)
         out["note_count"] = len(self.notes)
         return out
@@ -116,7 +127,8 @@ def _arete_orphans(
     orphans: dict[int, str] = {}
     for nid in all_nids:
         owner = next((t for t in tags.get(nid, []) if is_arete_id(t)), None)
-        if owner and nid not in claimed and nid not in default_nids:
+        if orphan(owner is not None, nid in claimed, nid in default_nids):
+            assert owner is not None
             orphans[nid] = owner
     return orphans
 
@@ -288,7 +300,7 @@ async def prune_orphans(
     logger: logging.Logger,
     *,
     declared_ids: Collection[str],
-    confirmed: bool = False,
+    confirmed: bool | str = False,
     prompt: PruneConfirm | None = None,
 ) -> PruneReport:
     """Plan the prune, then delete only if confirmed. See the module docstring.
@@ -331,7 +343,7 @@ async def prune_orphans(
         logger.warning("[prune] DRY RUN: Destructive actions skipped.")
         return report
 
-    if not confirmed:
+    if confirmed is False:
         if prompt is None or not sys.stdin.isatty():
             report.status = "unconfirmed"
             report.message = (
@@ -346,4 +358,11 @@ async def prune_orphans(
             logger.info("[prune] Aborted by user.")
             return report
 
+        confirmed = True
+
+    same_plan = confirmed is True or confirmed == report.digest()
+    if not allow_prune(bool(recorder.errors), config.dry_run, bool(confirmed), same_plan):
+        report.status = "aborted"
+        report.message = "Prune preview changed. Review the new list before confirming."
+        return report
     return await _delete(report, bridge, logger)

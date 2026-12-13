@@ -133,9 +133,9 @@ export class SyncService {
 	 * Run `arete sync` on the vault or on one file, and resolve once it has exited.
 	 * Progress goes to the log and the status bar; the result goes to a notice.
 	 *
-	 * Prune runs without `--yes` first, so the CLI deletes nothing and returns a preview.
+	 * Prune runs without a confirmation digest first, so the CLI deletes nothing and returns a preview.
 	 * When the preview lists notes or decks, `confirmPrune` shows it, and only a yes runs
-	 * `sync --prune --yes`. With no `confirmPrune`, nothing is deleted.
+	 * `sync --prune --confirm-plan`. With no `confirmPrune`, nothing is deleted.
 	 */
 	async runSync(
 		prune = false,
@@ -167,22 +167,28 @@ export class SyncService {
 		log(`Vault: ${vaultPath}`);
 
 		const resolved = resolvePythonCommand(this.settings, vaultPath);
-		const run = (confirmed: boolean) => {
+		const run = (digest?: string) => {
 			const target = targetPath || vaultPath;
 			const args = [
 				...resolved.args,
-				...this.syncArgs(prune, force, confirmed, targetPath),
+				...this.syncArgs(prune, force, digest, targetPath),
 				target,
 			];
 			log(`Spawning: ${resolved.cmd} ${args.join(' ')}`);
 			return this.runProcess(resolved, args, log);
 		};
 
-		let result = await run(false);
+		let result = await run();
 		const preview = result.code === 0 ? pendingPrune(result.report) : null;
 		if (preview && !this.disposed) {
 			void syncLog.flush();
 			new Notice(syncSummary(result.report!));
+			const digest = preview.plan_digest;
+			if (!digest || !/^[a-f0-9]{64}$/.test(digest)) {
+				new Notice('Update the Arete CLI to confirm this prune safely.');
+				updateStatusBar('error');
+				return 'failed';
+			}
 			const confirmed = confirmPrune ? await confirmPrune(preview) : false;
 			if (this.disposed) return 'stopped';
 			if (!confirmed) {
@@ -194,7 +200,7 @@ export class SyncService {
 			}
 			updateStatusBar('syncing');
 			new Notice('Deleting from Anki...');
-			result = await run(true);
+			result = await run(digest);
 		}
 		void syncLog.flush();
 		return this.report(result, updateStatusBar);
@@ -204,7 +210,7 @@ export class SyncService {
 	private syncArgs(
 		prune: boolean,
 		force: boolean,
-		confirmed: boolean,
+		digest: string | undefined,
 		targetPath: string | null,
 	): string[] {
 		const args: string[] = [];
@@ -212,7 +218,7 @@ export class SyncService {
 		args.push('sync', '--json', '--no-dry-run');
 		if (prune) {
 			args.push('--prune');
-			if (confirmed) args.push('--yes');
+			if (digest) args.push('--confirm-plan', digest);
 		} else {
 			args.push('--no-prune');
 		}

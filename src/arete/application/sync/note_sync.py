@@ -55,6 +55,7 @@ from arete.domain.models import (
 )
 from arete.domain.note_types import map_note_type_fields
 from arete.domain.ownership import is_arete_id
+from arete.domain.reconciliation import choose_tagged
 
 SOURCE_FIELD = "_obsidian_source"
 
@@ -534,17 +535,30 @@ class NoteSync:
                     self._adopt_by_id(card, result)
 
     def _adopt_by_id(self, card: _Card, candidates: list[HeldNote]) -> None:
-        free = [h for h in candidates if self._free(card, h.nid)]
-        if not free:
-            return
         info = self._type(card.work.note.model)
         key = _first_key(info, card.work.note.fields) if isinstance(info, NoteTypeInfo) else ""
-        matching = [h for h in free if key and _held_first_key(h) == key]
-        chosen = min(matching or free, key=lambda h: h.nid)
-        if len(free) > 1:
+        best, best_matches = 0, False
+        available: dict[int, HeldNote] = {}
+        for held in candidates:
+            if held.nid <= 0:
+                card.fail("Invalid note id in exact tag lookup")
+                return
+            free = self._free(card, held.nid)
+            matches = bool(key and _held_first_key(held) == key)
+            if free:
+                available[held.nid] = held
+            best = choose_tagged(best, best_matches, held.nid, free, matches)
+            if best == held.nid:
+                best_matches = matches
+        if best == 0:
+            return
+        if best < 0:
+            card.fail(f"Arete id {card.lookup_id} matches only notes claimed by another card")
+            return
+        chosen = available[best]
+        if len(available) > 1:
             self._log.warning(
-                f"[heal] tag {card.lookup_id} is on {len(free)} notes; using nid={chosen.nid} "
-                "(the rest are duplicates -- prune them)"
+                f"[heal] tag {card.lookup_id} is on {len(available)} notes; using nid={best}"
             )
         if self._claim(card, chosen.nid, "adopt"):
             card.held = chosen

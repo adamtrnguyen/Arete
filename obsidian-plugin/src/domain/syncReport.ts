@@ -7,6 +7,7 @@ export interface PruneNote {
 
 /** The prune part of `arete sync --prune --json`: what was, or would be, deleted. */
 export interface PruneReport {
+	plan_digest?: string;
 	/** clean, deleted, unconfirmed, failed, skipped, refused, ...; any other means not deleted. */
 	status: string;
 	message: string;
@@ -46,6 +47,7 @@ export function parseSyncReport(stdout: string): SyncReport | null {
 		errors: Number(value.errors) || 0,
 		message: typeof value.message === 'string' && value.message ? value.message : null,
 		prune: prune && {
+			plan_digest: typeof prune.plan_digest === 'string' ? prune.plan_digest : undefined,
 			status: String(prune.status ?? ''),
 			message: String(prune.message ?? ''),
 			notes: Array.isArray(prune.notes) ? prune.notes : [],
