@@ -1,0 +1,772 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="One-way sync from an Obsidian vault to Anki.">
+      
+      
+      
+        <link rel="canonical" href="https://adamtrnguyen.github.io/Arete/VERIFICATION/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.5">
+    
+    
+      
+        <title>Sync and queue verification specification - Arete</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.5cb9f1ba.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="Arete" class="md-header__button md-logo" aria-label="Arete" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Arete
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Sync and queue verification specification
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/adamtrnguyen/Arete" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="Arete" class="md-nav__button md-logo" aria-label="Arete" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    Arete
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/adamtrnguyen/Arete" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Card schema
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing cards
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CLI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  CLI
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PLUGIN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Obsidian plugin
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ANKI_PLUGIN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Anki add-on
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TROUBLESHOOTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#verified-properties" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Verified properties
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Verified properties">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-identity-resolution-and-batch-injectivity-choose_tagged-plan_sync" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Identity resolution and batch injectivity (<code>choose_tagged</code>, <code>plan_sync</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-prune-authorization-and-deck-subtree-safety-orphan-allow_prune-plan_prune_pure" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Prune authorization and deck-subtree safety (<code>orphan</code>, <code>allow_prune</code>, <code>plan_prune_pure</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-field-mapping-tag-convergence-and-retype-card-preservation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Field-mapping, tag convergence, and retype card preservation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-duplicate-first-field-uniqueness-allow_front_assignment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Duplicate-first-field uniqueness (<code>allow_front_assignment</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-cache-snapshot-soundness-and-2-step-convergence-allow_cache_commit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Cache snapshot soundness and 2-step convergence (<code>allow_cache_commit</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-media-dry-run-purity-and-attachment-freshness-allow_media_copy-allow_cached_render" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Media dry-run purity and attachment freshness (<code>allow_media_copy</code>, <code>allow_cached_render</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-queue-deck-isolation-and-card-cap-allow_queue_card" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        7. Queue deck isolation and card cap (<code>allow_queue_card</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-fsrs-statistics-math-obsidian-plugin-domain-metrics_calculatorpy-obsidian-pluginsrcdomain" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        8. FSRS statistics math &amp; Obsidian plugin domain (<code>metrics_calculator.py</code>, <code>obsidian-plugin/src/domain/</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#9-bundled-ankiconnect-http-add-on-arete_ankiconnectwebpy-utilpy-__init__py" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        9. Bundled AnkiConnect HTTP add-on (<code>arete_ankiconnect/web.py</code>, <code>util.py</code>, <code>__init__.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-external-anki-mutations-and-crash-recovery-test_machinepy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        10. External Anki mutations and crash recovery (<code>test_machine.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification-layers-and-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Verification layers and limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#static-assurance-ratchets-and-on-demand-diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Static assurance, ratchets, and on-demand diagnostics
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="sync-and-queue-verification-specification">Sync and queue verification specification</h1>
+<p>Arete's sync and prune decisions follow a <strong>functional core, imperative shell</strong> layout inside the domain layer:</p>
+<ul>
+<li><a href="../../src/arete/domain/vault.py">vault.py</a> — single frontmatter classifier (<code>classify_frontmatter</code>), card field extractor (<code>extract_card_fields</code>), and immutable <code>VaultSnapshot</code> shared by <code>validation.py</code>, <code>vault_service.py</code>, <code>parser.py</code>, and <code>pipeline.py</code>.</li>
+<li><a href="../../src/arete/domain/reconciliation.py">reconciliation.py</a> — nine pure leaf safety predicates lifted directly into Z3 from Python truth tables and ASTs (<a href="../../tests/verification/test_proofs.py">test_proofs.py</a>).</li>
+<li><a href="../../src/arete/domain/planner.py">planner.py</a> — pure, zero-I/O sync and prune planners (<code>plan_sync</code>, <code>plan_prune_pure</code>, <code>compute_note_change</code>, <code>tag_change</code>) called by the thin I/O shells in <code>note_sync.py</code> and <code>prune.py</code>.</li>
+</ul>
+<p>Run <code>just verification</code> from the checkout. <code>just qa</code> runs all Z3 proofs, Hypothesis planner fuzzers, adapter state machines, and end-to-end invariant regressions in <code>tests/verification/</code> with zero JVM or external solver dependencies beyond pure-Python <code>z3-solver</code> and <code>hypothesis</code>.</p>
+<h2 id="verified-properties">Verified properties</h2>
+<h3 id="1-identity-resolution-and-batch-injectivity-choose_tagged-plan_sync">1. Identity resolution and batch injectivity (<code>choose_tagged</code>, <code>plan_sync</code>)</h3>
+<ul>
+<li>For an entry unresolved after note-ID lookup, let (H={n\in N:id(v)\in T(n)}), (F=H\setminus R(v)), and (M) be the subset with matching first field.</li>
+<li>(H=\varnothing): continue to content resolution; creation is possible only if content also fails to match.</li>
+<li>(H\ne\varnothing,\ F=\varnothing): record conflict (<code>-1</code>); forbid content fallback and creation.</li>
+<li>Otherwise: adopt (\min(F\cap M)) if available, else (\min(F)).</li>
+<li>Z3 proves the prefix fold invariant, order independence, retry non-duplication ((h\le 1\Rightarrow h'\le 1)), and 3-card batch injectivity (no two cards in a batch ever claim the same Anki note).</li>
+<li>Foreign Arete-owned notes (carrying an Arete ID not declared by any vault card) are never adopted or overwritten.</li>
+</ul>
+<h3 id="2-prune-authorization-and-deck-subtree-safety-orphan-allow_prune-plan_prune_pure">2. Prune authorization and deck-subtree safety (<code>orphan</code>, <code>allow_prune</code>, <code>plan_prune_pure</code>)</h3>
+<ul>
+<li>Note deletion requires: Arete-owned, unclaimed by NID or casefolded Arete ID, outside <code>Default::*</code>, complete whole-vault scan, zero run errors, not dry run, and explicit confirmation (or matching <code>--confirm-plan DIGEST</code>).</li>
+<li>Bottom-up deck-subtree deletion (<code>_plan_deletable_decks</code>) deletes a deck only when it is unprotected (not <code>Default</code>, not a vault or filtered deck, and not an ancestor of one), non-empty, holds exclusively orphan notes, and every subdeck is deletable by the same rule. Top-level roots partition deletable subtrees without redundancy.</li>
+<li>Z3 proves both pointwise note safety and full 3-level hierarchy subtree safety (<code>A</code>, <code>A::B</code>, <code>A::B::C</code>, <code>A::D</code>), including negative controls showing missing guards admit collateral deletion.</li>
+</ul>
+<h3 id="3-field-mapping-tag-convergence-and-retype-card-preservation">3. Field-mapping, tag convergence, and retype card preservation</h3>
+<ul>
+<li><code>allow_field_write(matched, unknown, first_mapped) ⇔ matched &gt; 0 ∧ (unknown = 0 ∨ first_mapped)</code> prevents typoed custom-model fields from erasing existing Anki field values while preserving intentional omission clearing (Invariant 1).</li>
+<li><code>tag_change</code> is proved in Z3 and fuzzed in Hypothesis to preserve <code>ANKI_OWNED_TAGS</code> (<code>leech</code>, <code>marked</code>), converge regular tags to exact vault membership (case-insensitively), keep add/remove disjoint, and reach a fixed point in one sync.</li>
+<li>Note-type conversion (<code>compute_note_change</code>) refuses whenever any existing card ordinal <code>ord &gt;= target.n_templates</code> on a non-cloze target; Z3 proves zero cards are dropped.</li>
+</ul>
+<h3 id="4-duplicate-first-field-uniqueness-allow_front_assignment">4. Duplicate-first-field uniqueness (<code>allow_front_assignment</code>)</h3>
+<ul>
+<li><code>allow_front_assignment(is_create, same_slot, claimed, reserved, anki_other)</code> holds iff an existing note already occupies <code>(model, deck, first_field_key)</code>, or the slot is unclaimed in this run, unreserved by a higher-priority/staying vault card, and (for creates) unoccupied in Anki.</li>
+<li>Editing two existing vault cards to identical fronts in one <code>(model, deck)</code> permits at most one update and refuses the duplicate.</li>
+</ul>
+<h3 id="5-cache-snapshot-soundness-and-2-step-convergence-allow_cache_commit">5. Cache snapshot soundness and 2-step convergence (<code>allow_cache_commit</code>)</h3>
+<ul>
+<li><code>VaultService</code> binds each scanned file to its exact LF-normalized text snapshot (<code>_snapshots</code>) and warm stat (<code>_warm_stats</code>), committing to the stat cache only when <code>allow_cache_commit(dry_run, file_failed, snapshot_matches, stat_stable, meta_valid)</code> holds.</li>
+<li>Z3 proves 2-step convergence: a concurrent edit during run 1 prevents cache commit and forces run 2 to miss the cache and sync the newer disk version.</li>
+</ul>
+<h3 id="6-media-dry-run-purity-and-attachment-freshness-allow_media_copy-allow_cached_render">6. Media dry-run purity and attachment freshness (<code>allow_media_copy</code>, <code>allow_cached_render</code>)</h3>
+<ul>
+<li>Dry runs resolve attachment target names read-only without creating directories or copying bytes.</li>
+<li>Each rendered <code>AnkiNote</code> records its attachment dependencies <code>(src, dest, mtime_ns, size, md5)</code>. Any edit to a referenced image (or missing copy in Anki media) sets <code>media_fresh = False</code> and invalidates the cached render.</li>
+</ul>
+<h3 id="7-queue-deck-isolation-and-card-cap-allow_queue_card">7. Queue deck isolation and card cap (<code>allow_queue_card</code>)</h3>
+<ul>
+<li><code>allow_queue_card(deck_isolated, in_scope_deck, taken, max_cards)</code> enforces <code>(¬deck_isolated ∨ in_scope_deck) ∧ taken &lt; max_cards</code>.</li>
+<li>Both <code>AnkiDirectAdapter</code> and <code>AnkiConnectAdapter</code> scope <code>get_card_ids_for_arete_ids</code> with <code>deck:</code> when <code>--deck</code> is set without <code>--cross-deck</code>, and <code>create_queue_deck</code> caps Anki card IDs to <code>max_cards</code>.</li>
+</ul>
+<h3 id="8-fsrs-statistics-math-obsidian-plugin-domain-metrics_calculatorpy-obsidian-pluginsrcdomain">8. FSRS statistics math &amp; Obsidian plugin domain (<code>metrics_calculator.py</code>, <code>obsidian-plugin/src/domain/</code>)</h3>
+<ul>
+<li>Z3 proves the overlearning gate (<code>stability &gt;= 90</code>, non-empty reviews, non-negative gap), 4-tier decay resolution precedence (<code>card.fsrs.decay</code> &gt; <code>weights[20]</code> &gt; FSRS-5 <code>0.5</code> &gt; <code>0.1542</code>), ratio bounds (<code>press_fatigue ∈ [0, 1]</code>, <code>lapse_rate &gt;= 0</code>), and <code>cardState</code> severity monotonicity (worsening judged metrics never improves state; modal-only metrics never alter <code>cardState.state</code>).</li>
+<li>Hypothesis fuzzes <code>_forgetting_curve</code>, <code>_predicted_interval</code>, and <code>MetricsCalculator.enrich</code> for exact inverse identity (<code>R(predicted_interval(S, r, d), S, d) == r</code>), anchor values (<code>R(0, S) = 1</code>, <code>R(S, S) = 0.9</code>), monotonicity, overflow/NaN resilience, and non-negative variance.</li>
+<li>Property-based tests using <code>fast-check</code> (with automatic shrinking and stateful <code>fc.commands</code> / <code>fc.asyncModelRun</code> models) in <a href="../../obsidian-plugin/tests/domain/domain.properties.test.ts">domain.properties.test.ts</a>, <a href="../../obsidian-plugin/tests/application/services/services.stateful.test.ts">services.stateful.test.ts</a>, and <a href="../../obsidian-plugin/tests/application/services/services.properties.test.ts">services.properties.test.ts</a> verify lossless <code>splitFrontmatter</code> reconstruction, FSRS inverse/monotonicity laws, <code>cardState</code> monotonicity, <code>shouldReplaceNoteFallback</code> strict weak ordering, <code>statsCache</code> serialize/normalize idempotence, math-safe <code>renderCloze</code>, <code>parseSyncReport</code> / <code>pendingPrune</code> contracts, <code>CardParserService</code> fast-path/full-parse equivalence, <code>DependencyResolver</code> cyclic BFS/center-exclusion/cache-race invariants, <code>TemplateRenderer</code> collision-free filter expansion and HTML-escaped <code>&lt;summary&gt;</code> hints, <code>SyncScheduler</code> mutual exclusion and save coalescing, <code>FrontmatterService</code> comment/EOL/body preservation, and <code>StatsService</code> deck-tree conservation laws.</li>
+<li>Differential stats fuzzing in <a href="../../tests/verification/test_stats_differential.py">test_stats_differential.py</a> verifies field-for-field parity between <code>DirectStatsRepository</code> and <code>ConnectStatsRepository</code> (via <code>AddonHost</code> on real SQLite collections) across FSRS states, revlog histories, filtered home decks, and deck configs; <a href="../../tests/verification/test_validation_properties.py">test_validation_properties.py</a> fuzzes <code>validation.py</code> parity with <code>domain/vault.py</code> and <code>fix_arete_file</code> idempotence/EOL preservation.</li>
+<li>Dead-code and unused-export checks run on both languages inside <code>just qa</code>: <code>vulture</code> on Python (<code>just dead</code>) and <code>knip</code> on TypeScript (<code>just dead-obsidian</code>).</li>
+</ul>
+<h3 id="9-bundled-ankiconnect-http-add-on-arete_ankiconnectwebpy-utilpy-__init__py">9. Bundled AnkiConnect HTTP add-on (<code>arete_ankiconnect/web.py</code>, <code>util.py</code>, <code>__init__.py</code>)</h3>
+<ul>
+<li>Z3 proves CORS/origin dispatch isolation, API-key authentication policy (<code>_apiKeyMatches</code>), bounded SSRF redirect + streaming byte-cap enforcement, and HTTP framing rejection of duplicate <code>Content-Length</code>, <code>Transfer-Encoding</code>, negative lengths, and oversized headers/bodies.</li>
+<li>Hypothesis fuzzes raw HTTP framing prefixes and smuggling headers (<code>WebClient.parseRequest</code>), CRLF header sanitization, JSON request validation (<code>_validate_request</code>), arbitrary IPv4/IPv6/mapped-IPv4 SSRF addresses (<code>_isPublicIp</code>, <code>validateDownloadUrl</code>), and <code>.apkg</code>/<code>.colpkg</code> path validation (<code>validatePackagePath</code>).</li>
+</ul>
+<h3 id="10-external-anki-mutations-and-crash-recovery-test_machinepy">10. External Anki mutations and crash recovery (<code>test_machine.py</code>)</h3>
+<ul>
+<li>Randomized external-actor traces mutate real SQLite Anki collections between syncs and prunes (adding manual notes into prune-targeted decks, adding <code>leech</code> tags, moving notes, editing fields, deleting claimed notes) across both <code>direct</code> and <code>addon</code>.</li>
+<li>Hypothesis fuzzes lost <code>create_notes</code> replies (<code>OutcomeUnknown</code>) with optional transient <code>find_by_arete_ids</code> outages, verifying zero duplicate notes on retry and idempotent convergence.</li>
+</ul>
+<h2 id="verification-layers-and-limits">Verification layers and limits</h2>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>File</th>
+<th>What it checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SMT proofs (Z3)</td>
+<td><a href="../../tests/verification/test_proofs.py">test_proofs.py</a>, <a href="../../tests/verification/test_fsrs_verification.py">test_fsrs_verification.py</a>, <a href="../../tests/verification/test_addon_verification.py">test_addon_verification.py</a></td>
+<td>20 theorem suites with direct Python truth-table &amp; AST lifting, satisfiable-assumption checks, and negative controls</td>
+</tr>
+<tr>
+<td>Pure planner &amp; domain fuzzing (Hypothesis)</td>
+<td><a href="../../tests/verification/test_planner_properties.py">test_planner_properties.py</a>, <a href="../../tests/verification/test_fsrs_verification.py">test_fsrs_verification.py</a>, <a href="../../tests/verification/test_addon_verification.py">test_addon_verification.py</a></td>
+<td>High-volume randomized tests on <code>plan_sync</code> (single &amp; multi-batch), <code>plan_prune_pure</code>, <code>tag_change</code>, vault schema parity, FSRS math, and add-on HTTP/CORS/SSRF</td>
+</tr>
+<tr>
+<td>Pure boundary fuzzing (Hypothesis)</td>
+<td><a href="../../tests/verification/test_validation_properties.py">test_validation_properties.py</a>, <a href="../../tests/application/sync/test_id_properties.py">test_id_properties.py</a>, <a href="../../tests/application/utils/test_media.py">test_media.py</a>, <a href="../../tests/application/queue/test_graph_properties.py">test_graph_properties.py</a></td>
+<td>Frontmatter validation/auto-fix parity, line-preserving YAML ID writeback, media traversal/collision idempotence, and cyclic dependency queue builders</td>
+</tr>
+<tr>
+<td>TypeScript domain &amp; service fuzzing (<code>fast-check</code> + Jest)</td>
+<td><a href="../../obsidian-plugin/tests/domain/domain.properties.test.ts">domain.properties.test.ts</a>, <a href="../../obsidian-plugin/tests/application/services/services.stateful.test.ts">services.stateful.test.ts</a>, <a href="../../obsidian-plugin/tests/application/services/services.properties.test.ts">services.properties.test.ts</a></td>
+<td>Shrinking property suites and stateful <code>fc.commands</code> / <code>fc.asyncModelRun</code> machines over <code>frontmatter.ts</code>, <code>stats.ts</code>, <code>cloze.ts</code>, <code>syncReport.ts</code>, <code>CardParserService</code>, <code>DependencyResolver</code>, <code>TemplateRenderer</code>, <code>SyncScheduler</code>, <code>FrontmatterService</code>, and <code>StatsService</code></td>
+</tr>
+<tr>
+<td>Real-adapter conformance (Hypothesis)</td>
+<td><a href="../../tests/verification/test_machine.py">test_machine.py</a>, <a href="../../tests/verification/test_stats_differential.py">test_stats_differential.py</a></td>
+<td>Stateful <code>SyncMachine</code>, <code>direct</code>-vs-<code>addon</code> sync and stats differential equivalence, external Anki mutation safety, and <code>OutcomeUnknown</code> crash-recovery fuzzing</td>
+</tr>
+<tr>
+<td>End-to-end invariant regressions</td>
+<td><a href="../../tests/verification/test_invariants_e2e.py">test_invariants_e2e.py</a></td>
+<td>All 20 audit failure reproductions across <code>direct</code> and <code>addon</code></td>
+</tr>
+</tbody>
+</table>
+<p>Outside the formal proofs: Anki's compiled Rust scheduler internals, OS/hardware crashes mid-SQLite commit, Windows-only <code>msvcrt</code> file locking on non-Windows hosts, and concurrent profile switches between cross-process <code>--confirm-plan</code> calls. Keep boundary, crash-window, and adapter-contract tests alongside <code>tests/verification/</code>.</p>
+<h2 id="static-assurance-ratchets-and-on-demand-diagnostics">Static assurance, ratchets, and on-demand diagnostics</h2>
+<p>Beyond formal proofs and property tests, <code>just qa</code> enforces symmetric static gates on both Python and TypeScript:</p>
+<ul>
+<li><strong>Architecture &amp; dead code</strong>: <code>import-linter</code> + <code>scripts/gen_architecture.py --check</code> + <code>vulture</code> on Python; <code>dependency-cruiser</code> + <code>check:min-app-version</code> + <code>knip</code> on TypeScript.</li>
+<li><strong>Dependency hygiene</strong>: <code>deptry</code> (<code>just deps</code>) on Python; <code>knip</code> (<code>just dead-obsidian</code>) on TypeScript.</li>
+<li><strong>Static security</strong>: Ruff expanded Bandit <code>S</code> rules on Python (<code>pyproject.toml</code>); <code>@microsoft/sdl</code> and <code>no-unsanitized</code> via <code>eslint-plugin-obsidianmd</code> on TypeScript.</li>
+<li><strong>Complexity ceilings</strong>: Ruff <code>C901 &lt;= 10</code> on Python; ESLint <code>complexity &lt;= 15</code> (<code>src/domain/</code>) and <code>&lt;= 25</code> (<code>src/</code>) on TypeScript.</li>
+<li><strong>Coverage ratchets</strong>: <code>pytest-cov</code> <code>fail_under = 92</code> (<code>just coverage</code>); Jest <code>branches/functions &gt;= 82%</code>, <code>lines/statements &gt;= 88%</code> (<code>just coverage-obsidian</code>).</li>
+<li><strong>Supply-chain CVE audit</strong>: <code>just security</code> runs <code>uv audit --locked --no-dev</code> and <code>npm --prefix obsidian-plugin audit --omit=dev --audit-level=high</code> (wired into CI on PR/push/weekly schedule and into <code>release.yml</code>; kept out of <code>just qa</code> so local pre-push stays offline).</li>
+<li><strong>On-demand diagnostics</strong>: <code>just dupes</code> (copy-paste scan via <code>npx --yes jscpd</code>), <code>just bench</code> (7,000-note Docker sync benchmark), mutation testing (<code>uv run --with mutmut mutmut</code> on <code>src/arete/domain/</code> + <code>arete_ankiconnect/web.py</code>; <code>npx @stryker-mutator/core</code> on <code>obsidian-plugin/src/domain/</code>), and profiling (<code>uvx py-spy</code> / <code>scalene</code> / <code>memray</code> for Python; <code>.agents/skills/gui-test</code> for the live Obsidian plugin).</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.code.copy"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

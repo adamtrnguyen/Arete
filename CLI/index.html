@@ -898,6 +898,11 @@ uv<span class="w"> </span>sync
 <h2 id="advanced-sync-options">Advanced Sync Options</h2>
 <ul>
 <li><code>--dry-run</code>: Preview changes without applying to Anki.</li>
+<li><code>--confirm-plan DIGEST</code> with prune confirms only the reviewed target list. The plugin
+  takes <code>prune.plan_digest</code> from the unconfirmed JSON preview. If the next run proposes
+  different targets, it returns <code>aborted</code> and deletes nothing. Review a fresh preview.
+  Keep the same Anki profile open between calls. The digest covers note IDs, Arete tags
+  and deck names, and does not authenticate the caller or identify the profile.</li>
 <li><code>--clear-cache</code>: Empty the content cache first, so every file is parsed again.</li>
 <li><code>--prune</code>: Delete Anki notes Arete created whose card is gone from the vault, and decks
   that hold only such notes. A note without an Arete id tag (<code>arete_</code> + 26-char ULID) is
