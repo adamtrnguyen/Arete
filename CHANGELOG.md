@@ -1,5 +1,90 @@
 # Changelog
 
+## 4.3.0
+
+Unified `VaultSnapshot` and pure sync planner (`plan_sync`), security and Anki
+data-safety hardening across Python, `arete_ankiconnect`, and the Obsidian plugin,
+warm-sync and graph performance wins, Typer CLI contract unification, and a
+Z3/Hypothesis/fast-check formal verification and QA suite.
+
+### Added
+
+- **Unified `VaultSnapshot` and pure `plan_sync` domain planner.** Consolidated
+  three separate vault validation/parsing passes into a single immutable
+  `VaultSnapshot` and extracted sync reconciliation, duplicate/field safety, and
+  pruning decisions into a pure `domain/planner.py` core executed identically by
+  both Anki backends.
+- **AnkiConnect API key authentication (`anki_connect_api_key`).** Added
+  `anki_connect_api_key` to `AppConfig`, forwarded it on all `AnkiConnectClient`
+  requests (including `multi` sub-actions), validated it with `hmac.compare_digest`
+  in `arete_ankiconnect`, and raised `AnkiConnectAuthError` on rejection so `auto`
+  mode never silently falls back to direct SQLite access while Anki holds the
+  collection lock.
+- **Formal verification & property-testing suite (`just verification`).** Added
+  Z3 AST-lifted proofs covering sync reconciliation, field/prune safety, FSRS math,
+  and add-on HTTP/SSRF guards; Hypothesis stateful and differential fuzzers across
+  sync backends, stats repositories, ID write-back, media, queue builder, and
+  validation; and TypeScript `fast-check` stateless/stateful suites for plugin
+  domain and services.
+- **Expanded QA & security gates.** Added `deptry` dependency hygiene, expanded
+  Ruff security rules (`S`), ESLint complexity ceiling and security rules
+  (`@microsoft/sdl`, `no-unsanitized`), `knip` dead-code gating for the Obsidian
+  plugin, tightened Python/TypeScript coverage ratchets, and concurrent
+  `just security` (`uv audit` + `npm audit`).
+
+### Fixed
+
+- **Security hardening across plugin, add-on, and media sync:**
+  - Escaped 3D graph `nodeLabel` tooltips in `ForceGraph3D` to prevent Electron DOM
+    XSS.
+  - Prevented CLI flag injection in plugin spawns (`--` separator and
+    `--query=`/`--deck=` forms) and passed `windowsHide: true` on Windows.
+  - Hardened `arete_ankiconnect` package import/export behind `apiKey` or explicit
+    `allowPackageFileAccess`, enforced public-IP SSRF checks (including redirects)
+    and 64 MiB download/read caps, and blocked `/tmp`, overly broad `vault_root`,
+    and hidden dot-paths in `storeMediaFile`.
+  - Closed a symlink vault-escape bypass in `FilenameIndex`, stopped repeated
+    re-copies on hashed media filename collisions, and unified wikilink and Markdown
+    image rewrites into a single pass supporting balanced parentheses and
+    angle-bracket destinations.
+- **Anki data integrity, undo history, and scheduling safety:**
+  - Preserved Anki 26 undo history across `arete_ankiconnect` actions (dropped
+    `skip_undo_entry=True`, batched note/card updates, wrapped `createFilteredDeck`
+    and `setHomeDeck` in merged custom undo entries, and replaced raw SQL
+    `remFromDyn`).
+  - Prevented silent card loss when retyping sparse-ordinal notes (e.g. Cloze
+    `{{c2::...}}` at `ord=1` to Basic) by reading real `card.ord` from
+    `getHomeDecks` and enforcing template-count guards in `NoteSync` and
+    `changeNoteType`.
+  - Filed newly generated cards into the destination deck when deck moves combine
+    with retypes or card-expanding field edits.
+  - Switched filtered-deck ordering (`create_topo_deck` / `createFilteredDeck`) to
+    strictly negative due values (preserving `odue == 0` cards) and `cid:1,2,...`
+    queries to avoid SQLite's `SQLITE_MAX_EXPR_DEPTH` limit at >= 1,000 cards.
+  - Enforced empty-first-field parity on `AnkiDirect`, deduplicated NIDs across
+    stats repositories, rejected whitespace-only deck names and internal `__*` keys
+    during validation/extraction, and fixed `CardParserService`,
+    `DependencyResolver`, and `TemplateRenderer` edge cases surfaced by fuzzing.
+- **Obsidian plugin reliability:**
+  - Preserved ISO date scalars in YAML AST edits, hardened `CardYamlEditorView`
+    drag-drop MIME/bounds checks and write serialization, aligned card indices when
+    non-mapping entries precede a card, and registered `GlobalGraphView` observers
+    before async data loads.
+
+### Changed
+
+- **Warm-sync, CLI startup, graph, and plugin performance:**
+  - Skipped unchanged Stage 4 write-backs and switched `id_writeback` composition
+    to `libyaml`, eliminating redundant vault reads/parses on warm no-op syncs.
+  - Reused `ContentCache` rendered fields in `vault_claims`, slice-scanned Markdown
+    code segments, removed `O(N)` linear scans on `DependencyGraph.canonical_id`
+    misses, deferred heavy CLI startup imports, paused hidden 3D graph WebGL loops,
+    and reused an empty `cardRangesField` singleton.
+- **CLI contract & wiring cleanup.** Adopted shared Typer option types
+  (`interface/_options.py`), exit-code parity across plain and `--json` modes,
+  centralized config paths and lazy Anki probing (`composition/`), and pruned dead
+  code across Python and TypeScript.
+
 ## 4.2.0
 
 Unified YAML 1.2 Core Schema + `yaml` v2 AST parsing across Python and the Obsidian
