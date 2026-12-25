@@ -8,6 +8,7 @@ from arete.application.utils.media import (
     _media_target,
     _resolve_candidate_paths,
     build_filename_index,
+    media_deps_fresh,
     transform_images_in_text,
 )
 
@@ -136,6 +137,26 @@ def test_transform_markdown_images_missing_logging(tmp_path, logger):
     # Should just return original text if not found
     res = transform_images_in_text(text, md_path, vault, anki_media, logger)
     assert res == "![](nonexistent.png)"
+
+
+def test_only_an_embed_that_names_a_file_is_recorded_as_unresolved(tmp_path, logger):
+    """An unresolved embed is never fresh; a URL or an inline image needs no file."""
+
+    def deps_of(text: str) -> list[dict]:
+        deps: list[dict] = []
+        media = tmp_path / "media"
+        out = transform_images_in_text(text, tmp_path / "n.md", tmp_path, media, logger, deps=deps)
+        assert out == text
+        return deps
+
+    for text in ("![[late.png]]", "![alt](late.png)"):
+        deps = deps_of(text)
+        assert deps == [{"unresolved": "late.png"}]
+        assert not media_deps_fresh(deps, tmp_path / "media")
+
+    inline = "data:image/png;base64," + "A" * 400  # longer than a file name may be
+    for text in ("![](https://example.org/a.png)", f"![]({inline})"):
+        assert deps_of(text) == []
 
 
 def test_transform_images_copy_fails_logging(tmp_path, logger):

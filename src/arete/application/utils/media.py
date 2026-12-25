@@ -17,6 +17,8 @@ _MD_IMG_DEST = r'<[^>\r\n]+>(?:\s+(?:"[^"]*"|\'[^\']*\'))?|(?:[^()\\\r\n]|\\.|\(
 _COMBINED_IMG_RE = re.compile(rf"!\[\[([^\]]+)\]\]|!\[[^\]]*\]\(({_MD_IMG_DEST})\)")
 WIKILINK_RE = re.compile(r"(?<!!)\[\[([^\]]+)\]\]")  # [[Target]] or [[Target|display]]
 _MD_IMG_TITLE_RE = re.compile(r'^(.*?)\s+("[^"]*"|\'[^\']*\')$')
+# A Markdown image that names no vault file: a URL, or the image's own bytes.
+_NOT_A_FILE_RE = re.compile(r"(?:[a-z]+://|data:)", re.IGNORECASE)
 
 
 def _same_bytes(cand: Path, src: Path) -> bool:
@@ -90,7 +92,10 @@ def _single_media_dep_fresh(dep: dict[str, Any], anki_media_dir: Path, now: floa
 
 
 def media_deps_fresh(deps: list[dict[str, Any]] | None, anki_media_dir: Path) -> bool:
-    """True iff every recorded attachment dependency still matches disk and Anki's media dir."""
+    """True iff every recorded attachment dependency still matches disk and Anki's media dir.
+
+    An embed that found no file (`_record_unresolved_embed`) is never fresh.
+    """
     if not deps:
         return True
     now = time.time()
@@ -263,6 +268,16 @@ def _record_media_dep(
         logger.warning(f"[media] failed to snapshot '{cand}': {e}")
 
 
+def _record_unresolved_embed(raw: str, deps: list[dict[str, Any]] | None) -> None:
+    """Note an embed that reached no file, so its card is rendered again on the next sync.
+
+    The attachment can arrive later (a sync client, a paste) without the note changing. The
+    entry has no `src`, which `media_deps_fresh` never counts as fresh.
+    """
+    if deps is not None:
+        deps.append({"unresolved": raw})
+
+
 def _copy_first_existing(
     candidates: list[Path],
     anki_media_dir: Path,
@@ -311,12 +326,13 @@ def transform_images_in_text(
         if media_name:
             return f"![]({media_name})"
         logger.warning(f"[media] missing file for embed '{raw}' in {md_path}")
+        _record_unresolved_embed(raw, deps)
         return m.group(0)
 
     def repl_markdown_img(m: re.Match[str], raw_group: str) -> str:
         raw = raw_group.strip()
         target_raw, title_suffix = _split_markdown_image_target(raw)
-        if re.match(r"^[a-z]+://", target_raw, flags=re.I):
+        if _NOT_A_FILE_RE.match(target_raw):
             return m.group(0)
         candidates = _resolve_candidate_paths(
             md_path, vault_root, target_raw, name_index=name_index
@@ -325,6 +341,7 @@ def transform_images_in_text(
             candidates, anki_media_dir, logger, dry_run=dry_run, deps=deps
         )
         if not media_name:
+            _record_unresolved_embed(target_raw, deps)
             return m.group(0)
         start = m.start(2) - m.start(0)
         end = m.end(2) - m.start(0)

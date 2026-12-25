@@ -10,8 +10,9 @@ from typing import Literal
 CONSUMER_BATCH_SIZE = 50
 # The markdown-to-Anki renderer's version, stored with each cached render. A render from
 # another version is not the vault's fields: the card is rendered again. Raise it with
-# any change to what the renderer produces.
-RENDER_VERSION = 1
+# any change to what the renderer produces, or to what a cached render records.
+# 2: a render records the embeds that found no file.
+RENDER_VERSION = 2
 
 # ---------- AnkiConnect / HTTP ----------
 DEFAULT_ANKI_CONNECT_URL = "http://127.0.0.1:8765"

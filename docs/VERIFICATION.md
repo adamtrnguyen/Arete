@@ -44,7 +44,7 @@ Run `just verification` from the checkout. `just qa` runs all Z3 proofs, Hypothe
 ### 6. Media dry-run purity and attachment freshness (`allow_media_copy`, `allow_cached_render`)
 
 - Dry runs resolve attachment target names read-only without creating directories or copying bytes.
-- Each rendered `AnkiNote` records its attachment dependencies `(src, dest, mtime_ns, size, md5)`. Any edit to a referenced image (or missing copy in Anki media) sets `media_fresh = False` and invalidates the cached render.
+- Each rendered `AnkiNote` records its attachment dependencies `(src, dest, mtime_ns, size, md5)`. Any edit to a referenced image (or missing copy in Anki media) sets `media_fresh = False` and invalidates the cached render. An embed that found no file is recorded as unresolved and is never fresh, so an attachment that arrives after its note reaches Anki on the next sync.
 
 ### 7. Queue deck isolation and card cap (`allow_queue_card`)
 
