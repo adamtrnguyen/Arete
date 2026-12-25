@@ -3,6 +3,7 @@
 import copy
 import json
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -179,6 +180,20 @@ def test_a_rewrite_keeps_the_text_of_every_yaml_number(number):
 
     # VaultService.parse hands out deep copies, and format rewrites from one.
     assert rebuild_markdown_with_frontmatter(copy.deepcopy(meta), body) == text
+
+
+@pytest.mark.parametrize(
+    "tagged",
+    ["!!int 1_000", "!!float 1_000.5", "!!int 1:30", "!!float 1:30.5", "!!int '012'", "!!float 3"],
+)
+def test_a_tagged_number_is_still_a_number_after_a_rewrite(tagged):
+    """Text only an explicit tag makes a number must not go back bare: it would read as a string."""
+    meta, body = parse_frontmatter(f"---\na: {tagged}\n---\n")
+
+    again, _ = parse_frontmatter(rebuild_markdown_with_frontmatter(meta, body))
+
+    assert again["a"] == meta["a"]
+    assert isinstance(again["a"], float if "float" in tagged else int)
 
 
 def test_a_number_that_keeps_its_text_is_still_that_number():

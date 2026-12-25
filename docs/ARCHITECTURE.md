@@ -92,7 +92,7 @@ src/arete/
 |---|---|---|---|
 | `interface` | 9 | 1700 | application, composition |
 | `composition` | 2 | 426 | application, infrastructure, domain |
-| `application` | 20 | 7075 | domain (ports only) |
+| `application` | 20 | 7080 | domain (ports only) |
 | `infrastructure` | 11 | 2526 | domain |
 | `domain` | 12 | 2237 | nothing in arete |
 

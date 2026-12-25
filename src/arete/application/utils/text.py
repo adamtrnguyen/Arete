@@ -313,6 +313,8 @@ class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
     """Forbid duplicate keys, enforce YAML 1.2 ints, and record 1-based `__line__`.
 
     A number keeps its value, and its YAML text beside it when the two print differently.
+    Text that is a number only under an explicit tag (`!!int 1_000`) is not kept: the dumper
+    writes it without the tag, and it would read back as a string.
     """
 
     def _int_value(self, node) -> int:
@@ -328,15 +330,18 @@ class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
 
     def construct_yaml_int(self, node):
         value = self._int_value(node)
-        if str(value) == node.value:
+        if str(value) == node.value or not _YAML12_INT_RE.fullmatch(node.value):
             return value
         kept = _SourceInt(value)
         kept.source = node.value
         return kept
 
     def construct_yaml_float(self, node):
-        # Always kept: the dumper writes some floats unlike `str` does (`1e+17` as `1.0e+17`).
-        kept = _SourceFloat(super().construct_yaml_float(node))
+        value = super().construct_yaml_float(node)
+        if not _YAML12_FLOAT_RE.fullmatch(node.value):
+            return value
+        # Kept even when `str` agrees: the dumper writes some floats otherwise (`1.0e+17`).
+        kept = _SourceFloat(value)
         kept.source = node.value
         return kept
 
