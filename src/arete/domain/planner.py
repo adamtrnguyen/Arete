@@ -41,19 +41,65 @@ FrontHolder = tuple[CardLoc, str, int | None] | int | str | Exception
 
 
 @dataclass(frozen=True)
+class NidClaim:
+    """An nid-bound custom-model vault card whose first-field slot awaits Anki `NoteTypeInfo`."""
+
+    label: str
+    nid: int
+    path: Path
+    index: int
+    model: str
+    deck: str
+    fields: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class VaultClaims:
     """What the scanned vault declares, for telling a copied id from a foreign one.
 
     `nid_owners` maps each declared nid to the casefolded Arete ids of the cards
     declaring it (None for a card without one). `arete_ids` holds every declared Arete
     id, casefolded. `nid_fronts` pre-reserves `(model_cf, deck_cf, first_field_key)` for
-    nid-bound cards across batches.
+    nid-bound cards across batches; custom-model cards enter `nid_claims` until Anki's
+    `NoteTypeInfo` defines their true first field.
     """
 
     nid_owners: dict[int, frozenset[str | None]] = field(default_factory=dict)
     arete_ids: frozenset[str] = frozenset()
     nid_fronts: dict[FrontSlot, tuple[tuple[str, int, Path, int], ...]] = field(
         default_factory=dict
+    )
+    nid_claims: tuple[NidClaim, ...] = ()
+
+
+def resolve_vault_claims(
+    claims: VaultClaims,
+    note_types: Mapping[str, NoteTypeInfo | None | Exception],
+) -> VaultClaims:
+    """Resolve pending custom-model `nid_claims` into `nid_fronts` using Anki's field order."""
+    if not claims.nid_claims:
+        return claims
+    fronts: dict[FrontSlot, list[tuple[str, int, Path, int]]] = {
+        slot: list(holders) for slot, holders in claims.nid_fronts.items()
+    }
+    remaining: list[NidClaim] = []
+    for claim in claims.nid_claims:
+        info = note_types.get(claim.model.casefold())
+        if not isinstance(info, NoteTypeInfo):
+            remaining.append(claim)
+            continue
+        fkey = first_key(info, claim.fields)
+        if fkey:
+            slot = (info.name.casefold(), claim.deck.casefold(), fkey)
+            entry = (claim.label, claim.nid, claim.path, claim.index)
+            holders = fronts.setdefault(slot, [])
+            if entry not in holders:
+                holders.append(entry)
+    return VaultClaims(
+        claims.nid_owners,
+        claims.arete_ids,
+        {k: tuple(v) for k, v in fronts.items()},
+        tuple(remaining),
     )
 
 
@@ -889,7 +935,7 @@ def plan_sync(
     state: SyncRunState | None = None,
 ) -> SyncPlan:
     """Pure single-call sync planner composing all six decision stages."""
-    draft = begin_plan(cards, claims, state)
+    draft = begin_plan(cards, resolve_vault_claims(claims, snapshot.note_types), state)
     plan_nid_resolution(draft, snapshot.note_types, snapshot.notes_by_nid)
     plan_id_resolution(draft, snapshot.note_types, snapshot.notes_by_id)
     plan_content_resolution(draft, snapshot.note_types, snapshot.content_index)

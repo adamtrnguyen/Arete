@@ -55,6 +55,41 @@ def _parse_fsrs_results(
     return fsrs_map, last_review_map
 
 
+def _build_card_aggregate(
+    info: Any,
+    fsrs_map: dict[int, FsrsMemoryState],
+    last_review_map: dict[int, int],
+    home_deck_map: dict[int, str],
+) -> CardStatsAggregate | None:
+    """Build one `CardStatsAggregate` from a `cardsInfo` item, or None if missing/deleted."""
+    if not isinstance(info, dict):
+        return None
+    cid = info.get("cardId")
+    nid = info.get("note")
+    if cid is None or nid is None:
+        return None
+    front = None
+    fields = info.get("fields") or {}
+    if fields:
+        first_key = min(fields, key=lambda n: (fields[n] or {}).get("order", 0))
+        front = (fields[first_key] or {}).get("value")
+    return CardStatsAggregate(
+        card_id=cid,
+        note_id=nid,
+        deck_name=home_deck_map.get(cid) or info.get("deckName", "Unknown"),
+        lapses=info.get("lapses", 0),
+        ease=info.get("factor", 0),
+        interval=info.get("interval", 0),
+        due=info.get("due", 0),
+        reps=info.get("reps", 0),
+        fsrs=fsrs_map.get(cid),
+        last_review=last_review_map.get(cid),
+        average_time_ms=0,
+        reviews=[],
+        front=front,
+    )
+
+
 class ConnectStatsRepository(StatsRepository):
     """Fetches card statistics via AnkiConnect HTTP API.
 
@@ -112,35 +147,9 @@ class ConnectStatsRepository(StatsRepository):
 
             # 4. Build aggregates
             for info in infos:
-                cid = info.get("cardId")
-                nid = info.get("note")
-
-                fsrs_state = fsrs_map.get(cid)
-
-                # Extract front from fields ordered by Anki's field order
-                front = None
-                fields = info.get("fields") or {}
-                if fields:
-                    first_key = min(fields, key=lambda n: (fields[n] or {}).get("order", 0))
-                    front = (fields[first_key] or {}).get("value")
-
-                stats_list.append(
-                    CardStatsAggregate(
-                        card_id=cid,
-                        note_id=nid,
-                        deck_name=home_deck_map.get(cid) or info.get("deckName", "Unknown"),
-                        lapses=info.get("lapses", 0),
-                        ease=info.get("factor", 0),
-                        interval=info.get("interval", 0),
-                        due=info.get("due", 0),
-                        reps=info.get("reps", 0),
-                        fsrs=fsrs_state,
-                        last_review=last_review_map.get(cid),
-                        average_time_ms=0,
-                        reviews=[],
-                        front=front,
-                    )
-                )
+                agg = _build_card_aggregate(info, fsrs_map, last_review_map, home_deck_map)
+                if agg is not None:
+                    stats_list.append(agg)
 
         return stats_list
 

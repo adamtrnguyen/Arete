@@ -147,3 +147,89 @@ async def test_a_note_another_card_left_in_anki_refuses_the_new_card(world):
     assert "duplicate first field" in (update.error or "") and f"note {note.nid}" in update.error
     assert [n.nid for n in backend.notes()] == [note.nid]
     assert FIRST in backend.notes()[0].tags and SECOND not in backend.notes()[0].tags
+
+
+@pytest.mark.asyncio
+async def test_custom_model_yaml_field_order_does_not_falsely_refuse_or_leak(world):
+    """Custom note types resolve nid_fronts from Anki's field 0, not YAML key insertion order."""
+    _, vault, backend = world
+    backend.copy_note_type("Basic", "CustomBasic")
+    md = vault / "custom.md"
+    # Back is written BEFORE Front in YAML, though Anki's field 0 for CustomBasic is Front.
+    md.write_text(
+        "---\narete: true\ndeck: Dup::Custom\nmodel: CustomBasic\ncards:\n"
+        f"- id: {FIRST}\n  Back: apple\n  Front: orange\n"
+        "---\n",
+        encoding="utf-8",
+    )
+    stats1, [u1] = await _sync(world)
+    assert stats1.total_errors == 0 and u1.ok
+
+    # Add a new card whose true first field (Front) equals Card #1's second field (Back: apple).
+    def append_second(text: str) -> str:
+        head, tail = text.rsplit("\n---", 1)
+        return head + f"\n- id: {SECOND}\n  Front: apple\n  Back: fruit\n---" + tail
+
+    edit_vault(md, append_second)
+    stats2, updates2 = await _sync(world)
+
+    assert stats2.total_errors == 0, [u.error for u in updates2]
+    assert len(backend.notes()) == 2
+    assert {n.fields["Front"] for n in backend.notes()} == {"<p>orange</p>", "<p>apple</p>"}
+
+
+@pytest.mark.asyncio
+async def test_custom_model_yaml_field_order_still_reserves_true_first_field_across_batches(
+    tmp_path: Path,
+):
+    """A nid-bound custom-model card with Back before Front still blocks an earlier batch create."""
+    from arete.application.sync.note_sync import NoteSync
+    from arete.application.sync.parser import MarkdownParser
+    from arete.application.sync.pipeline import vault_claims
+    from arete.domain.models import NoteTypeInfo, WorkItem
+    from tests.fakes.note_store import FakeNoteStore
+
+    store = FakeNoteStore()
+    store.types["CustomBasic"] = NoteTypeInfo("CustomBasic", ("Front", "Back"), False, 1)
+    existing_nid = store.add(
+        model="CustomBasic",
+        deck="Dup::Custom",
+        fields={"Front": "<p>Old</p>", "Back": "<p>OldA</p>"},
+        tags=[SECOND],
+    )
+    new_md = tmp_path / "a_new.md"
+    existing_md = tmp_path / "b_existing.md"
+    new_md.write_text(
+        "---\narete: true\ndeck: Dup::Custom\nmodel: CustomBasic\ncards:\n"
+        f"- id: {FIRST}\n  Front: TargetFront\n  Back: OtherA\n---\n",
+        encoding="utf-8",
+    )
+    existing_md.write_text(
+        "---\narete: true\ndeck: Dup::Custom\nmodel: CustomBasic\ncards:\n"
+        f"- id: {SECOND}\n  Back: UnrelatedBack\n  Front: TargetFront\n"
+        f"  anki:\n    nid: '{existing_nid}'\n---\n",
+        encoding="utf-8",
+    )
+    parser = MarkdownParser(tmp_path, tmp_path / "media", ignore_cache=True)
+    cache = ContentCache(tmp_path / "c.db")
+    try:
+        meta_new, _ = parse_frontmatter(new_md.read_text(encoding="utf-8"))
+        meta_existing, _ = parse_frontmatter(existing_md.read_text(encoding="utf-8"))
+        notes_new, _, _ = parser.parse_file(new_md, meta_new, cache)
+        notes_existing, _, _ = parser.parse_file(existing_md, meta_existing, cache)
+        parsed = [
+            WorkItem(note=notes_new[0], source_file=new_md, source_index=1),
+            WorkItem(note=notes_existing[0], source_file=existing_md, source_index=1),
+        ]
+        claims = vault_claims(
+            [(new_md, meta_new, True), (existing_md, meta_existing, True)],
+            parser,
+            parsed_items=parsed,
+        )
+        ns = NoteSync(store, claims=claims)
+        [res] = await ns.sync_notes([parsed[0]])
+        assert not res.ok
+        assert "duplicate first field" in (res.error or "")
+        assert "b_existing.md #1" in (res.error or "")
+    finally:
+        cache.close()

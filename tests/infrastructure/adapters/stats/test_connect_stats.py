@@ -633,3 +633,48 @@ async def test_get_review_history_chunks_large_cid_lists_and_sorts_by_ms_id(repo
     entries = await repo.get_review_history([*range(1, 502), 1, 2])
     assert [len(c) for c in calls] == [500, 1]
     assert [(e.card_id, e.rating) for e in entries] == [(1, 1), (501, 3), (1, 4)]
+
+
+@pytest.mark.asyncio
+async def test_get_card_stats_skips_empty_cards_info_and_enriches_cleanly(repo):
+    """Missing/raced CIDs return `{}` from cardsInfo and must not poison FsrsStatsService."""
+    from arete.application.stats.metrics_calculator import MetricsCalculator
+    from arete.application.stats.service import FsrsStatsService
+
+    async def fake_invoke(action: str, **params):
+        if action == "findCards":
+            return [101, 102]
+        if action == "cardsInfo":
+            return [
+                {
+                    "cardId": 101,
+                    "note": 1,
+                    "deckName": "Math",
+                    "lapses": 0,
+                    "factor": 2500,
+                    "interval": 5,
+                    "due": 10,
+                    "reps": 2,
+                    "fields": {"Front": {"value": "Q", "order": 0}},
+                },
+                {},
+            ]
+        if action == "getFSRSStats":
+            return [
+                {"cardId": 101, "difficulty": 5.0, "stability": 10.0},
+                {"cardId": 102, "error": "Card was not found: 102"},
+            ]
+        if action == "getHomeDecks":
+            return [{"homeDeck": "Math", "filteredDeck": None, "ord": 0}, None]
+        if action == "getReviewsOfCards":
+            assert params["cards"] == [101]
+            return {"101": []}
+        raise AssertionError(f"unexpected action: {action}")
+
+    repo._invoke = fake_invoke  # type: ignore[method-assign]
+    repo.client.send_writes = AsyncMock(return_value=[False])
+    svc = FsrsStatsService(repo, MetricsCalculator())
+
+    enriched = await svc.get_enriched_stats([1, 2])
+    assert [e.card_id for e in enriched] == [101]
+    assert enriched[0].note_id == 1

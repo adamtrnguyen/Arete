@@ -25,22 +25,20 @@ from arete.domain.identity import first_field_key
 from arete.domain.interfaces import ContentCache, SyncBackend
 from arete.domain.models import AddonOutdated, UpdateItem, WorkItem
 from arete.domain.ownership import group_duplicate_ids
+from arete.domain.planner import NidClaim
 
 ProgressAdvance = Callable[[int, int, int], None]
 ProgressTracker = Callable[[int], AbstractContextManager[ProgressAdvance]]
 
 
-def _rendered_first_field(fields: dict[str, str], model: str) -> str:
-    """First-field HTML of an already-rendered note, matching Basic/Cloze/custom field order."""
+def _stock_first_field(fields: dict[str, str], model: str) -> str | None:
+    """First-field HTML for stock `Basic`/`Cloze` notes, or None for custom note types."""
     mlow = model.lower()
-    if mlow in ("basic", "cloze"):
-        wanted = "front" if mlow == "basic" else "text"
-        for k, v in fields.items():
-            if k.casefold() == wanted:
-                return v
-        return ""
+    if mlow not in ("basic", "cloze"):
+        return None
+    wanted = "front" if mlow == "basic" else "text"
     for k, v in fields.items():
-        if k != "_obsidian_source":
+        if k.casefold() == wanted:
             return v
     return ""
 
@@ -75,25 +73,40 @@ def _collect_frontmatter_claims(
 
 def _collect_nid_fronts(
     parsed_items: Sequence[WorkItem], parser: MarkdownParser
-) -> dict[tuple[str, str, str], tuple[tuple[str, int, Path, int], ...]]:
-    """Pre-reserve `(model_cf, deck_cf, first_field_key)` slots for nid-bound parsed items."""
+) -> tuple[
+    dict[tuple[str, str, str], tuple[tuple[str, int, Path, int], ...]],
+    tuple[NidClaim, ...],
+]:
+    """Pre-reserve stock-model front slots and defer custom models until `NoteTypeInfo` loads."""
     nid_fronts: dict[tuple[str, str, str], list[tuple[str, int, Path, int]]] = {}
+    nid_claims: list[NidClaim] = []
     for item in parsed_items:
         raw = (item.note.nid or "").strip()
         if not (raw and raw.isdigit()) or raw in parser.contested_nids:
             continue
-        fkey = first_field_key(_rendered_first_field(item.note.fields, item.note.model))
+        label = f"{item.source_file.name} #{item.source_index}"
+        nid_int = int(raw)
+        stock_first = _stock_first_field(item.note.fields, item.note.model)
+        if stock_first is None:
+            nid_claims.append(
+                NidClaim(
+                    label=label,
+                    nid=nid_int,
+                    path=item.source_file,
+                    index=item.source_index,
+                    model=item.note.model,
+                    deck=item.note.deck,
+                    fields=dict(item.note.fields),
+                )
+            )
+            continue
+        fkey = first_field_key(stock_first)
         if fkey:
             slot = (item.note.model.casefold(), item.note.deck.casefold(), fkey)
             nid_fronts.setdefault(slot, []).append(
-                (
-                    f"{item.source_file.name} #{item.source_index}",
-                    int(raw),
-                    item.source_file,
-                    item.source_index,
-                )
+                (label, nid_int, item.source_file, item.source_index)
             )
-    return {k: tuple(v) for k, v in nid_fronts.items()}
+    return {k: tuple(v) for k, v in nid_fronts.items()}, tuple(nid_claims)
 
 
 def vault_claims(
@@ -105,11 +118,12 @@ def vault_claims(
 
     `nid_owners` and `arete_ids` come from all scanned frontmatter (including skipped cards)
     so prune never drops a claimed note. `nid_fronts` reads directly from already-parsed
-    `WorkItem`s — never re-rendering Markdown a second time.
+    `WorkItem`s — never re-rendering Markdown a second time; custom models are deferred via
+    `nid_claims` until Anki's `NoteTypeInfo` establishes field 0.
     """
     nid_owners, arete_ids = _collect_frontmatter_claims(compatible, parser)
-    nid_fronts = _collect_nid_fronts(parsed_items or (), parser)
-    return VaultClaims(nid_owners, arete_ids, nid_fronts)
+    nid_fronts, nid_claims = _collect_nid_fronts(parsed_items or (), parser)
+    return VaultClaims(nid_owners, arete_ids, nid_fronts, nid_claims)
 
 
 def vault_models(compatible: list[tuple[Path, dict[str, Any], bool]]) -> set[str]:

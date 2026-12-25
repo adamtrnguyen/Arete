@@ -45,6 +45,7 @@ from arete.domain.planner import (
     plan_nid_resolution,
     plan_updates,
     prepare_creates,
+    resolve_vault_claims,
     type_fields,
 )
 
@@ -210,6 +211,7 @@ class NoteSync:
         try:
             async with self._store.session() as s:
                 await self._load_types(s, models)
+                self._claims = resolve_vault_claims(self._claims, self._types)
                 async with self._decks_lock:
                     if self._decks is None:
                         self._decks = {d.casefold() for d in await s.deck_names()}
@@ -248,7 +250,13 @@ class NoteSync:
     async def _run(
         self, s: NoteStoreSession, draft: PlanDraft, changed: dict[CardLoc, bool]
     ) -> None:
-        await self._load_types(s, {e.spec.model for e in draft.entries})
+        needed_models = {e.spec.model for e in draft.entries} | {
+            c.model for c in self._claims.nid_claims
+        }
+        await self._load_types(s, needed_models)
+        if self._claims.nid_claims:
+            self._claims = resolve_vault_claims(self._claims, self._types)
+            draft.claims = self._claims
         await self._ensure_source_fields(s, draft.entries)
         await self._resolve_by_nid(s, draft)
         await self._resolve_by_id(s, draft)
