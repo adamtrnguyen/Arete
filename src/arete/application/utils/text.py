@@ -138,6 +138,26 @@ def _str_representer(dumper, data: str):
 
 _LiteralDumper.add_representer(str, _str_representer)
 
+
+class _SourceInt(int):
+    """An int that remembers its YAML text (`007`, `0x1F`), so a rewrite puts it back."""
+
+    source: str
+
+
+class _SourceFloat(float):
+    """A float that remembers its YAML text (`3.10`, `1e3`), so a rewrite puts it back."""
+
+    source: str
+
+
+_LiteralDumper.add_representer(
+    _SourceInt, lambda dumper, n: dumper.represent_scalar("tag:yaml.org,2002:int", n.source)
+)
+_LiteralDumper.add_representer(
+    _SourceFloat, lambda dumper, n: dumper.represent_scalar("tag:yaml.org,2002:float", n.source)
+)
+
 # ---------- Filename normalization ----------
 
 
@@ -290,9 +310,12 @@ def parse_frontmatter(md_text: str) -> tuple[dict[str, Any], str]:
 
 
 class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
-    """Forbid duplicate keys, enforce YAML 1.2 ints, and record 1-based `__line__`."""
+    """Forbid duplicate keys, enforce YAML 1.2 ints, and record 1-based `__line__`.
 
-    def construct_yaml_int(self, node):
+    A number keeps its value, and its YAML text beside it when the two print differently.
+    """
+
+    def _int_value(self, node) -> int:
         value = self.construct_scalar(node)
         if value.startswith(("0x", "0X")):
             return int(value, 16)
@@ -302,6 +325,20 @@ class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
             return int(value, 10)
         except ValueError:
             return super().construct_yaml_int(node)
+
+    def construct_yaml_int(self, node):
+        value = self._int_value(node)
+        if str(value) == node.value:
+            return value
+        kept = _SourceInt(value)
+        kept.source = node.value
+        return kept
+
+    def construct_yaml_float(self, node):
+        # Always kept: the dumper writes some floats unlike `str` does (`1e+17` as `1.0e+17`).
+        kept = _SourceFloat(super().construct_yaml_float(node))
+        kept.source = node.value
+        return kept
 
     def construct_mapping(self, node, deep=False):
         mapping = set()
@@ -329,6 +366,9 @@ class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
 
 _UniqueKeyConstructor.add_constructor(
     "tag:yaml.org,2002:int", _UniqueKeyConstructor.construct_yaml_int
+)
+_UniqueKeyConstructor.add_constructor(
+    "tag:yaml.org,2002:float", _UniqueKeyConstructor.construct_yaml_float
 )
 
 

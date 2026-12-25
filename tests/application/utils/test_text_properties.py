@@ -1,9 +1,14 @@
 """Property-based tests for YAML frontmatter round-trip integrity."""
 
+import copy
+import json
+
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from arete.application.utils.text import (
+    _YAML12_FLOAT_RE,
+    _YAML12_INT_RE,
     parse_frontmatter,
     rebuild_markdown_with_frontmatter,
     scrub_internal_keys,
@@ -156,3 +161,32 @@ def test_scrub_idempotent(data):
     once = scrub_internal_keys(data)
     twice = scrub_internal_keys(once)
     assert twice == once
+
+
+# ASCII digits only: `$` in the patterns would also let a trailing newline through.
+_number_text = st.one_of(
+    st.from_regex(_YAML12_INT_RE, fullmatch=True), st.from_regex(_YAML12_FLOAT_RE, fullmatch=True)
+).filter(lambda s: s == s.strip() and s.isascii())
+
+
+@given(number=_number_text)
+@settings(max_examples=300)
+def test_a_rewrite_keeps_the_text_of_every_yaml_number(number):
+    """`3.10`, `007`, `0x1F`: `vault format` and `vault fix` rewrite notes through this path."""
+    text = f"---\narete: true\nvalue: {number}\nlist:\n  - {number}\n---\nbody\n"
+    meta, body = parse_frontmatter(text)
+    assert "__yaml_error__" not in meta
+
+    # VaultService.parse hands out deep copies, and format rewrites from one.
+    assert rebuild_markdown_with_frontmatter(copy.deepcopy(meta), body) == text
+
+
+def test_a_number_that_keeps_its_text_is_still_that_number():
+    """Cards, the caches and the plugin read the value (`yaml_parity_cases.json`), not the text."""
+    meta, _ = parse_frontmatter("---\na: 012\nb: 3.10\nc: 0x1F\nd: 7\n---\n")
+    values = scrub_internal_keys(meta)
+
+    assert values == {"a": 12, "b": 3.1, "c": 31, "d": 7}
+    assert [str(v) for v in values.values()] == ["12", "3.1", "31", "7"]
+    assert json.dumps(values) == '{"a": 12, "b": 3.1, "c": 31, "d": 7}'
+    assert type(values["d"]) is int  # a number that prints as written needs no wrapper

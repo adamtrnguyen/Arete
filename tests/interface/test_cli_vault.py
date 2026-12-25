@@ -13,6 +13,28 @@ QUOTED = '---\narete: true\ndeck: D\ncards:\n  - Front: "A"\n    Back: "line1\\n
 QUOTED_FORMATTED = "---\narete: true\ndeck: D\ncards:\n  - Front: A\n    Back: |-\n      line1\n      line2\n---\nbody\n"
 CLEAN = TABBED_FIXED
 
+# Numbers whose YAML text is not what Python prints for them, in Arete's keys and others'.
+NUMBERS = (
+    "---\narete: true\ndeck: D\nzip: 02139\nversion: 1.10\nmask: 0x1F\nmode: 0o17\nbig: 1e3\n"
+    "huge: 1e17\nsigned: +5\nbare: .5\npi: 3.14159265358979323846\nn: 42\nr: 0.9\n"
+    "cards:\n  - Front: Which Python added match?\n    Back: 3.10\n"
+    "  - Front: Bond's number\n    Back: 007\n---\nbody\n"
+)
+
+
+@pytest.mark.parametrize("command", ["fix", "format"])
+def test_a_rewrite_keeps_every_number_as_written(tmp_path, command):
+    """`3.10` became `3.1` and `02139` became `2139`, in any key of any note rewritten."""
+    v = tmp_path / "vault"
+    (v / ".obsidian").mkdir(parents=True)
+    note = v / "n.md"
+    # A quoted scalar needs normalizing, so the file is rewritten and not just left alone.
+    note.write_text(NUMBERS.replace("deck: D", 'deck: "D"'), encoding="utf-8")
+
+    assert runner.invoke(app, ["vault", command, str(note)]).exit_code == 0
+
+    assert note.read_text(encoding="utf-8") == NUMBERS
+
 
 # --- fix ---
 
