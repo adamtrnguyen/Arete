@@ -785,16 +785,12 @@ export class CardYamlEditorView extends ItemView {
 		}
 	}
 
-	private async syncToMain(payload?: PendingSync): Promise<boolean> {
-		const target = payload ?? this.capturePendingSync();
-		if (!target) return true;
-
-		let updatedCard: CardData | null;
+	private resolveCardForWrite(target: PendingSync): { card: CardData | null; ok: boolean } {
 		if (target.mode === CardEditorViewMode.Source) {
-			updatedCard = parseCardYaml(target.sourceText ?? '');
-			if (!updatedCard) {
+			const parsed = parseCardYaml(target.sourceText ?? '');
+			if (!parsed) {
 				this.setParseError('Invalid YAML: fix syntax errors to save changes.');
-				return false;
+				return { card: null, ok: false };
 			}
 			this.setParseError(null);
 			if (
@@ -802,16 +798,52 @@ export class CardYamlEditorView extends ItemView {
 				target.cardIndex >= 0 &&
 				target.cardIndex < this.cards.length
 			) {
-				this.cards[target.cardIndex] = cloneValue(updatedCard);
+				this.cards[target.cardIndex] = cloneValue(parsed);
 			}
-		} else {
-			if (!target.cardSnapshot) return true;
-			this.setParseError(null);
-			updatedCard = cloneValue(target.cardSnapshot);
+			return { card: parsed, ok: true };
 		}
+		if (!target.cardSnapshot) return { card: null, ok: true };
+		this.setParseError(null);
+		return { card: cloneValue(target.cardSnapshot), ok: true };
+	}
+
+	private reconcileWrittenMetadata(
+		target: PendingSync,
+		written: { card: CardData | null; index: number },
+	): void {
+		// Reflect any externally written id/anki back into our local card copy without
+		// clobbering newer field keystrokes typed while the write was in flight.
+		if (
+			!written.card ||
+			written.index < 0 ||
+			this.currentFilePath !== target.file.path ||
+			written.index >= this.cards.length
+		) {
+			return;
+		}
+		const local = this.cards[written.index];
+		if (!local || typeof local !== 'object') return;
+		if (written.card.id !== undefined && local.id === undefined) {
+			local.id = cloneValue(written.card.id);
+		}
+		if (written.card.anki && typeof written.card.anki === 'object') {
+			if (local.anki === undefined) {
+				local.anki = cloneValue(written.card.anki);
+			} else if (local.anki && typeof local.anki === 'object' && !Array.isArray(local.anki)) {
+				local.anki = { ...cloneValue(written.card.anki), ...local.anki };
+			}
+		}
+	}
+
+	private async syncToMain(payload?: PendingSync): Promise<boolean> {
+		const target = payload ?? this.capturePendingSync();
+		if (!target) return true;
+
+		const resolved = this.resolveCardForWrite(target);
+		if (!resolved.card) return resolved.ok;
 
 		const written: { card: CardData | null; index: number } = { card: null, index: -1 };
-		const cardToWrite = updatedCard;
+		const cardToWrite = resolved.card;
 
 		this.inFlightWrites++;
 		try {
@@ -844,32 +876,7 @@ export class CardYamlEditorView extends ItemView {
 			this.inFlightWrites--;
 		}
 
-		// Reflect any externally written id/anki back into our local card copy without
-		// clobbering newer field keystrokes typed while the write was in flight.
-		if (
-			written.card &&
-			written.index >= 0 &&
-			this.currentFilePath === target.file.path &&
-			written.index < this.cards.length
-		) {
-			const local = this.cards[written.index];
-			if (local && typeof local === 'object') {
-				if (written.card.id !== undefined && local.id === undefined) {
-					local.id = cloneValue(written.card.id);
-				}
-				if (written.card.anki && typeof written.card.anki === 'object') {
-					if (local.anki === undefined) {
-						local.anki = cloneValue(written.card.anki);
-					} else if (
-						local.anki &&
-						typeof local.anki === 'object' &&
-						!Array.isArray(local.anki)
-					) {
-						local.anki = { ...cloneValue(written.card.anki), ...local.anki };
-					}
-				}
-			}
-		}
+		this.reconcileWrittenMetadata(target, written);
 		this.drainExternalReload();
 		return true;
 	}

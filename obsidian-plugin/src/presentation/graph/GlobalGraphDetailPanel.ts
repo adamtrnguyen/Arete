@@ -33,6 +33,46 @@ export function renderDetailEmptyPanel(panel: HTMLElement): void {
 	placeholder.setText('Click a node to see details');
 }
 
+function countFileDeps(
+	fileId: string,
+	graphData: GlobalGraphResult,
+): { inbound: number; outbound: number } {
+	const cardToFile = new Map<string, string>();
+	for (const card of graphData.cards) {
+		cardToFile.set(card.id, card.filePath);
+	}
+	let inbound = 0;
+	let outbound = 0;
+	for (const e of graphData.requiresEdges) {
+		const fromFile = cardToFile.get(e.fromId);
+		const toFile = cardToFile.get(e.toId);
+		if (toFile === fileId && fromFile !== fileId) inbound++;
+		if (fromFile === fileId && toFile !== fileId) outbound++;
+	}
+	return { inbound, outbound };
+}
+
+function renderFileCardList(
+	section: HTMLElement,
+	cardIds: string[],
+	cardById: Map<string, CardNode>,
+	onSelectCardFromFile: (card: CardNode) => void,
+): void {
+	if (cardIds.length === 0) return;
+	const listSection = section.createDiv();
+	listSection.createEl('h4', { text: 'Cards' });
+	const list = listSection.createEl('ul', { cls: 'arete-global-graph-detail-list' });
+	for (const cid of cardIds) {
+		const card = cardById.get(cid);
+		const li = list.createEl('li');
+		const link = li.createEl('a', { text: card?.title || cid, href: '#' });
+		link.addEventListener('click', (e) => {
+			e.preventDefault();
+			if (card) onSelectCardFromFile(card);
+		});
+	}
+}
+
 export function renderFileDetailPanel(
 	panel: HTMLElement,
 	node: FileGraphNode,
@@ -53,38 +93,11 @@ export function renderFileDetailPanel(
 	stats.createDiv({ text: `Cards: ${cardCount}` });
 	stats.createDiv({ text: `Path: ${node.id}` });
 
-	const cardToFile = new Map<string, string>();
-	for (const card of graphData.cards) {
-		cardToFile.set(card.id, card.filePath);
-	}
-	let inbound = 0;
-	let outbound = 0;
-	for (const e of graphData.requiresEdges) {
-		const fromFile = cardToFile.get(e.fromId);
-		const toFile = cardToFile.get(e.toId);
-		if (toFile === node.id && fromFile !== node.id) inbound++;
-		if (fromFile === node.id && toFile !== node.id) outbound++;
-	}
+	const { inbound, outbound } = countFileDeps(node.id, graphData);
 	stats.createDiv({ text: `Inbound deps: ${inbound}` });
 	stats.createDiv({ text: `Outbound deps: ${outbound}` });
 
-	if (cardIds.length > 0) {
-		const listSection = section.createDiv();
-		listSection.createEl('h4', { text: 'Cards' });
-		const list = listSection.createEl('ul', { cls: 'arete-global-graph-detail-list' });
-		for (const cid of cardIds) {
-			const card = cardById.get(cid);
-			const li = list.createEl('li');
-			const link = li.createEl('a', {
-				text: card?.title || cid,
-				href: '#',
-			});
-			link.addEventListener('click', (e) => {
-				e.preventDefault();
-				if (card) callbacks.onSelectCardFromFile(card);
-			});
-		}
-	}
+	renderFileCardList(section, cardIds, cardById, callbacks.onSelectCardFromFile);
 
 	new ButtonComponent(section)
 		.setButtonText('Open file')

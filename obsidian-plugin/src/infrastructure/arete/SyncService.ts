@@ -181,29 +181,49 @@ export class SyncService {
 		let result = await run();
 		const preview = result.code === 0 ? pendingPrune(result.report) : null;
 		if (preview && !this.disposed) {
-			void syncLog.flush();
-			new Notice(syncSummary(result.report!));
-			const digest = preview.plan_digest;
-			if (!digest || !/^[a-f0-9]{64}$/.test(digest)) {
-				new Notice('Update the Arete CLI to confirm this prune safely.');
-				updateStatusBar('error');
-				return 'failed';
-			}
-			const confirmed = confirmPrune ? await confirmPrune(preview) : false;
-			if (this.disposed) return 'stopped';
-			if (!confirmed) {
-				log('Prune cancelled: nothing was deleted.');
-				void syncLog.flush();
-				new Notice('Prune cancelled, nothing was deleted.');
-				updateStatusBar('success');
-				return 'success';
-			}
+			const confirmed = await this.confirmPrunePreview(
+				preview,
+				result.report!,
+				log,
+				syncLog,
+				updateStatusBar,
+				confirmPrune,
+			);
+			if (confirmed.outcome !== null) return confirmed.outcome;
 			updateStatusBar('syncing');
 			new Notice('Deleting from Anki...');
-			result = await run(digest);
+			result = await run(confirmed.digest);
 		}
 		void syncLog.flush();
 		return this.report(result, updateStatusBar);
+	}
+
+	private async confirmPrunePreview(
+		preview: NonNullable<ReturnType<typeof pendingPrune>>,
+		firstReport: NonNullable<ProcessResult['report']>,
+		log: (msg: string) => void,
+		syncLog: SyncLog,
+		updateStatusBar: (state: SyncStatus, msg?: string) => void,
+		confirmPrune?: ConfirmPrune,
+	): Promise<{ outcome: SyncOutcome | null; digest?: string }> {
+		void syncLog.flush();
+		new Notice(syncSummary(firstReport));
+		const digest = preview.plan_digest;
+		if (!digest || !/^[a-f0-9]{64}$/.test(digest)) {
+			new Notice('Update the Arete CLI to confirm this prune safely.');
+			updateStatusBar('error');
+			return { outcome: 'failed' };
+		}
+		const confirmed = confirmPrune ? await confirmPrune(preview) : false;
+		if (this.disposed) return { outcome: 'stopped' };
+		if (!confirmed) {
+			log('Prune cancelled: nothing was deleted.');
+			void syncLog.flush();
+			new Notice('Prune cancelled, nothing was deleted.');
+			updateStatusBar('success');
+			return { outcome: 'success' };
+		}
+		return { outcome: null, digest };
 	}
 
 	/** The options after `sync`, from the command and the settings. */
@@ -282,29 +302,22 @@ export class SyncService {
 		};
 	}
 
-	/** Tell the user how the sync ended. */
-	private report(
+	private reportProcessFailure(
 		result: ProcessResult,
 		updateStatusBar: (state: SyncStatus, msg?: string) => void,
-	): SyncOutcome {
-		// Stopped by `dispose` on unload: the plugin that would show it is gone. `uv run`
-		// passes the signal on and exits with a code, so the flag decides, not the signal.
-		if (this.disposed) return 'stopped';
-
+	): SyncOutcome | null {
 		if (result.timedOut) {
 			console.error('[Arete] Sync timed out', result.stderr);
 			new Notice('Sync timed out, check that Anki is responsive and see the log.');
 			updateStatusBar('error', 'Sync timed out');
 			return 'failed';
 		}
-
 		if (result.signal) {
 			console.error(`[Arete] Sync was stopped (${result.signal})`, result.stderr);
 			new Notice(`Sync was stopped (${result.signal}), see the log.`);
 			updateStatusBar('error', `Stopped (${result.signal})`);
 			return 'failed';
 		}
-
 		if (result.spawnError) {
 			const err = result.spawnError as NodeJS.ErrnoException;
 			console.error('[Arete] Sync could not start', err);
@@ -321,6 +334,21 @@ export class SyncService {
 			updateStatusBar('idle');
 			return 'busy';
 		}
+		return null;
+	}
+
+	/** Tell the user how the sync ended. */
+	private report(
+		result: ProcessResult,
+		updateStatusBar: (state: SyncStatus, msg?: string) => void,
+	): SyncOutcome {
+		// Stopped by `dispose` on unload: the plugin that would show it is gone. `uv run`
+		// passes the signal on and exits with a code, so the flag decides, not the signal.
+		if (this.disposed) return 'stopped';
+
+		const processOutcome = this.reportProcessFailure(result, updateStatusBar);
+		if (processOutcome !== null) return processOutcome;
+
 		const report = result.report;
 		if (report) {
 			// A failed sync's preview is never offered for confirmation.

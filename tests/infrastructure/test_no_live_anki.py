@@ -1,23 +1,27 @@
 """The suite cannot reach a running Anki, whatever the machine has open.
 
-`tests/conftest.py` refuses sockets to port 8765. These tests pin that guard: if it is
-ever removed, a default config with Anki open would select AnkiConnect and sync into
-the user's real collection. The one exception, an integration test reaching the address
-ANKI_CONNECT_URL names, is pinned below.
+`tests/conftest.py` refuses sockets to port 8765, and offline test runs also enable
+`pytest-socket` (`--disable-socket`). These tests pin both guards: if the port-8765 guard
+is ever removed, an integration or non-socket-blocked run with Anki open would select
+AnkiConnect and sync into the user's real collection. The one exception, an integration
+test reaching the address ANKI_CONNECT_URL names, is pinned below.
 """
 
 import socket
+import warnings
 from pathlib import Path
 
 import pytest
+from pytest_socket import SocketBlockedError
 
 from arete.application.config import resolve_config
 from arete.composition.factory import get_anki_bridge
 from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter
 from tests import conftest
-from tests.conftest import ankiconnect_allowed, ankiconnect_refused, configured_anki_addresses
+from tests.conftest import ankiconnect_allowed, ankiconnect_refused, resolve_anki_addresses
 
 
+@pytest.mark.enable_socket
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
 def test_a_socket_to_ankiconnect_is_refused(host):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -25,6 +29,7 @@ def test_a_socket_to_ankiconnect_is_refused(host):
             s.connect((host, 8765))
 
 
+@pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_auto_backend_never_selects_a_live_ankiconnect(_isolated_home):
     bridge = await get_anki_bridge(resolve_config())
@@ -33,6 +38,13 @@ async def test_auto_backend_never_selects_a_live_ankiconnect(_isolated_home):
         assert str(_isolated_home) in str(bridge.anki_base)
     finally:
         await bridge.close()
+
+
+def test_disable_socket_blocks_arbitrary_network_sockets(socket_disabled):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with pytest.raises(SocketBlockedError):
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
 
 # --- The guard's rule: who may reach port 8765 ---
@@ -70,9 +82,17 @@ def test_an_integration_test_with_no_configured_url_is_refused():
 
 
 def test_a_configured_host_name_allows_what_it_resolves_to():
-    allowed = configured_anki_addresses("http://localhost:8765")
+    def fake_getaddrinfo(host: str, port: int):
+        assert (host, port) == ("localhost", 8765)
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0)),
+        ]
+
+    allowed = resolve_anki_addresses("http://localhost:8765", getaddrinfo=fake_getaddrinfo)
     assert ("localhost", 8765) in allowed
-    assert ("127.0.0.1", 8765) in allowed or ("::1", 8765) in allowed
+    assert ("127.0.0.1", 8765) in allowed
+    assert ("::1", 8765) in allowed
 
 
 def test_only_port_8765_is_guarded():

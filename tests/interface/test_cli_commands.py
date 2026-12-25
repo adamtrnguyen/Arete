@@ -2,14 +2,42 @@
 
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+import respx
 from typer.testing import CliRunner
 
+from arete.application.config import AppConfig
+from arete.application.queue.builder import QueueBuildResult
 from arete.application.validation import humanize_error
+from arete.domain.graph import CardNode, DependencyGraph
+from arete.domain.stats.models import CardStatsAggregate, FsrsMemoryState
 from arete.interface.cli import app
+from tests.fakes.stats import FakeStatsRepository
 
 runner = CliRunner()
+
+
+class _FakeQueueBridge:
+    """Minimal typed bridge double for queue algorithm dispatch tests."""
+
+    def __init__(self, due_nids: list[int], arete_ids: list[str]) -> None:
+        self._due_nids = due_nids
+        self._arete_ids = arete_ids
+        self.closed = False
+
+    async def get_due_cards(
+        self, deck_name: str | None = None, include_new: bool = False
+    ) -> list[int]:
+        del deck_name, include_new
+        return list(self._due_nids)
+
+    async def map_nids_to_arete_ids(self, nids: list[int]) -> list[str]:
+        del nids
+        return list(self._arete_ids)
+
+    async def close(self) -> None:
+        self.closed = True
 
 
 # --- Help ---
@@ -51,335 +79,335 @@ def test_subgroups_display_help_when_invoked_without_args():
 # --- Init ---
 
 
-@patch("arete.interface.wizard.run_init_wizard", return_value=True)
-def test_init_command(mock_wizard):
+def test_init_command(monkeypatch):
     """Test init command calls the wizard."""
+    calls: list[bool] = []
+
+    def fake_wizard() -> bool:
+        calls.append(True)
+        return True
+
+    monkeypatch.setattr("arete.interface.wizard.run_init_wizard", fake_wizard)
     result = runner.invoke(app, ["init"])
     assert result.exit_code == 0
-    mock_wizard.assert_called_once()
+    assert calls == [True]
 
 
-@patch("arete.interface.wizard.run_init_wizard", return_value=False)
-def test_init_command_exits_1_on_wizard_failure(mock_wizard):
+def test_init_command_exits_1_on_wizard_failure(monkeypatch):
+    calls: list[bool] = []
+
+    def fake_wizard() -> bool:
+        calls.append(True)
+        return False
+
+    monkeypatch.setattr("arete.interface.wizard.run_init_wizard", fake_wizard)
     result = runner.invoke(app, ["init"])
     assert result.exit_code == 1
-    mock_wizard.assert_called_once()
+    assert calls == [True]
 
 
 # --- Config ---
 
 
-@patch("arete.interface._common.resolve_config")
-def test_config_show_command(mock_resolve_config):
-    """Test config show command displays JSON."""
-    mock_config = MagicMock()
-    mock_config.verbose = 1
-    mock_config.model_dump.return_value = {
-        "root_input": str(Path("/tmp/vault")),
-        "backend": "auto",
-        "verbose": 1,
-    }
-    mock_resolve_config.return_value = mock_config
+def test_config_show_command(monkeypatch, tmp_path):
+    """Test config show command displays resolved JSON."""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    monkeypatch.setenv("ARETE_ROOT_INPUT", str(vault))
+    monkeypatch.setenv("ARETE_BACKEND", "auto")
 
     result = runner.invoke(app, ["config", "show"])
 
     assert result.exit_code == 0
     output_data = json.loads(result.stdout)
-    assert output_data["root_input"] == str(Path("/tmp/vault"))
+    assert Path(output_data["root_input"]) == vault.resolve()
     assert output_data["backend"] == "auto"
 
 
 # --- Anki Subcommands ---
 
 
-def test_anki_stats_command():
-    from arete.domain.stats.models import CardStatsAggregate, FsrsMemoryState
-
-    with patch("arete.composition.factory.get_stats_repo") as mock_get_repo:
-        mock_instance = MagicMock()
-        stats = [
-            CardStatsAggregate(
-                card_id=123,
-                note_id=1,
-                deck_name="Default",
-                lapses=0,
-                ease=2500,
-                interval=1,
-                due=123456,
-                reps=5,
-                fsrs=FsrsMemoryState(stability=5.0, difficulty=0.5),
-                last_review=1000000,
-            )
-        ]
-        mock_instance.get_card_stats = AsyncMock(return_value=stats)
-        mock_instance.get_review_history = AsyncMock(return_value=[])
-        mock_instance.get_deck_params = AsyncMock(return_value={})
-        mock_instance.close = AsyncMock()
-        mock_get_repo.return_value = mock_instance
-
-        result = runner.invoke(
-            app,
-            [
-                "anki",
-                "stats",
-                "--nids",
-                "123",
-                "--backend",
-                "ankiconnect",
-                "--anki-connect-url",
-                "http://fake",
-            ],
+def _sample_stats() -> list[CardStatsAggregate]:
+    return [
+        CardStatsAggregate(
+            card_id=123,
+            note_id=1,
+            deck_name="Default",
+            lapses=0,
+            ease=2500,
+            interval=1,
+            due=123456,
+            reps=5,
+            fsrs=FsrsMemoryState(stability=5.0, difficulty=0.5),
+            last_review=1000000,
         )
-
-        assert result.exit_code == 0
-        assert '"difficulty": 0.5' in result.stdout
+    ]
 
 
-def test_anki_stats_table():
-    from arete.domain.stats.models import CardStatsAggregate, FsrsMemoryState
+def test_anki_stats_command(monkeypatch):
+    fake_repo = FakeStatsRepository(card_stats=_sample_stats())
 
-    with patch("arete.composition.factory.get_stats_repo") as mock_get_repo:
-        mock_instance = MagicMock()
-        stats = [
-            CardStatsAggregate(
-                card_id=123,
-                note_id=1,
-                deck_name="Default",
-                lapses=0,
-                ease=2500,
-                interval=1,
-                due=123456,
-                reps=5,
-                fsrs=FsrsMemoryState(stability=5.0, difficulty=0.5),
-                last_review=1000000,
-            )
-        ]
-        mock_instance.get_card_stats = AsyncMock(return_value=stats)
-        mock_instance.get_review_history = AsyncMock(return_value=[])
-        mock_instance.get_deck_params = AsyncMock(return_value={})
-        mock_instance.close = AsyncMock()
-        mock_get_repo.return_value = mock_instance
+    async def fake_get_repo(_config: AppConfig) -> FakeStatsRepository:
+        return fake_repo
 
-        result = runner.invoke(
-            app,
-            [
-                "anki",
-                "stats",
-                "--nids",
-                "123",
-                "--no-json",
-                "--backend",
-                "ankiconnect",
-                "--anki-connect-url",
-                "http://fake",
-            ],
-        )
-        assert result.exit_code == 0
-        assert "Card Stats" in result.stdout
-        assert "Default" in result.stdout
-        assert "50%" in result.stdout
+    monkeypatch.setattr("arete.composition.factory.get_stats_repo", fake_get_repo)
+
+    result = runner.invoke(
+        app,
+        [
+            "anki",
+            "stats",
+            "--nids",
+            "123",
+            "--backend",
+            "ankiconnect",
+            "--anki-connect-url",
+            "http://fake",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert '"difficulty": 0.5' in result.stdout
+    assert fake_repo.requested_nids == [[123]]
+    assert fake_repo.closed is True
 
 
+def test_anki_stats_table(monkeypatch):
+    fake_repo = FakeStatsRepository(card_stats=_sample_stats())
+
+    async def fake_get_repo(_config: AppConfig) -> FakeStatsRepository:
+        return fake_repo
+
+    monkeypatch.setattr("arete.composition.factory.get_stats_repo", fake_get_repo)
+
+    result = runner.invoke(
+        app,
+        [
+            "anki",
+            "stats",
+            "--nids",
+            "123",
+            "--no-json",
+            "--backend",
+            "ankiconnect",
+            "--anki-connect-url",
+            "http://fake",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "Card Stats" in result.stdout
+    assert "Default" in result.stdout
+    assert "50%" in result.stdout
+    assert fake_repo.closed is True
+
+
+@respx.mock
 def test_suspend_cards():
-    with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
-        mock_instance = mock_cls.return_value
-        mock_instance.suspend_cards = AsyncMock(return_value=True)
-        mock_instance.close = AsyncMock()
+    route = respx.post("http://fake").mock(
+        return_value=httpx.Response(200, json={"result": True, "error": None})
+    )
 
-        result = runner.invoke(
-            app,
-            [
-                "anki",
-                "suspend",
-                "--cids",
-                "123,456",
-                "--backend",
-                "ankiconnect",
-                "--anki-connect-url",
-                "http://fake",
-            ],
-        )
-        assert result.exit_code == 0
-        assert '{"ok": true}' in result.stdout
+    result = runner.invoke(
+        app,
+        [
+            "anki",
+            "suspend",
+            "--cids",
+            "123,456",
+            "--backend",
+            "ankiconnect",
+            "--anki-connect-url",
+            "http://fake",
+        ],
+    )
+    assert result.exit_code == 0
+    assert '{"ok": true}' in result.stdout
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["action"] == "suspend"
+    assert payload["params"] == {"cards": [123, 456]}
 
 
+@respx.mock
 def test_unsuspend_cards():
-    with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
-        mock_instance = mock_cls.return_value
-        mock_instance.unsuspend_cards = AsyncMock(return_value=True)
-        mock_instance.close = AsyncMock()
+    route = respx.post("http://fake").mock(
+        return_value=httpx.Response(200, json={"result": True, "error": None})
+    )
 
-        result = runner.invoke(
-            app,
-            [
-                "anki",
-                "unsuspend",
-                "--cids",
-                "123",
-                "--backend",
-                "ankiconnect",
-                "--anki-connect-url",
-                "http://fake",
-            ],
-        )
-        assert result.exit_code == 0
-        assert '{"ok": true}' in result.stdout
+    result = runner.invoke(
+        app,
+        [
+            "anki",
+            "unsuspend",
+            "--cids",
+            "123",
+            "--backend",
+            "ankiconnect",
+            "--anki-connect-url",
+            "http://fake",
+        ],
+    )
+    assert result.exit_code == 0
+    assert '{"ok": true}' in result.stdout
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["action"] == "unsuspend"
+    assert payload["params"] == {"cards": [123]}
 
 
+@respx.mock
 def test_model_styling():
-    with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
-        mock_instance = mock_cls.return_value
-        mock_instance.get_model_styling = AsyncMock(return_value="css")
-        mock_instance.close = AsyncMock()
+    route = respx.post("http://fake").mock(
+        return_value=httpx.Response(200, json={"result": {"css": "css"}, "error": None})
+    )
 
-        result = runner.invoke(
-            app,
-            [
-                "anki",
-                "model-css",
-                "Basic",
-                "--backend",
-                "ankiconnect",
-                "--anki-connect-url",
-                "http://fake",
-            ],
-        )
-        assert result.exit_code == 0
-        assert '{"css": "css"}' in result.stdout
+    result = runner.invoke(
+        app,
+        [
+            "anki",
+            "model-css",
+            "Basic",
+            "--backend",
+            "ankiconnect",
+            "--anki-connect-url",
+            "http://fake",
+        ],
+    )
+    assert result.exit_code == 0
+    assert '{"css": "css"}' in result.stdout
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["action"] == "modelStyling"
+    assert payload["params"] == {"modelName": "Basic"}
 
 
+@respx.mock
 def test_model_templates():
-    with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
-        mock_instance = mock_cls.return_value
-        mock_instance.get_model_templates = AsyncMock(return_value={"Front": "Q"})
-        mock_instance.close = AsyncMock()
+    route = respx.post("http://fake").mock(
+        return_value=httpx.Response(200, json={"result": {"Front": "Q"}, "error": None})
+    )
 
-        result = runner.invoke(
-            app,
-            [
-                "anki",
-                "model-templates",
-                "Basic",
-                "--backend",
-                "ankiconnect",
-                "--anki-connect-url",
-                "http://fake",
-            ],
-        )
-        assert result.exit_code == 0
-        assert '"Front": "Q"' in result.stdout
+    result = runner.invoke(
+        app,
+        [
+            "anki",
+            "model-templates",
+            "Basic",
+            "--backend",
+            "ankiconnect",
+            "--anki-connect-url",
+            "http://fake",
+        ],
+    )
+    assert result.exit_code == 0
+    assert '"Front": "Q"' in result.stdout
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["action"] == "modelTemplates"
+    assert payload["params"] == {"modelName": "Basic"}
 
 
+@respx.mock
 def test_anki_browse():
-    with patch("arete.composition.factory.AnkiConnectAdapter") as mock_cls:
-        mock_instance = mock_cls.return_value
-        mock_instance.gui_browse = AsyncMock(return_value=True)
-        mock_instance.close = AsyncMock()
+    route = respx.post("http://fake").mock(
+        return_value=httpx.Response(200, json={"result": [1], "error": None})
+    )
 
-        result = runner.invoke(
-            app,
-            [
-                "anki",
-                "browse",
-                "--query",
-                "deck:Default",
-                "--backend",
-                "ankiconnect",
-                "--anki-connect-url",
-                "http://fake",
-            ],
-        )
-        assert result.exit_code == 0
-        assert '{"ok": true}' in result.stdout
+    result = runner.invoke(
+        app,
+        [
+            "anki",
+            "browse",
+            "--query",
+            "deck:Default",
+            "--backend",
+            "ankiconnect",
+            "--anki-connect-url",
+            "http://fake",
+        ],
+    )
+    assert result.exit_code == 0
+    assert '{"ok": true}' in result.stdout
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["action"] == "guiBrowse"
+    assert payload["params"] == {"query": "deck:Default"}
 
 
 # --- Queue ---
 
 
-@patch("arete.interface._common.resolve_config")
-@patch("arete.composition.factory.get_anki_bridge")
-@patch("arete.application.queue.service.build_dynamic_queue")
-@patch("arete.application.queue.service.build_simple_queue")
-def test_queue_root_static_default(
-    mock_build_static,
-    mock_build_dynamic,
-    mock_get_bridge,
-    mock_resolve_config,
-    tmp_path,
-):
+def test_queue_root_static_default(monkeypatch, tmp_path):
     """Root 'queue' command defaults to static algorithm."""
-    from arete.application.queue.builder import QueueBuildResult
+    bridge = _FakeQueueBridge([101], ["arete_A"])
+    called: list[str] = []
 
-    mock_config = MagicMock()
-    mock_config.root_input = tmp_path
-    mock_resolve_config.return_value = mock_config
+    async def fake_get_bridge(_cfg: AppConfig) -> _FakeQueueBridge:
+        return bridge
 
-    mock_anki = AsyncMock()
-    mock_anki.get_due_cards = AsyncMock(return_value=[101])
-    mock_anki.map_nids_to_arete_ids = AsyncMock(return_value=["arete_A"])
-    mock_get_bridge.return_value = mock_anki
+    def fake_static(*_args, **_kwargs) -> QueueBuildResult:
+        called.append("static")
+        return QueueBuildResult(
+            prereq_queue=["arete_P"],
+            main_queue=["arete_A"],
+            missing_prereqs=[],
+            cycles=[],
+        )
 
-    mock_build_static.return_value = QueueBuildResult(
-        prereq_queue=["arete_P"],
-        main_queue=["arete_A"],
-        missing_prereqs=[],
-        cycles=[],
-    )
+    def fake_dynamic(*_args, **_kwargs) -> QueueBuildResult:
+        called.append("dynamic")
+        raise AssertionError("dynamic builder must not be called for default static algo")
 
-    result = runner.invoke(app, ["queue", "--dry-run"])
+    monkeypatch.setattr("arete.composition.factory.get_anki_bridge", fake_get_bridge)
+    monkeypatch.setattr("arete.application.queue.service.build_simple_queue", fake_static)
+    monkeypatch.setattr("arete.application.queue.service.build_dynamic_queue", fake_dynamic)
+
+    result = runner.invoke(app, ["queue", str(tmp_path), "--dry-run"])
 
     assert result.exit_code == 0
     assert "Algorithm: static" in result.stdout
-    mock_build_static.assert_called_once()
-    mock_build_dynamic.assert_not_called()
+    assert called == ["static"]
+    assert bridge.closed is True
 
 
-@patch("arete.interface._common.resolve_config")
-@patch("arete.composition.factory.get_anki_bridge")
-@patch("arete.application.queue.service.build_dynamic_queue")
-@patch("arete.application.queue.service.build_simple_queue")
-def test_queue_dynamic_algo(
-    mock_build_static,
-    mock_build_dynamic,
-    mock_get_bridge,
-    mock_resolve_config,
-    tmp_path,
-):
+def test_queue_dynamic_algo(monkeypatch, tmp_path):
     """Queue command can use dynamic algorithm via --algo dynamic."""
-    from arete.application.queue.builder import QueueBuildResult
+    bridge = _FakeQueueBridge([101], ["arete_A"])
+    called: list[str] = []
 
-    mock_config = MagicMock()
-    mock_config.root_input = tmp_path
-    mock_resolve_config.return_value = mock_config
+    async def fake_get_bridge(_cfg: AppConfig) -> _FakeQueueBridge:
+        return bridge
 
-    mock_anki = AsyncMock()
-    mock_anki.get_due_cards = AsyncMock(return_value=[101])
-    mock_anki.map_nids_to_arete_ids = AsyncMock(return_value=["arete_A"])
-    mock_get_bridge.return_value = mock_anki
+    def fake_static(*_args, **_kwargs) -> QueueBuildResult:
+        called.append("static")
+        raise AssertionError("static builder must not be called for --algo dynamic")
 
-    mock_build_dynamic.return_value = QueueBuildResult(
-        prereq_queue=["arete_P"],
-        main_queue=["arete_A"],
-        missing_prereqs=[],
-        cycles=[],
-        ordered_queue=["arete_P", "arete_A"],
-    )
+    def fake_dynamic(*_args, **_kwargs) -> QueueBuildResult:
+        called.append("dynamic")
+        return QueueBuildResult(
+            prereq_queue=["arete_P"],
+            main_queue=["arete_A"],
+            missing_prereqs=[],
+            cycles=[],
+            ordered_queue=["arete_P", "arete_A"],
+        )
 
-    result = runner.invoke(app, ["queue", "--algo", "dynamic", "--dry-run"])
+    monkeypatch.setattr("arete.composition.factory.get_anki_bridge", fake_get_bridge)
+    monkeypatch.setattr("arete.application.queue.service.build_simple_queue", fake_static)
+    monkeypatch.setattr("arete.application.queue.service.build_dynamic_queue", fake_dynamic)
+
+    result = runner.invoke(app, ["queue", str(tmp_path), "--algo", "dynamic", "--dry-run"])
 
     assert result.exit_code == 0
     assert "Algorithm: dynamic" in result.stdout
-    mock_build_dynamic.assert_called_once()
-    mock_build_static.assert_not_called()
+    assert called == ["dynamic"]
+    assert bridge.closed is True
 
 
-@patch("arete.composition.factory.get_anki_bridge")
-def test_queue_rejects_an_unknown_algo(mock_get_bridge):
+def test_queue_rejects_an_unknown_algo(monkeypatch):
     """`--algo` takes static or dynamic only; anything else is a usage error."""
-    result = runner.invoke(app, ["queue", "--algo", "simple", "--dry-run"])
 
+    async def unexpected_bridge(_cfg: AppConfig):
+        raise AssertionError("get_anki_bridge must not be called on invalid --algo")
+
+    monkeypatch.setattr("arete.composition.factory.get_anki_bridge", unexpected_bridge)
+    result = runner.invoke(app, ["queue", "--algo", "simple", "--dry-run"])
     assert result.exit_code == 2
-    mock_get_bridge.assert_not_called()
 
 
 # --- humanize_error ---
@@ -402,67 +430,41 @@ def test_humanize_error_scanner():
 # --- Graph ---
 
 
-@patch("arete.application.queue.graph_resolver.build_graph")
-@patch("arete.interface._common.resolve_config")
-def test_graph_check_clean(mock_resolve_config, mock_build_graph, tmp_path):
+def test_graph_check_clean(monkeypatch, tmp_path):
     """Clean graph exits 0."""
-    from arete.domain.graph import CardNode, DependencyGraph
-
-    mock_config = MagicMock()
-    mock_config.root_input = tmp_path
-    mock_resolve_config.return_value = mock_config
-
     graph = DependencyGraph()
     graph.add_node(CardNode("a", "A", "/a.md", 1))
     graph.add_node(CardNode("b", "B", "/b.md", 1))
     graph.add_requires("a", "b")
-    mock_build_graph.return_value = graph
+    monkeypatch.setattr("arete.application.queue.graph_resolver.build_graph", lambda _root: graph)
 
-    result = runner.invoke(app, ["graph", "check"])
+    result = runner.invoke(app, ["graph", "check", str(tmp_path)])
     assert result.exit_code == 0
     assert "Cycles: 0" in result.output
     assert "Unresolved: 0" in result.output
 
 
-@patch("arete.application.queue.graph_resolver.build_graph")
-@patch("arete.interface._common.resolve_config")
-def test_graph_check_with_cycles(mock_resolve_config, mock_build_graph, tmp_path):
+def test_graph_check_with_cycles(monkeypatch, tmp_path):
     """Graph with cycle exits 1 and reports cycles."""
-    from arete.domain.graph import CardNode, DependencyGraph
-
-    mock_config = MagicMock()
-    mock_config.root_input = tmp_path
-    mock_resolve_config.return_value = mock_config
-
     graph = DependencyGraph()
     graph.add_node(CardNode("a", "A", "/a.md", 1))
     graph.add_node(CardNode("b", "B", "/b.md", 1))
     graph.add_requires("a", "b")
     graph.add_requires("b", "a")
-    mock_build_graph.return_value = graph
+    monkeypatch.setattr("arete.application.queue.graph_resolver.build_graph", lambda _root: graph)
 
-    result = runner.invoke(app, ["graph", "check"])
+    result = runner.invoke(app, ["graph", "check", str(tmp_path)])
     assert result.exit_code == 1
     assert "Cycles:" in result.output
 
 
-@patch("arete.application.queue.graph_resolver.build_graph")
-@patch("arete.interface._common.resolve_config")
-def test_graph_check_json_redirects_chatter_to_stderr(
-    mock_resolve_config, mock_build_graph, tmp_path
-):
-    from arete.domain.graph import DependencyGraph
-
-    mock_config = MagicMock()
-    mock_config.root_input = tmp_path
-    mock_resolve_config.return_value = mock_config
-
+def test_graph_check_json_redirects_chatter_to_stderr(monkeypatch, tmp_path):
     def noisy_build(_root):
         print("library chatter")
         return DependencyGraph()
 
-    mock_build_graph.side_effect = noisy_build
-    result = runner.invoke(app, ["graph", "check", "--json"])
+    monkeypatch.setattr("arete.application.queue.graph_resolver.build_graph", noisy_build)
+    result = runner.invoke(app, ["graph", "check", str(tmp_path), "--json"])
     assert result.exit_code == 0
     assert json.loads(result.stdout)["ok"] is True
     assert "library chatter" in result.stderr

@@ -111,6 +111,26 @@ class AreteActions:
         self.scheduleRefresh()
         return did
 
+    def _deck_name(self, did, cache):
+        """Return cached deck name for `did`, or None if the deck no longer exists."""
+        if did not in cache:
+            deck = self.decks().get(did, default=False)
+            cache[did] = deck["name"] if deck else None
+        return cache[did]
+
+    def _home_deck_entry(self, cid, rows, names):
+        """Build the `getHomeDecks` dict for one card id, or None when absent."""
+        if type(cid) is not int or cid not in rows:
+            return None
+        did, odid, ord_ = rows[cid]
+        if odid:
+            return {
+                "homeDeck": self._deck_name(odid, names),
+                "filteredDeck": self._deck_name(did, names),
+                "ord": ord_,
+            }
+        return {"homeDeck": self._deck_name(did, names), "filteredDeck": None, "ord": ord_}
+
     @util.api()
     def getHomeDecks(self, cards):
         """Per card id, in order: the deck it belongs to and the filtered deck it sits in.
@@ -127,24 +147,7 @@ class AreteActions:
             ):
                 rows[cid] = (did, odid, ord_)
         names = {}
-
-        def name(did):
-            if did not in names:
-                deck = self.decks().get(did, default=False)
-                names[did] = deck["name"] if deck else None
-            return names[did]
-
-        result = []
-        for cid in cards:
-            if type(cid) is not int or cid not in rows:
-                result.append(None)
-                continue
-            did, odid, ord_ = rows[cid]
-            if odid:
-                result.append({"homeDeck": name(odid), "filteredDeck": name(did), "ord": ord_})
-            else:
-                result.append({"homeDeck": name(did), "filteredDeck": None, "ord": ord_})
-        return result
+        return [self._home_deck_entry(cid, rows, names) for cid in cards]
 
     @util.api()
     def setHomeDeck(self, cards=None, deck=None, notes=None):

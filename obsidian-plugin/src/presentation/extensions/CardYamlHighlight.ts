@@ -31,6 +31,43 @@ const clozeMark = (n: number) =>
 	});
 const mathMark = Decoration.mark({ class: 'arete-yaml-math' });
 
+function addValueSpanDecorations(
+	doc: EditorView['state']['doc'],
+	role: CardFieldRole,
+	from: number,
+	to: number,
+	decos: Range<Decoration>[],
+): void {
+	// Highlight each line slice inside a scalar value (skipping leading indentation).
+	const startLineNo = doc.lineAt(from).number;
+	const endLineNo = doc.lineAt(to).number;
+	for (let lineNo = startLineNo; lineNo <= endLineNo; lineNo++) {
+		const line = doc.line(lineNo);
+		let segFrom = Math.max(from, line.from);
+		const segTo = Math.min(to, line.to);
+		if (segFrom === line.from && segFrom < segTo) {
+			const leading = line.text.search(/\S/);
+			if (leading === -1) continue;
+			segFrom = Math.min(segTo, line.from + leading);
+		}
+		while (segFrom < segTo && doc.sliceString(segFrom, segFrom + 1) === ' ') {
+			segFrom++;
+		}
+		if (segTo <= segFrom) continue;
+
+		decos.push(valueMark(role).range(segFrom, segTo));
+		const value = doc.sliceString(segFrom, segTo);
+		for (const c of value.matchAll(CLOZE)) {
+			const cFrom = segFrom + (c.index ?? 0);
+			decos.push(clozeMark(Number(c[1])).range(cFrom, cFrom + c[0].length));
+		}
+		for (const x of value.matchAll(MATH)) {
+			const mFrom = segFrom + (x.index ?? 0);
+			decos.push(mathMark.range(mFrom, mFrom + x[0].length));
+		}
+	}
+}
+
 function build(view: EditorView): DecorationSet {
 	const doc = view.state.doc;
 	const { ranges, hasCards } = view.state.field(cardRangesField);
@@ -53,36 +90,8 @@ function build(view: EditorView): DecorationSet {
 
 			if (span.kind === 'key') {
 				decos.push(keyMark(span.role).range(from, to));
-				continue;
-			}
-
-			// Highlight each line slice inside a scalar value (skipping leading indentation).
-			const startLineNo = doc.lineAt(from).number;
-			const endLineNo = doc.lineAt(to).number;
-			for (let lineNo = startLineNo; lineNo <= endLineNo; lineNo++) {
-				const line = doc.line(lineNo);
-				let segFrom = Math.max(from, line.from);
-				const segTo = Math.min(to, line.to);
-				if (segFrom === line.from && segFrom < segTo) {
-					const leading = line.text.search(/\S/);
-					if (leading === -1) continue;
-					segFrom = Math.min(segTo, line.from + leading);
-				}
-				while (segFrom < segTo && doc.sliceString(segFrom, segFrom + 1) === ' ') {
-					segFrom++;
-				}
-				if (segTo <= segFrom) continue;
-
-				decos.push(valueMark(span.role).range(segFrom, segTo));
-				const value = doc.sliceString(segFrom, segTo);
-				for (const c of value.matchAll(CLOZE)) {
-					const cFrom = segFrom + (c.index ?? 0);
-					decos.push(clozeMark(Number(c[1])).range(cFrom, cFrom + c[0].length));
-				}
-				for (const x of value.matchAll(MATH)) {
-					const mFrom = segFrom + (x.index ?? 0);
-					decos.push(mathMark.range(mFrom, mFrom + x[0].length));
-				}
+			} else {
+				addValueSpanDecorations(doc, span.role, from, to, decos);
 			}
 		}
 	}

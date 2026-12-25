@@ -914,3 +914,228 @@ async def test_addon_outdated_propagates_out_of_sync_notes():
     nid2 = store2.add("Basic", "S::Deck", {"Front": "<p>Q</p>", "Back": "<p>Old</p>"}, [ID])
     with pytest.raises(AddonOutdated, match="missing setHomeDeck"):
         await run(store2, card(1, nid=nid2, Front="<p>Q</p>", Back="<p>New</p>"))
+
+
+# ---------------------------------------------------------------------------
+# Uncovered error, fallback, and dry-run edge paths (typed fakes only)
+# ---------------------------------------------------------------------------
+
+
+def _store_raising_on(method_name: str, exc: Exception) -> FakeNoteStore:
+    """Return a `FakeNoteStore` whose session raises `exc` when `method_name` is called."""
+    from contextlib import asynccontextmanager
+
+    class _BoomStore(FakeNoteStore):
+        def session(self):
+            parent = super().session()
+
+            @asynccontextmanager
+            async def _ctx():
+                async with parent as s:
+                    orig = getattr(s, method_name)
+
+                    async def boom(*_args, **_kwargs):
+                        raise exc
+
+                    setattr(s, method_name, boom)
+                    try:
+                        yield s
+                    finally:
+                        setattr(s, method_name, orig)
+
+            return _ctx()
+
+    return _BoomStore()
+
+
+@pytest.mark.asyncio
+async def test_prefetch_transient_error_logs_warning_and_sync_still_succeeds(caplog):
+    """A failing prefetch degrades cleanly: batches read their own notes afterward."""
+    store = FakeNoteStore()
+    nid = store.add("Basic", "S::Deck", {"Front": "<p>Q</p>", "Back": "<p>Old</p>"}, [ID])
+    fail_once = {"armed": True}
+    orig_deck_names = store.deck_names
+
+    async def flaky_deck_names():
+        if fail_once["armed"]:
+            fail_once["armed"] = False
+            raise RuntimeError("transient sqlite busy")
+        return await orig_deck_names()
+
+    store.deck_names = flaky_deck_names  # type: ignore[method-assign]
+    sync = NoteSync(store)
+    with caplog.at_level("WARNING"):
+        await sync.prefetch([nid], ["Basic"])
+    assert any("prefetch failed" in r.getMessage() for r in caplog.records)
+
+    [r] = await sync.sync_notes([card(1, nid=nid, Front="<p>Q</p>", Back="<p>New</p>")])
+    assert r.ok and store.held(nid).fields["Back"] == "<p>New</p>"
+
+
+@pytest.mark.asyncio
+async def test_prefetch_propagates_addon_outdated():
+    from arete.domain.models import AddonOutdated
+
+    store = _store_raising_on("note_types", AddonOutdated("update add-on"))
+    with pytest.raises(AddonOutdated, match="update add-on"):
+        await NoteSync(store).prefetch([], ["Basic"])
+
+
+@pytest.mark.asyncio
+async def test_rewrite_fields_dry_run_error_and_addon_outdated():
+    from arete.domain.models import AddonOutdated
+
+    # 1. Dry-run skips all writes and returns empty dict.
+    store = FakeNoteStore()
+    nid = store.add("Basic", "S::Deck", {"Front": "<p>Q</p>", "Back": "<p>A</p>"}, [ID])
+    dry_sync = NoteSync(store, dry_run=True)
+    await dry_sync.prefetch([nid], ["Basic"])
+    assert await dry_sync.rewrite_fields([(nid, "Basic", {"Back": "X"})]) == {}
+    assert store.held(nid).fields["Back"] == "<p>A</p>"
+
+    # 2. Session-level exception returns error mapped to each nid.
+    boom_store = _store_raising_on("apply_changes", RuntimeError("disk full"))
+    nid2 = boom_store.add("Basic", "S::Deck", {"Front": "<p>Q</p>", "Back": "<p>A</p>"}, [ID])
+    sync2 = NoteSync(boom_store)
+    await sync2.prefetch([nid2], ["Basic"])
+    errs = await sync2.rewrite_fields([(nid2, "Basic", {"Back": "X"})])
+    assert isinstance(errs[nid2], RuntimeError)
+    assert "disk full" in str(errs[nid2])
+
+    # 3. AddonOutdated propagates loudly out of rewrite_fields.
+    outdated_store = _store_raising_on("apply_changes", AddonOutdated("missing action"))
+    nid3 = outdated_store.add("Basic", "S::Deck", {"Front": "<p>Q</p>", "Back": "<p>A</p>"}, [ID])
+    sync3 = NoteSync(outdated_store)
+    await sync3.prefetch([nid3], ["Basic"])
+    with pytest.raises(AddonOutdated, match="missing action"):
+        await sync3.rewrite_fields([(nid3, "Basic", {"Back": "X"})])
+
+
+@pytest.mark.asyncio
+async def test_sync_notes_session_exit_failure_fails_every_entry():
+    """If the store session raises on teardown/commit, every item reports collection unavailable."""
+    from contextlib import asynccontextmanager
+
+    class _FailingExitStore(FakeNoteStore):
+        def session(self):
+            parent = super().session()
+
+            @asynccontextmanager
+            async def _ctx():
+                async with parent as s:
+                    yield s
+                raise RuntimeError("collection commit failed")
+
+            return _ctx()
+
+    [r1, r2] = await run(_FailingExitStore(), card(1), card(2, arete_id=ID2, Front="<p>Q2</p>"))
+    assert not r1.ok and "Anki collection unavailable" in (r1.error or "")
+    assert not r2.ok and "Anki collection unavailable" in (r2.error or "")
+
+
+@pytest.mark.asyncio
+async def test_deck_creation_failure_blocks_only_affected_creates_and_moves():
+    """Failed create_decks fails cards targeting the broken deck, sparing healthy decks."""
+    store = FakeNoteStore()
+    existing_nid = store.add("Basic", "Default", {"Front": "<p>Move</p>", "Back": "<p>A</p>"}, [ID])
+    store.fail = lambda op, key: (
+        RuntimeError("bad deck") if op == "create_decks" and key == "Bad::Deck" else None
+    )
+
+    [r_bad_create, r_ok_create, r_bad_move] = await run(
+        store,
+        card(1, arete_id=ID2, deck="Bad::Deck", Front="<p>NewBad</p>"),
+        card(2, arete_id=FOREIGN, deck="Good::Deck", Front="<p>NewGood</p>"),
+        card(3, arete_id=ID, nid=existing_nid, deck="Bad::Deck", Front="<p>Move</p>"),
+    )
+
+    assert not r_bad_create.ok and "could not be created" in (r_bad_create.error or "")
+    assert r_ok_create.ok and r_ok_create.new_nid is not None
+    assert not r_bad_move.ok and "could not be created" in (r_bad_move.error or "")
+    assert store.held(existing_nid).cards[0].home_deck == "Default"
+
+
+@pytest.mark.asyncio
+async def test_adopt_lost_handles_find_outage_and_propagates_addon_outdated():
+    """A lost create reply with a subsequent find outage fails safely without retrying."""
+    from arete.domain.models import AddonOutdated
+
+    store = FakeNoteStore()
+    store.lose = lambda _new: True
+    store.fail = lambda op, _key: (
+        RuntimeError("find timeout")
+        if op == "find_by_arete_ids" and store.calls["create_notes"] > 0
+        else None
+    )
+
+    [r] = await run(store, card(1, Front="<p>Lost</p>"))
+    assert not r.ok
+    assert "No note with id" in (r.error or "")
+    assert store.calls["create_notes"] == 1
+
+    # AddonOutdated during _adopt_lost aborts the run.
+    outdated_store = FakeNoteStore()
+    outdated_store.lose = lambda _new: True
+    first_find = {"called": False}
+    orig_find = outdated_store.find_by_arete_ids
+
+    async def find_then_outdated(ids):
+        if not first_find["called"]:
+            first_find["called"] = True
+            return await orig_find(ids)
+        raise AddonOutdated("outdated find")
+
+    outdated_store.find_by_arete_ids = find_then_outdated  # type: ignore[method-assign]
+    with pytest.raises(AddonOutdated, match="outdated find"):
+        await run(outdated_store, card(1, Front="<p>Lost2</p>"))
+
+
+@pytest.mark.asyncio
+async def test_read_created_failure_logs_warning_and_keeps_created_nid(caplog):
+    """If post-create CID fetch fails transiently, the note is still reported created."""
+    store = FakeNoteStore()
+    orig_read = store.read_notes
+
+    async def failing_post_create_read(nids):
+        if store.calls["create_notes"] > 0:
+            raise RuntimeError("transient read failure")
+        return await orig_read(nids)
+
+    store.read_notes = failing_post_create_read  # type: ignore[method-assign]
+    with caplog.at_level("WARNING"):
+        [r] = await run(store, card(1, Front="<p>Created</p>"))
+
+    assert r.ok and r.new_nid is not None and r.new_cid is None
+    assert any("Failed to fetch CIDs" in rec.getMessage() for rec in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_add_field_failure_and_dry_run_plan_logging(caplog):
+    """Failed `_obsidian_source` add_field warns without failing the card; dry-run logs intent."""
+    store = FakeNoteStore()
+    store.fail = lambda op, _key: RuntimeError("model locked") if op == "add_field" else None
+    with caplog.at_level("WARNING"):
+        [r] = await run(
+            store, card(1, Front="<p>Q</p>", Back="<p>A</p>", _obsidian_source="c.md:1")
+        )
+    assert r.ok
+    assert any("Could not add _obsidian_source" in rec.getMessage() for rec in caplog.records)
+
+    dry_store = FakeNoteStore()
+    dry_store.read_only = True
+    with caplog.at_level("INFO"):
+        [dry_r] = await NoteSync(dry_store, dry_run=True).sync_notes(
+            [
+                card(
+                    1,
+                    deck="Fresh::Deck",
+                    Front="<p>Q</p>",
+                    Back="<p>A</p>",
+                    _obsidian_source="c.md:1",
+                )
+            ]
+        )
+    assert dry_r.ok and dry_r.changed is True
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("would add field _obsidian_source" in m for m in messages)
+    assert any("would create deck 'Fresh::Deck'" in m for m in messages)

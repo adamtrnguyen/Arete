@@ -65,6 +65,59 @@ class DirectStatsRepository(StatsRepository):
         """Initialize DirectStatsRepository."""
         self.anki_base = anki_base
 
+    @staticmethod
+    def _resolve_deck_name(col: Any, home_did: int, deck_names: dict[int, str]) -> str:
+        """Look up and cache a deck name by ID, defaulting to `'Unknown'`."""
+        if home_did not in deck_names:
+            deck = col.decks.get(cast(Any, home_did))
+            deck_names[home_did] = deck["name"] if deck else "Unknown"
+        return deck_names[home_did]
+
+    @staticmethod
+    def _resolve_front(col: Any, card: Any, fronts: dict[int, str | None]) -> str | None:
+        """Look up and cache the first field of `card.nid`."""
+        if card.nid not in fronts:
+            fronts[card.nid] = None
+            try:
+                note = col.get_note(card.nid)
+                fronts[card.nid] = note.fields[0] if note.fields else None
+            except Exception as e:
+                logger.debug(f"[stats] no note for cid={card.id}: {e}")
+        return fronts[card.nid]
+
+    def _build_card_aggregate(
+        self,
+        col: Any,
+        cid: int,
+        revlog: dict[int, tuple[dict[int, int], int | None, int]],
+        deck_names: dict[int, str],
+        fronts: dict[int, str | None],
+    ) -> CardStatsAggregate:
+        """Assemble one `CardStatsAggregate` for `cid` using cached deck/front lookups."""
+        card = col.get_card(cast(Any, cid))
+        home_did = _optional_positive_int(getattr(card, "odid", None)) or card.did
+        deck_name = self._resolve_deck_name(col, home_did, deck_names)
+        front = self._resolve_front(col, card, fronts)
+        answer_dist, last_review, avg_time = revlog.get(cid, ({}, None, 0))
+        if last_review is None:
+            last_review = _optional_positive_int(getattr(card, "last_review_time", None))
+        return CardStatsAggregate(
+            card_id=card.id,
+            note_id=card.nid,
+            deck_name=deck_name,
+            lapses=card.lapses,
+            ease=card.factor,
+            interval=card.ivl,
+            due=card.due,
+            reps=card.reps,
+            fsrs=fsrs_state_of(card),
+            last_review=last_review,
+            average_time_ms=avg_time,
+            reviews=[],  # Populated on demand via get_review_history
+            front=front,
+            answer_distribution=dict(answer_dist),
+        )
+
     async def get_card_stats(self, nids: list[int]) -> list[CardStatsAggregate]:
         """Fetch comprehensive stats for cards belonging to the given note IDs.
 
@@ -89,52 +142,38 @@ class DirectStatsRepository(StatsRepository):
             unique_nids = list(dict.fromkeys(n for n in map(_as_int, nids) if n is not None))
             for nid in unique_nids:
                 for cid in cids_of.get(nid, []):
-                    card = col.get_card(cast(Any, cid))
-                    home_did = _optional_positive_int(getattr(card, "odid", None)) or card.did
-                    if home_did not in deck_names:
-                        deck = col.decks.get(cast(Any, home_did))
-                        deck_names[home_did] = deck["name"] if deck else "Unknown"
-                    deck_name = deck_names[home_did]
-
-                    # Extract FSRS memory state
-                    fsrs_state = fsrs_state_of(card)
-
-                    # Get front content
-                    if card.nid not in fronts:
-                        fronts[card.nid] = None
-                        try:
-                            note = col.get_note(card.nid)
-                            fronts[card.nid] = note.fields[0] if note.fields else None
-                        except Exception as e:
-                            logger.debug(f"[stats] no note for cid={card.id}: {e}")
-                    front = fronts[card.nid]
-
-                    answer_dist, last_review, avg_time = revlog.get(cid, ({}, None, 0))
-                    if last_review is None:
-                        last_review = _optional_positive_int(
-                            getattr(card, "last_review_time", None)
-                        )
-
                     stats_list.append(
-                        CardStatsAggregate(
-                            card_id=card.id,
-                            note_id=card.nid,
-                            deck_name=deck_name,
-                            lapses=card.lapses,
-                            ease=card.factor,
-                            interval=card.ivl,
-                            due=card.due,
-                            reps=card.reps,
-                            fsrs=fsrs_state,
-                            last_review=last_review,
-                            average_time_ms=avg_time,
-                            reviews=[],  # Populated on demand via get_review_history
-                            front=front,
-                            answer_distribution=dict(answer_dist),
-                        )
+                        self._build_card_aggregate(col, cid, revlog, deck_names, fronts)
                     )
 
         return stats_list
+
+    @staticmethod
+    def _parse_revlog_row(row: Any, *, has_data: bool) -> tuple[int, ReviewEntry]:
+        """Decode one SQL revlog row into `(revlog_id, ReviewEntry)`."""
+        s_at_review = d_at_review = r_at_review = None
+        if has_data and len(row) > 6 and row[6]:
+            try:
+                data = json.loads(row[6])
+                s_at_review = data.get("s")
+                d_at_review = data.get("d")
+                r_at_review = data.get("r")
+            except Exception as e:
+                logger.debug(f"[stats] unreadable revlog data: {e}")
+        return (
+            row[0],
+            ReviewEntry(
+                card_id=row[1],
+                review_time=row[0] // 1000,
+                rating=row[2],
+                interval=revlog_interval_days(row[3]),
+                last_interval=revlog_interval_days(row[4]),
+                stability=s_at_review,
+                difficulty=d_at_review,
+                retrievability=r_at_review,
+                time_ms=int(row[5] or 0),
+            ),
+        )
 
     async def get_review_history(self, cids: list[int]) -> list[ReviewEntry]:
         """Fetch review history from the revlog table.
@@ -144,21 +183,14 @@ class DirectStatsRepository(StatsRepository):
         if not cids:
             return []
 
-        entries: list[ReviewEntry] = []
-
         with AnkiRepository(self.anki_base) as repo:
             col = repo.require_col()
             if col.db is None:
                 raise OSError("Anki collection did not open")
 
-            # Query revlog for all cids
-            # revlog columns: id, cid, usn, ease, ivl, lastIvl, factor, time, type...
             columns = [c[1] for c in col.db.execute("PRAGMA table_info(revlog)")]
             has_data = "data" in columns
-
-            col_subset = "id, cid, ease, ivl, lastIvl, time"
-            if has_data:
-                col_subset += ", data"
+            col_subset = "id, cid, ease, ivl, lastIvl, time" + (", data" if has_data else "")
 
             unique_cids = list(dict.fromkeys(cids))
             ordered_entries: list[tuple[int, ReviewEntry]] = []
@@ -169,47 +201,12 @@ class DirectStatsRepository(StatsRepository):
                 query = (
                     f"SELECT {col_subset} FROM revlog WHERE cid IN ({placeholders}) ORDER BY id ASC"
                 )
-
                 for row in col.db.execute(query, *chunk):
-                    # Indices:
-                    # 0: id, 1: cid, 2: ease, 3: ivl, 4: lastIvl, 5: time,
-                    # 6: data (if the column exists)
-                    data_idx = 6
-                    s_at_review = None
-                    d_at_review = None
-                    r_at_review = None
-
-                    if has_data and len(row) > data_idx and row[data_idx]:
-                        try:
-                            data = json.loads(row[data_idx])
-                            s_at_review = data.get("s")
-                            d_at_review = data.get("d")
-                            r_at_review = data.get("r")
-                        except Exception as e:
-                            logger.debug(f"[stats] unreadable revlog data: {e}")
-
-                    ordered_entries.append(
-                        (
-                            row[0],
-                            ReviewEntry(
-                                card_id=row[1],
-                                review_time=row[0] // 1000,
-                                rating=row[2],
-                                interval=revlog_interval_days(row[3]),
-                                last_interval=revlog_interval_days(row[4]),
-                                stability=s_at_review,
-                                difficulty=d_at_review,
-                                retrievability=r_at_review,
-                                time_ms=int(row[5] or 0),
-                            ),
-                        )
-                    )
+                    ordered_entries.append(self._parse_revlog_row(row, has_data=has_data))
 
             if len(unique_cids) > CHUNK_SIZE:
                 ordered_entries.sort(key=lambda item: item[0])
-            entries.extend(entry for _, entry in ordered_entries)
-
-        return entries
+            return [entry for _, entry in ordered_entries]
 
     async def close(self) -> None:
         """Close repository resources (no persistent connection for direct SQLite access)."""
@@ -262,6 +259,28 @@ class DirectStatsRepository(StatsRepository):
         return cids_of
 
     @staticmethod
+    def _merge_revlog_chunk(
+        rows: list[Any], out: dict[int, tuple[dict[int, int], int | None, int]]
+    ) -> None:
+        """Aggregate grouped SQL revlog rows into `out`."""
+        totals: dict[int, list[int]] = {}  # cid -> [reviews, time, newest id]
+        dists: dict[int, dict[int, int]] = {}
+        for cid, ease, count, newest, time_sum in rows:
+            dists.setdefault(cid, {})[ease] = count
+            total = totals.setdefault(cid, [0, 0, 0])
+            total[0] += count
+            total[1] += time_sum or 0
+            total[2] = max(total[2], newest or 0)
+        for cid, (count, time_sum, newest) in totals.items():
+            # The mean review time, truncated by int().
+            mean = time_sum / count if count else 0
+            out[cid] = (
+                dists[cid],
+                newest // 1000 if newest else None,
+                int(mean) if mean else 0,
+            )
+
+    @staticmethod
     def _revlog_aggregates(
         repo: AnkiRepository, cids: list[int]
     ) -> dict[int, tuple[dict[int, int], int | None, int]]:
@@ -280,21 +299,5 @@ class DirectStatsRepository(StatsRepository):
                 "SELECT cid, ease, COUNT(*), MAX(id), SUM(time) FROM revlog "
                 f"WHERE cid IN ({','.join('?' * len(chunk))}) GROUP BY cid, ease"
             )
-            rows = repo.col.db.all(query, *chunk)
-            totals: dict[int, list[int]] = {}  # cid -> [reviews, time, newest id]
-            dists: dict[int, dict[int, int]] = {}
-            for cid, ease, count, newest, time_sum in rows:
-                dists.setdefault(cid, {})[ease] = count
-                total = totals.setdefault(cid, [0, 0, 0])
-                total[0] += count
-                total[1] += time_sum or 0
-                total[2] = max(total[2], newest or 0)
-            for cid, (count, time_sum, newest) in totals.items():
-                # The mean review time, truncated by int().
-                mean = time_sum / count if count else 0
-                out[cid] = (
-                    dists[cid],
-                    newest // 1000 if newest else None,
-                    int(mean) if mean else 0,
-                )
+            DirectStatsRepository._merge_revlog_chunk(repo.col.db.all(query, *chunk), out)
         return out

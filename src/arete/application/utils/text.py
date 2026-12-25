@@ -373,6 +373,13 @@ _FastUniqueKeyLoader: type | None = (
 _PURE_PYTHON_ONLY = re.compile(r"[\ufeff\t]|[|>][-+0-9]*#|(?:^|[\s\[{,:])!", re.MULTILINE)
 
 
+def _yaml_child_nodes(node: Any) -> list[Any]:
+    """Return immediate child nodes of a PyYAML mapping or sequence node."""
+    if isinstance(node, yaml.MappingNode):
+        return [child for pair in node.value for child in pair]
+    return list(node.value)
+
+
 def _flow_scalar_has_question_mark(root: Any) -> bool:
     """Whether a scalar inside a flow collection contains `?` (libyaml reads it, PyYAML not)."""
     stack = [(root, False)]
@@ -386,11 +393,8 @@ def _flow_scalar_has_question_mark(root: Any) -> bool:
             if in_flow and "?" in node.value:
                 return True
             continue
-        in_flow = in_flow or bool(node.flow_style)
-        if isinstance(node, yaml.MappingNode):
-            stack.extend((n, in_flow) for pair in node.value for n in pair)
-        else:
-            stack.extend((n, in_flow) for n in node.value)
+        child_in_flow = in_flow or bool(node.flow_style)
+        stack.extend((child, child_in_flow) for child in _yaml_child_nodes(node))
     return False
 
 
@@ -703,6 +707,47 @@ def _fence_line_step(
     return False, start, None
 
 
+def _flush_plain(plain: list[str], segments: list[tuple[bool, str]]) -> None:
+    """Append accumulated plain chunks to `segments` and clear `plain`."""
+    if plain:
+        segments.append((False, "".join(plain)))
+        plain.clear()
+
+
+def _consume_inline_code(
+    text: str, start: int, plain: list[str], segments: list[tuple[bool, str]]
+) -> int:
+    """Consume a backtick run starting at `start` into `segments` or `plain`; return next index."""
+    end = _backtick_run_end(text, start)
+    close_end = _find_closing_backticks(text, end, end - start)
+    if close_end != -1:
+        _flush_plain(plain, segments)
+        segments.append((True, text[start:close_end]))
+        return close_end
+    plain.append(text[start:end])
+    return end
+
+
+def _consume_fence_line(
+    text: str,
+    start: int,
+    n: int,
+    fence: tuple[str, int] | None,
+    plain: list[str],
+    segments: list[tuple[bool, str]],
+) -> tuple[bool, int, tuple[str, int] | None]:
+    """Handle a line start at `start` if it opens, continues, or closes a fenced code block."""
+    if start != 0 and text[start - 1] != "\n":
+        return False, start, fence
+    is_fence, next_i, next_fence = _fence_line_step(text, start, n, fence)
+    if not is_fence:
+        return False, start, fence
+    if fence is None:
+        _flush_plain(plain, segments)
+    segments.append((True, text[start:next_i]))
+    return True, next_i, next_fence
+
+
 def split_markdown_code_segments(text: str) -> list[tuple[bool, str]]:
     """Split markdown text into `(is_code, segment)` runs preserving fences and inline code."""
     if "`" not in text and "~" not in text:
@@ -712,37 +757,19 @@ def split_markdown_code_segments(text: str) -> list[tuple[bool, str]]:
     i, n = 0, len(text)
     fence: tuple[str, int] | None = None
 
-    def flush_plain() -> None:
-        if plain:
-            segments.append((False, "".join(plain)))
-            plain.clear()
-
     while i < n:
-        if i == 0 or text[i - 1] == "\n":
-            is_fence, next_i, next_fence = _fence_line_step(text, i, n, fence)
-            if is_fence:
-                if fence is None:
-                    flush_plain()
-                segments.append((True, text[i:next_i]))
-                fence = next_fence
-                i = next_i
-                continue
+        handled, next_i, fence = _consume_fence_line(text, i, n, fence, plain, segments)
+        if handled:
+            i = next_i
+            continue
 
         if text[i] == "`":
-            end = _backtick_run_end(text, i)
-            close_end = _find_closing_backticks(text, end, end - i)
-            if close_end != -1:
-                flush_plain()
-                segments.append((True, text[i:close_end]))
-                i = close_end
-                continue
-            plain.append(text[i:end])
-            i = end
+            i = _consume_inline_code(text, i, plain, segments)
             continue
 
         stop = _next_plain_stop(text, i, n)
         plain.append(text[i:stop])
         i = stop
 
-    flush_plain()
+    _flush_plain(plain, segments)
     return segments

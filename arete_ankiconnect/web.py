@@ -352,58 +352,64 @@ class WebServer:
         self.sock.bind((util.setting("webBindAddress"), util.setting("webBindPort")))
         self.sock.listen(util.setting("webBacklog"))
 
+    def _optionsResponse(self, req, allowed, corsOrigin):
+        """Build the CORS preflight response for an `OPTIONS` request."""
+        body = b""
+        headers = self.buildHeaders(corsOrigin, body)
+        if allowed and req.headers.get(b"access-control-request-private-network") == b"true":
+            # Include this header so that if a public origin is included in the whitelist,
+            # then browsers won't fail requests due to the private network access check.
+            headers.append(["Access-Control-Allow-Private-Network", "true"])
+        return self.buildResponse(headers, body)
+
+    def _invalidRequestResponse(self, req, error, corsOrigin):
+        """Build the response for an empty or malformed body from an allowed origin."""
+        if len(req.body) == 0:
+            body = f"AnkiConnect v.{util.setting('apiVersion')}".encode()
+        else:
+            reply = format_exception_reply(util.setting("apiVersion"), error)
+            body = json.dumps(reply).encode("utf-8")
+        return self.buildResponse(self.buildHeaders(corsOrigin, body), body)
+
+    @staticmethod
+    def _forbiddenHeaders(corsOrigin):
+        return [
+            ["HTTP/1.1 403 Forbidden", None],
+            ["Access-Control-Allow-Origin", corsOrigin],
+            ["Access-Control-Allow-Headers", "*"],
+            # The server closes every connection after one reply (WebClient.advance);
+            # this tells the client, so it never reuses one the server has dropped.
+            ["Connection", "close"],
+        ]
+
     def handlerWrapper(self, req):
         allowed, corsOrigin = self.allowOrigin(req)
         corsOrigin = _sanitize_header_value(corsOrigin)
 
         if req.method == b"OPTIONS":
-            body = b""
-            headers = self.buildHeaders(corsOrigin, body)
-
-            if allowed and req.headers.get(b"access-control-request-private-network") == b"true":
-                # include this header so that if a public origin is included in the whitelist,
-                # then browsers won't fail requests due to the private network access check
-                headers.append(["Access-Control-Allow-Private-Network", "true"])
-
-            return self.buildResponse(headers, body)
+            return self._optionsResponse(req, allowed, corsOrigin)
 
         try:
             params = json.loads(req.body.decode("utf-8"))
             _validate_request(params)
         except ValueError as e:
             if allowed:
-                if len(req.body) == 0:
-                    body = f"AnkiConnect v.{util.setting('apiVersion')}".encode()
-                else:
-                    reply = format_exception_reply(util.setting("apiVersion"), e)
-                    body = json.dumps(reply).encode("utf-8")
-                headers = self.buildHeaders(corsOrigin, body)
-                return self.buildResponse(headers, body)
-            else:
-                params = {}  # trigger the 403 response below
+                return self._invalidRequestResponse(req, e, corsOrigin)
+            params = {}  # trigger the 403 response below
 
-        if allowed or params.get("action", "") == "requestPermission":
-            if params.get("action", "") == "requestPermission":
-                origin_str = self._decodeOrigin(req) or ""
-                params["params"] = params.get("params", {})
-                params["params"]["allowed"] = allowed
-                params["params"]["origin"] = origin_str
-                if not allowed:
-                    corsOrigin = _sanitize_header_value(origin_str)
+        if not (allowed or params.get("action", "") == "requestPermission"):
+            return self.buildResponse(self._forbiddenHeaders(corsOrigin), b"")
 
-            body = json.dumps(self.handler(params)).encode("utf-8")
-            headers = self.buildHeaders(corsOrigin, body)
-        else:
-            headers = [
-                ["HTTP/1.1 403 Forbidden", None],
-                ["Access-Control-Allow-Origin", corsOrigin],
-                ["Access-Control-Allow-Headers", "*"],
-                # The server closes every connection after one reply (WebClient.advance);
-                # this tells the client, so it never reuses one the server has dropped.
-                ["Connection", "close"],
-            ]
-            body = b""
+        if params.get("action", "") == "requestPermission":
+            origin_str = self._decodeOrigin(req) or ""
+            params["params"] = params.get("params", {})
+            params["params"]["allowed"] = allowed
+            params["params"]["origin"] = origin_str
+            if not allowed:
+                corsOrigin = _sanitize_header_value(origin_str)
 
+        body = json.dumps(self.handler(params)).encode("utf-8")
+        headers = self.buildHeaders(corsOrigin, body)
         return self.buildResponse(headers, body)
 
     @staticmethod

@@ -31,6 +31,25 @@ def _detect_media_dir(base: Path) -> Path:
     return base / "User 1/collection.media"
 
 
+_WINDOWS_SYSTEM_USERS = frozenset({"Public", "Default", "Default User", "All Users"})
+
+
+def _detect_wsl_anki_base() -> Path | None:
+    """Return the Windows Anki2 base directory when running under WSL, else None."""
+    if "microsoft" not in platform.uname().release.lower():
+        return None
+    users_dir = Path("/mnt/c/Users")
+    if not users_dir.exists():
+        return None
+    candidates = sorted(
+        (p for p in users_dir.iterdir() if p.is_dir() and p.name not in _WINDOWS_SYSTEM_USERS),
+        key=lambda p: p.name,
+    )
+    if not candidates:
+        return None
+    return candidates[0] / "AppData/Roaming/Anki2"
+
+
 def detect_anki_paths() -> tuple[Path | None, Path]:
     """Return (anki_base_dir, anki_media_dir)."""
     system = platform.system()
@@ -46,25 +65,7 @@ def detect_anki_paths() -> tuple[Path | None, Path]:
         return (base, _detect_media_dir(base))
 
     if system == "Linux":
-        # Detect WSL
-        if "microsoft" in platform.uname().release.lower():
-            users_dir = Path("/mnt/c/Users")
-            if users_dir.exists():
-                candidates = sorted(
-                    (
-                        p
-                        for p in users_dir.iterdir()
-                        if p.is_dir()
-                        and p.name not in {"Public", "Default", "Default User", "All Users"}
-                    ),
-                    key=lambda p: p.name,
-                )
-                if candidates:
-                    win_home = candidates[0]
-                    base = win_home / "AppData/Roaming/Anki2"
-                    return (base, _detect_media_dir(base))
-
-        base = Path.home() / ".local/share/Anki2"
+        base = _detect_wsl_anki_base() or (Path.home() / ".local/share/Anki2")
         return (base, _detect_media_dir(base))
 
     return (None, Path("."))

@@ -229,6 +229,39 @@ def _compute_due_reach(
     return due_reach
 
 
+def _frontier_score(card_id: str, due_reach: dict[str, set[str]], due_set: set[str]) -> float:
+    """Priority score for a ready card: unlocked due descendants plus prereq/due tie-breakers."""
+    unlock_score = float(len(due_reach[card_id]))
+    prereq_bonus = 0.5 if (card_id not in due_set and unlock_score > 0) else 0.0
+    due_bonus = 0.25 if card_id in due_set else 0.0
+    return (2.0 * unlock_score) + prereq_bonus + due_bonus
+
+
+def _pop_priority_order(
+    valid: list[str],
+    in_degree: dict[str, int],
+    dependents: dict[str, list[str]],
+    due_reach: dict[str, set[str]],
+    due_set: set[str],
+) -> list[str]:
+    """Drain ready nodes highest-score first (ties by id) using a fixed-score heap."""
+    remaining = dict(in_degree)
+    ready = [
+        (-_frontier_score(cid, due_reach, due_set), cid) for cid in valid if remaining[cid] == 0
+    ]
+    heapq.heapify(ready)
+    ordered: list[str] = []
+
+    while ready:
+        _, node = heapq.heappop(ready)
+        ordered.append(node)
+        for dep in dependents[node]:
+            remaining[dep] -= 1
+            if remaining[dep] == 0:
+                heapq.heappush(ready, (-_frontier_score(dep, due_reach, due_set), dep))
+    return ordered
+
+
 def _dynamic_frontier_order(
     graph: DependencyGraph,
     candidate_ids: list[str],
@@ -249,27 +282,6 @@ def _dynamic_frontier_order(
         return topological_sort(graph, valid)
 
     due_reach = _compute_due_reach(valid, topo_order, dependents, due_set)
-
-    def score(card_id: str) -> float:
-        unlock_score = float(len(due_reach[card_id]))
-        prereq_bonus = 0.5 if (card_id not in due_set and unlock_score > 0) else 0.0
-        due_bonus = 0.25 if card_id in due_set else 0.0
-        return (2.0 * unlock_score) + prereq_bonus + due_bonus
-
     # A card's score is fixed for the whole walk, so a heap keyed (-score, id) pops the
     # same card a full re-sort of the ready list would put first, ties by id included.
-    remaining = dict(in_degree)
-    ready = [(-score(cid), cid) for cid in valid if remaining[cid] == 0]
-    heapq.heapify(ready)
-    ordered: list[str] = []
-
-    while ready:
-        _, node = heapq.heappop(ready)
-        ordered.append(node)
-
-        for dep in dependents[node]:
-            remaining[dep] -= 1
-            if remaining[dep] == 0:
-                heapq.heappush(ready, (-score(dep), dep))
-
-    return ordered
+    return _pop_priority_order(valid, in_degree, dependents, due_reach, due_set)

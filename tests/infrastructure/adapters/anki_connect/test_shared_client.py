@@ -1,9 +1,10 @@
 """One adapter serves concurrent requests over one HTTP client.
 
 The HTTP server shares one adapter across its requests, so a request that times out must
-not break the connections of the requests still in flight beside it. These tests run the
-real httpx client against a local server that answers as the add-on does: one reply per
-connection, then it closes.
+not break the connections of the requests still in flight beside it. These tests drive the
+real ``httpx.AsyncClient`` over an in-memory ``httpx.AsyncBaseTransport`` so they stay
+completely offline (zero TCP sockets) while exercising real concurrent request
+cancellation and lifecycle teardown.
 """
 
 import asyncio
@@ -21,67 +22,56 @@ from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter
 READERS = 4
 
 
-class _Server:
-    """Holds every ``deckNames`` reply until released; never answers ``addNote``."""
+class _CoordinatedTransport(httpx.AsyncBaseTransport):
+    """Holds every ``deckNames`` reply until released; blocks ``addNote`` until cancelled."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Nothing has arrived yet."""
         self.arrived: list[str] = []
         self.readers_in = asyncio.Event()
         self.add_in = asyncio.Event()
-        self.add_dropped = asyncio.Event()  # the client closed the addNote connection
+        self.add_dropped = asyncio.Event()  # the client cancelled the addNote request
         self.release = asyncio.Event()
+        self.closed = False
 
-    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
-        head = await reader.readuntil(b"\r\n\r\n")
-        length = next(
-            int(line.split(b":")[1])
-            for line in head.split(b"\r\n")
-            if line.lower().startswith(b"content-length:")
-        )
-        action = json.loads(await reader.readexactly(length))["action"]
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        action = json.loads(request.content)["action"]
         self.arrived.append(action)
         if action == "addNote":
             self.add_in.set()
-            await reader.read()  # returns when the client closes the connection
-            self.add_dropped.set()
-            writer.close()
-            return
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                self.add_dropped.set()
+                raise
         if self.arrived.count("deckNames") == READERS:
             self.readers_in.set()
         await self.release.wait()
-        body = json.dumps({"result": ["Default"], "error": None}).encode()
-        writer.write(
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-            + f"Content-Length: {len(body)}\r\n\r\n".encode()
-            + body
-        )
-        await writer.drain()
-        writer.close()
+        return httpx.Response(200, json={"result": ["Default"], "error": None})
+
+    async def aclose(self) -> None:
+        self.closed = True
 
 
 @pytest_asyncio.fixture
 async def served(monkeypatch):
     clients: list[httpx.AsyncClient] = []
+    transport = _CoordinatedTransport()
 
     class RecordingClient(httpx.AsyncClient):
         def __init__(self, **kwargs):
+            kwargs["transport"] = transport
             super().__init__(**kwargs)
             clients.append(self)
 
     monkeypatch.setattr(anki_connect_client.httpx, "AsyncClient", RecordingClient)
     monkeypatch.setattr(anki_connect_client, "_RETRY_DELAY", 0.0)
-    server = _Server()
-    tcp = await asyncio.start_server(server.handle, "127.0.0.1", 0)
-    port = tcp.sockets[0].getsockname()[1]
-    adapter = AnkiConnectAdapter(url=f"http://127.0.0.1:{port}")
-    yield adapter, server, clients
+    adapter = AnkiConnectAdapter(url="http://mock-anki:8765")
+    yield adapter, transport, clients
     await adapter.close()
-    tcp.close()
-    await tcp.wait_closed()
 
 
-def _time_out_the_add(adapter: AnkiConnectAdapter, server: _Server) -> None:
+def _time_out_the_add(adapter: AnkiConnectAdapter, server: _CoordinatedTransport) -> None:
     """``addNote`` times out as ``asyncio.wait_for`` does: its request is cancelled."""
     send = adapter.client._http_request
 
@@ -111,7 +101,7 @@ async def test_a_timeout_does_not_break_the_requests_in_flight_beside_it(served)
     results = await asyncio.wait_for(asyncio.gather(*readers, return_exceptions=True), 5)
 
     assert results == [["Default"]] * READERS
-    # The timed-out request's own connection is dropped, and no client was replaced.
+    # The timed-out request's own request was cancelled, and no client was replaced.
     await asyncio.wait_for(server.add_dropped.wait(), 5)
     assert len(clients) == 1 and adapter.client._client is clients[0]
     assert not clients[0].is_closed
@@ -132,3 +122,4 @@ async def test_close_releases_the_client_after_a_timeout(served):
     assert adapter.client._client is None
     assert len(clients) == 1
     assert all(client.is_closed for client in clients)
+    assert server.closed is True

@@ -63,10 +63,12 @@ async def test_an_outdated_addon_stops_the_sync_with_its_message(tmp_path: Path,
     assert any("restart Anki" in r.getMessage() for r in caplog.records)
 
 
-def test_main_module_invoke():
+def test_main_module_invoke(monkeypatch):
     """Test calling arete.__main__ logic via runpy to cover the __name__ == "__main__" block."""
     import runpy
+    import sys
 
+    monkeypatch.delitem(sys.modules, "arete.__main__", raising=False)
     with patch("arete.interface.cli.app") as mock_app:
         # executing the module as "__main__"
         runpy.run_module("arete.__main__", run_name="__main__")

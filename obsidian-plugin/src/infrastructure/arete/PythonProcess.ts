@@ -58,6 +58,41 @@ function expandHome(value: string): string {
  * bare `python3` becomes `python`: python.org installs no `python3`, and the
  * `python3` on PATH is the Microsoft Store alias, which runs nothing.
  */
+function platformExtraPaths(win: boolean, p: typeof path.posix): string[] {
+	// GUI apps start with a short PATH: add where `uv tool install` and Homebrew put
+	// commands. On Windows uv puts them in %USERPROFILE%\.local\bin.
+	if (process.platform === 'darwin' && process.env.HOME) {
+		const home = process.env.HOME;
+		return [
+			p.join(home, '.local', 'bin'),
+			p.join(home, '.cargo', 'bin'),
+			'/opt/homebrew/bin',
+			'/usr/local/bin',
+		];
+	}
+	if (process.platform === 'linux' && process.env.HOME) {
+		const home = process.env.HOME;
+		return [p.join(home, '.local', 'bin'), p.join(home, '.cargo', 'bin')];
+	}
+	if (win && process.env.USERPROFILE) {
+		return [p.join(process.env.USERPROFILE, '.local', 'bin')];
+	}
+	return [];
+}
+
+function ensureAreteModuleArgs(cmd: string, args: string[], p: typeof path.posix): void {
+	// Add "-m arete" unless the command already reaches arete.
+	// The check must include `cmd`, not only `args`: with python_path set to the
+	// installed console script ("arete"), args is empty, and looking at args alone
+	// produced "arete -m arete". The file name only: a checkout at
+	// `.../Arete/.venv/bin/python` still needs -m arete.
+	const invokesArete = p.basename(cmd).toLowerCase().startsWith('arete');
+	const hasArete = args.some((a) => a.toLowerCase() === 'arete');
+	if (!invokesArete && !hasArete && !args.includes('-m')) {
+		args.push('-m', 'arete');
+	}
+}
+
 export function resolvePythonCommand(
 	settings: AretePluginSettings,
 	fallbackCwd?: string,
@@ -77,18 +112,7 @@ export function resolvePythonCommand(
 		env['ARETE_ANKI_CONNECT_API_KEY'] = apiKey;
 	}
 
-	// Add "-m arete" unless the command already reaches arete.
-	// The check must include `cmd`, not only `args`: with python_path set to the
-	// installed console script ("arete"), args is empty, and looking at args alone
-	// produced "arete -m arete". That is the setting a user needs in order to stop
-	// depending on a checked-out repository, so it has to work.
-	// The file name only: a checkout at `.../Arete/.venv/bin/python` still needs -m arete.
-	const invokesArete = p.basename(cmd).toLowerCase().startsWith('arete');
-	const hasArete = args.some((a) => a.toLowerCase() === 'arete');
-	const hasModule = args.includes('-m');
-	if (!invokesArete && !hasArete && !hasModule) {
-		args.push('-m', 'arete');
-	}
+	ensureAreteModuleArgs(cmd, args, p);
 
 	// Auto-detect 'src' folder in project root for PYTHONPATH (only when project_root is set)
 	const cwd = projectRoot || fallbackCwd || '.';
@@ -100,23 +124,7 @@ export function resolvePythonCommand(
 		);
 	}
 
-	// GUI apps start with a short PATH: add where `uv tool install` and Homebrew put
-	// commands. On Windows uv puts them in %USERPROFILE%\.local\bin.
-	const extraPaths: string[] = [];
-	if (process.platform === 'darwin' && process.env.HOME) {
-		const home = process.env.HOME;
-		extraPaths.push(
-			p.join(home, '.local', 'bin'),
-			p.join(home, '.cargo', 'bin'),
-			'/opt/homebrew/bin',
-			'/usr/local/bin',
-		);
-	} else if (process.platform === 'linux' && process.env.HOME) {
-		const home = process.env.HOME;
-		extraPaths.push(p.join(home, '.local', 'bin'), p.join(home, '.cargo', 'bin'));
-	} else if (win && process.env.USERPROFILE) {
-		extraPaths.push(p.join(process.env.USERPROFILE, '.local', 'bin'));
-	}
+	const extraPaths = platformExtraPaths(win, p);
 	if (extraPaths.length) {
 		const key = pathKey(env);
 		env[key] = appendPaths(env[key], extraPaths, p.delimiter);

@@ -171,8 +171,11 @@ def markdown_to_anki_html(text: str) -> str:
 
     Includes special handling for MathJax protection.
     """
-    md_instance: markdown.Markdown | None = getattr(_md_local, "instance", None)
-    if md_instance is None:
+    raw_instance = getattr(_md_local, "instance", None)
+    if isinstance(raw_instance, markdown.Markdown):
+        md_instance = raw_instance
+        md_instance.reset()
+    else:
         md_instance = markdown.Markdown(
             extensions=[
                 "fenced_code",
@@ -181,7 +184,5 @@ def markdown_to_anki_html(text: str) -> str:
             ]
         )
         _md_local.instance = md_instance
-    else:
-        md_instance.reset()
 
     return md_instance.convert(text)

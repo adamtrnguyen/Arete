@@ -145,63 +145,45 @@ export class DependencyResolver {
 			}
 		}
 
-		// Convert to CardNode arrays
-		const prerequisites: CardNode[] = [];
-		for (const id of prereqIds) {
-			const node = this.graphBuilder.getNode(id);
-			if (node) prerequisites.push(node);
-		}
-
-		const dependents: CardNode[] = [];
-		for (const id of dependentIds) {
-			const node = this.graphBuilder.getNode(id);
-			if (node) dependents.push(node);
-		}
-
-		const related: CardNode[] = [];
-		for (const id of relatedIds) {
-			const node = this.graphBuilder.getNode(id);
-			if (node) related.push(node);
-		}
-
-		// Collect all edges within the subgraph
 		const subgraphNodes = new Set([cardId, ...prereqIds, ...dependentIds, ...relatedIds]);
+
+		return {
+			center,
+			prerequisites: this.resolveNodes(prereqIds),
+			dependents: this.resolveNodes(dependentIds),
+			related: this.resolveNodes(relatedIds),
+			links: this.collectSubgraphLinks(subgraphNodes),
+			cycles: this.detectCyclesForCard(cardId),
+		};
+	}
+
+	// --- Private helpers ---
+
+	private resolveNodes(ids: Iterable<string>): CardNode[] {
+		const nodes: CardNode[] = [];
+		for (const id of ids) {
+			const node = this.graphBuilder.getNode(id);
+			if (node) nodes.push(node);
+		}
+		return nodes;
+	}
+
+	private collectSubgraphLinks(subgraphNodes: Set<string>): DependencyEdge[] {
 		const links: DependencyEdge[] = [];
-
 		for (const sourceId of subgraphNodes) {
-			// Check requires (outbound edges from sourceId)
-			// requires map in GraphBuilder is Source -> Targets
-			const targets = this.graphBuilder.getPrerequisites(sourceId); // what sourceId requires
-
-			for (const targetId of targets) {
+			for (const targetId of this.graphBuilder.getPrerequisites(sourceId)) {
 				if (subgraphNodes.has(targetId)) {
 					links.push({ type: 'requires', fromId: sourceId, toId: targetId });
 				}
 			}
-
-			// Check related
-			const rels = this.graphBuilder.getRelated(sourceId);
-			for (const targetId of rels) {
+			for (const targetId of this.graphBuilder.getRelated(sourceId)) {
 				if (subgraphNodes.has(targetId)) {
 					links.push({ type: 'related', fromId: sourceId, toId: targetId });
 				}
 			}
 		}
-
-		// Detect cycles (simplified)
-		const cycles = this.detectCyclesForCard(cardId);
-
-		return {
-			center,
-			prerequisites,
-			dependents,
-			related,
-			links,
-			cycles,
-		};
+		return links;
 	}
-
-	// --- Private helpers ---
 
 	/**
 	 * BFS traversal up to `maxDepth` hops using `getNeighbors`.

@@ -59,45 +59,14 @@ dev = [
     "pytest-xdist>=3.8.0",
     "z3-solver>=5.5.0.0",
     "deptry>=0.25.1",
+    "complexipy>=9.0.0",
+    "pytest-socket>=0.8.1",
 ]
 docs = [
     "zensical>=0.0.24",
 ]
 
-[tool.importlinter]
-root_package = "arete"
-
-[[tool.importlinter.contracts]]
-name = "Domain Driven Architecture Layers"
-type = "layers"
-layers = [
-    "interface",
-    "composition",
-    "application",
-    "infrastructure",
-    "domain",
-]
-containers = ["arete"]
-
-[[tool.importlinter.contracts]]
-name = "Interfaces reach adapters only through the composition root"
-type = "forbidden"
-source_modules = ["arete.interface"]
-forbidden_modules = ["arete.infrastructure"]
-# The chain interface -> composition -> infrastructure is the point; only DIRECT imports are forbidden.
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "Application level isolation"
-type = "forbidden"
-source_modules = ["arete.application"]
-forbidden_modules = ["arete.infrastructure"]
-
-[[tool.importlinter.contracts]]
-name = "Domain isolation"
-type = "forbidden"
-source_modules = ["arete.domain"]
-forbidden_modules = ["arete.infrastructure", "arete.application", "arete.interface", "arete.composition"]
+# Import-linter contracts live in `.importlinter` (`just layers`).
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/arete"]
@@ -186,11 +155,34 @@ indent-style = "space"
 skip-magic-trailing-comma = false
 line-ending = "auto"
 
+[tool.ty.environment]
+root = ["src", "scripts"]
+
+[tool.ty.rules]
+unused-awaitable = "error"
+pydantic-discarded-extra-argument = "error"
+possibly-missing-attribute = "error"
+possibly-unresolved-reference = "error"
+division-by-zero = "error"
+blanket-ignore-comment = "error"
+redundant-cast = "error"
+redundant-condition = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+truthiness-test-of-callable = "error"
+unresolved-global = "error"
+disjoint-cast = "error"
+unsound-assignment = "error"
+
 [project.scripts]
 arete = "arete.interface.cli:app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Block TCP/outbound network sockets in offline tests while allowing Unix domain sockets
+# (asyncio self-pipe). Integration tests opt back in with `--force-enable-socket`.
+addopts = "--disable-socket --allow-unix-socket --tb=short"
+tmp_path_retention_policy = "failed"
 markers = [
     "integration: tests requiring a running Anki instance",
 ]

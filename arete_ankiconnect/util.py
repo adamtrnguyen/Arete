@@ -56,6 +56,23 @@ def _isPublicIp(addr):
     )
 
 
+def _resolveHostAddrs(hostname, parsed):
+    """Return resolved IP strings for `hostname` (literal IP or DNS lookup)."""
+    try:
+        ipaddress.ip_address(hostname)
+        return {hostname}
+    except ValueError:
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except OSError as e:
+            raise Exception(f"failed to resolve media host {hostname!r}: {e}") from e
+        addrs = {info[4][0] for info in infos if info[4]}
+        if not addrs:
+            raise Exception(f"failed to resolve media host {hostname!r}") from None
+        return addrs
+
+
 def validateDownloadUrl(url):
     """Allow only public http/https URLs; reject loopback, private, and local schemes."""
     if not isinstance(url, str) or not url.strip():
@@ -67,21 +84,7 @@ def validateDownloadUrl(url):
     if not hostname:
         raise Exception("media URL is missing a host")
 
-    try:
-        ipaddress.ip_address(hostname)
-    except ValueError:
-        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
-        try:
-            infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-        except OSError as e:
-            raise Exception(f"failed to resolve media host {hostname!r}: {e}") from e
-        addrs = {info[4][0] for info in infos if info[4]}
-        if not addrs:
-            raise Exception(f"failed to resolve media host {hostname!r}") from None
-    else:
-        addrs = {hostname}
-
-    for addr in addrs:
+    for addr in _resolveHostAddrs(hostname, parsed):
         if not _isPublicIp(addr):
             raise Exception(f"refusing to download media from non-public address: {hostname}")
     return url

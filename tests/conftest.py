@@ -1,9 +1,12 @@
 import contextlib
 import errno
 import functools
+import ipaddress
 import os
 import socket
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
@@ -73,8 +76,19 @@ def _is_ankiconnect(address: object) -> bool:
     return isinstance(address, tuple) and len(address) >= 2 and address[1] == _ANKICONNECT_PORT
 
 
-@functools.cache
-def configured_anki_addresses(url: str | None) -> frozenset[tuple[str, int]]:
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def resolve_anki_addresses(
+    url: str | None,
+    *,
+    getaddrinfo: Callable[..., list[Any]] = socket.getaddrinfo,
+) -> frozenset[tuple[str, int]]:
     """Every (host, port) a connection to `url` may use: its host as written, and resolved."""
     if not url:
         return frozenset()
@@ -83,9 +97,16 @@ def configured_anki_addresses(url: str | None) -> frozenset[tuple[str, int]]:
         return frozenset()
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     found = {(parsed.hostname, port)}
-    with contextlib.suppress(OSError):
-        found |= {(info[4][0], port) for info in socket.getaddrinfo(parsed.hostname, port)}
+    if not _is_ip_literal(parsed.hostname):
+        with contextlib.suppress(OSError):
+            found |= {(info[4][0], port) for info in getaddrinfo(parsed.hostname, port)}
     return frozenset(found)
+
+
+@functools.cache
+def configured_anki_addresses(url: str | None) -> frozenset[tuple[str, int]]:
+    """Cached `resolve_anki_addresses` for the live integration guard."""
+    return resolve_anki_addresses(url)
 
 
 def ankiconnect_refused(address: object, allowed: frozenset[tuple[str, int]]) -> bool:

@@ -49,11 +49,12 @@ def test_an_unreadable_attachment_subfolder_is_skipped_not_fatal(tmp_path, monke
     (attachments / "locked" / "b.png").write_bytes(b"b")
     real_scandir = os.scandir
 
-    def scandir(path):
-        if os.path.basename(path) == "locked":
+    def scandir(path="."):
+        if not isinstance(path, int) and os.path.basename(path) == "locked":
             raise PermissionError(13, "Permission denied", path)
         return real_scandir(path)
 
-    monkeypatch.setattr(os, "scandir", scandir)
-    index = build_filename_index(tmp_path, logging.getLogger("test_media_links"))
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "scandir", scandir)
+        index = build_filename_index(tmp_path, logging.getLogger("test_media_links"))
     assert list(index) == ["a.png"]

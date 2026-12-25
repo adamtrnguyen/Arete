@@ -1,13 +1,13 @@
 """Tests for the main entry point (Success Logic)."""
 
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+import logging
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from arete.application.sync.pipeline import RunStats
 from arete.application.sync.prune import OrphanNote, PruneReport
-from arete.composition.orchestrator import run_sync_logic
+from arete.composition.orchestrator import execute_sync, run_sync_logic
 from tests.factories import make_config
 
 
@@ -22,10 +22,10 @@ def sync_cfg(tmp_path):
 @pytest.mark.asyncio
 @patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
 @patch("arete.composition.orchestrator.setup_logging")
-async def test_run_sync_logic_success(mock_setup_logging, mock_run_pipeline, sync_cfg):
+async def test_run_sync_logic_success(mock_setup_logging, mock_run_pipeline, sync_cfg, tmp_path):
     """Test successful execution of run_sync_logic."""
-    mock_logger = MagicMock()
-    mock_setup_logging.return_value = (mock_logger, Path("/tmp/log.txt"), "run-123")
+    run_logger = logging.getLogger("test.arete.run")
+    mock_setup_logging.return_value = (run_logger, tmp_path / "log.txt", "run-123")
     mock_run_pipeline.return_value = RunStats(total_generated=25, total_imported=25, total_errors=0)
 
     await run_sync_logic(sync_cfg)
@@ -34,28 +34,28 @@ async def test_run_sync_logic_success(mock_setup_logging, mock_run_pipeline, syn
     mock_run_pipeline.assert_called_once()
     call_args = mock_run_pipeline.call_args.args
     assert call_args[0] == sync_cfg
-    assert call_args[1] == mock_logger
+    assert call_args[1] is run_logger
 
 
 @pytest.mark.asyncio
 @patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
 @patch("arete.composition.orchestrator.setup_logging")
-async def test_summary_output(mock_setup_logging, mock_run_pipeline, sync_cfg):
-    """Test that summary is printed after pipeline execution."""
-    mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
+async def test_summary_output(mock_setup_logging, mock_run_pipeline, sync_cfg, tmp_path, caplog):
+    """Test that summary is logged after pipeline execution."""
+    mock_setup_logging.return_value = (
+        logging.getLogger("test.arete.summary"),
+        tmp_path / "log.txt",
+        "run-123",
+    )
     mock_run_pipeline.return_value = RunStats(total_generated=27, total_imported=25, total_errors=0)
-    mock_summary_logger = MagicMock()
 
-    with patch("logging.getLogger", return_value=mock_summary_logger):
+    with caplog.at_level(logging.INFO, logger="arete.main"):
         await run_sync_logic(sync_cfg)
 
-    summary_calls = [
-        call for call in mock_summary_logger.info.call_args_list if "=== summary ===" in str(call)
-    ]
-    assert len(summary_calls) > 0
-    summary_msg = str(summary_calls[0])
-    assert "generated=27" in summary_msg
-    assert "updated/added=25" in summary_msg
+    summaries = [r.getMessage() for r in caplog.records if "=== summary ===" in r.getMessage()]
+    assert len(summaries) == 1
+    assert "generated=27" in summaries[0]
+    assert "updated/added=25" in summaries[0]
 
 
 @pytest.mark.asyncio
@@ -76,16 +76,19 @@ async def test_summary_output(mock_setup_logging, mock_run_pipeline, sync_cfg):
 @patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
 @patch("arete.composition.orchestrator.setup_logging")
 async def test_the_summary_line_states_the_prune_outcome(
-    mock_setup_logging, mock_run_pipeline, sync_cfg, report, said
+    mock_setup_logging, mock_run_pipeline, sync_cfg, tmp_path, caplog, report, said
 ):
-    mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
+    mock_setup_logging.return_value = (
+        logging.getLogger("test.arete.prune"),
+        tmp_path / "log.txt",
+        "run-123",
+    )
     mock_run_pipeline.return_value = RunStats(3, 3, 0, prune=report)
-    summary_logger = MagicMock()
 
-    with patch("logging.getLogger", return_value=summary_logger):
+    with caplog.at_level(logging.INFO, logger="arete.main"):
         await run_sync_logic(sync_cfg)
 
-    [line] = [str(c) for c in summary_logger.info.call_args_list if "=== summary ===" in str(c)]
+    [line] = [r.getMessage() for r in caplog.records if "=== summary ===" in r.getMessage()]
     assert f"prune: {said}" in line
 
 
@@ -96,13 +99,15 @@ async def test_memory_cache_db_skips_lockfile(
     mock_setup_logging, mock_run_pipeline, sync_cfg, tmp_path, monkeypatch
 ):
     """cache_db=':memory:' runs without creating a ':memory:.lock' file in CWD."""
-    from arete.composition.orchestrator import execute_sync
-
     work = tmp_path / "cwd"
     work.mkdir()
     monkeypatch.chdir(work)
     sync_cfg.cache_db = ":memory:"
-    mock_setup_logging.return_value = (MagicMock(), tmp_path / "log.txt", "run-mem")
+    mock_setup_logging.return_value = (
+        logging.getLogger("test.arete.mem"),
+        tmp_path / "log.txt",
+        "run-mem",
+    )
     mock_run_pipeline.return_value = RunStats(0, 0, 0)
 
     stats = await execute_sync(sync_cfg)

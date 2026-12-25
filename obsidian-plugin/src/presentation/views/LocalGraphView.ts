@@ -372,6 +372,72 @@ export class LocalGraphView extends ItemView {
 		return firstId;
 	}
 
+	private resolveRefreshTarget(
+		canvas: HTMLElement,
+	): { filePath: string; targetCardId: string } | null {
+		const targetPath = this.resolveTargetFilePath();
+		if (!targetPath) {
+			debugLog('[Arete] No active file resolveable');
+			this.renderEmpty(canvas, 'No active file selected.');
+			return null;
+		}
+		const file = this.app.vault.getAbstractFileByPath(targetPath);
+		if (!(file instanceof TFile)) {
+			this.renderEmpty(canvas, 'File not found: ' + targetPath);
+			return null;
+		}
+		debugLog('[Arete] Rendering for:', targetPath);
+
+		const cache = this.app.metadataCache.getFileCache(file);
+		const cards = cache?.frontmatter?.arete === true ? cache.frontmatter.cards : undefined;
+		if (!cards || !Array.isArray(cards) || cards.length === 0) {
+			debugLog('[Arete] No cards found in frontmatter');
+			this.renderEmpty(canvas, 'No Arete cards found in this file.');
+			return null;
+		}
+		debugLog('[Arete] Found cards:', cards.length);
+
+		const targetCardId = this.resolveTargetCardId(targetPath, cards);
+		if (!targetCardId) {
+			// Ids are assigned on first sync, and the graph is keyed by id.
+			this.renderEmpty(
+				canvas,
+				'These cards have no Arete IDs yet. Sync the note to add them to the graph.',
+			);
+			return null;
+		}
+		return { filePath: targetPath, targetCardId };
+	}
+
+	private renderResolvedGraph(canvas: HTMLElement, targetCardId: string, key: string): void {
+		const localGraph = this.resolver.getLocalGraph(targetCardId, this.depth);
+		if (!localGraph) {
+			this.renderEmpty(
+				canvas,
+				'This card is not in the graph yet. Sync, then press refresh.',
+			);
+			return;
+		}
+
+		const { nodes, links } = this.transformData(localGraph);
+		debugLog(`[Arete] Transformed: ${nodes.length} nodes, ${links.length} links`);
+		if (nodes.length === 0) {
+			this.renderEmpty(canvas, 'Graph is empty: no nodes found.');
+			return;
+		}
+
+		// If the sidebar collapsed while buildGraph() was awaiting, leave drawnKey unset so
+		// the next visible resize draws the graph.
+		if (canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
+		const rendered =
+			this.viewMode === '3d'
+				? this.render3DGraph(canvas, nodes, links)
+				: this.renderD3Graph(canvas, nodes, links);
+		if (rendered === false || canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
+		this.drawnKey = key;
+		this.drawnSize = { width: canvas.clientWidth, height: canvas.clientHeight };
+	}
+
 	async refresh() {
 		debugLog('[Arete] Refreshing...');
 		const canvas = this.container.querySelector('.arete-graph-canvas') as HTMLElement;
@@ -384,48 +450,14 @@ export class LocalGraphView extends ItemView {
 		if (canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
 		const seq = ++this.refreshSeq;
 
-		const targetPath = this.resolveTargetFilePath();
-		if (!targetPath) {
-			debugLog('[Arete] No active file resolveable');
-			this.renderEmpty(canvas, 'No active file selected.');
-			return;
-		}
-
-		const file = this.app.vault.getAbstractFileByPath(targetPath);
-		if (!(file instanceof TFile)) {
-			this.renderEmpty(canvas, 'File not found: ' + targetPath);
-			return;
-		}
-
-		debugLog('[Arete] Rendering for:', targetPath);
-
-		const cache = this.app.metadataCache.getFileCache(file);
-		const cards = cache?.frontmatter?.arete === true ? cache.frontmatter.cards : undefined;
-		const filePath = targetPath;
-
-		if (!cards || !Array.isArray(cards) || cards.length === 0) {
-			debugLog('[Arete] No cards found in frontmatter');
-			this.renderEmpty(canvas, 'No Arete cards found in this file.');
-			return;
-		}
-		debugLog('[Arete] Found cards:', cards.length);
-
-		const targetCardId = this.resolveTargetCardId(filePath, cards);
-
-		if (!targetCardId) {
-			// Ids are assigned on first sync, and the graph is keyed by id.
-			this.renderEmpty(
-				canvas,
-				'These cards have no Arete IDs yet. Sync the note to add them to the graph.',
-			);
-			return;
-		}
+		const resolved = this.resolveRefreshTarget(canvas);
+		if (!resolved) return;
 
 		// The picture depends on these and on the graph data. The version is read before
 		// the fetch, so a graph dropped while it loads does not match next time.
 		const key = JSON.stringify([
-			filePath,
-			targetCardId,
+			resolved.filePath,
+			resolved.targetCardId,
 			this.depth,
 			this.viewMode,
 			this.showRelated,
@@ -450,35 +482,7 @@ export class LocalGraphView extends ItemView {
 		}
 		if (seq !== this.refreshSeq) return; // a later refresh owns the canvas
 
-		// Use resolver to get structured data
-		const localGraph = this.resolver.getLocalGraph(targetCardId, this.depth);
-		if (!localGraph) {
-			this.renderEmpty(
-				canvas,
-				'This card is not in the graph yet. Sync, then press refresh.',
-			);
-			return;
-		}
-
-		// 2. Transform Data for D3
-		const { nodes, links } = this.transformData(localGraph);
-		debugLog(`[Arete] Transformed: ${nodes.length} nodes, ${links.length} links`);
-
-		if (nodes.length === 0) {
-			this.renderEmpty(canvas, 'Graph is empty: no nodes found.');
-			return;
-		}
-
-		// 3. Render based on view mode. If the sidebar collapsed while buildGraph() was
-		// awaiting, leave drawnKey unset so the next visible resize draws the graph.
-		if (canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
-		const rendered =
-			this.viewMode === '3d'
-				? this.render3DGraph(canvas, nodes, links)
-				: this.renderD3Graph(canvas, nodes, links);
-		if (rendered === false || canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
-		this.drawnKey = key;
-		this.drawnSize = { width: canvas.clientWidth, height: canvas.clientHeight };
+		this.renderResolvedGraph(canvas, resolved.targetCardId, key);
 	}
 
 	/** Fit the current drawing to the canvas size, keeping its layout. */

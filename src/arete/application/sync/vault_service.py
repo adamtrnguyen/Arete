@@ -365,6 +365,22 @@ class VaultService:
             return (st_before.st_mtime_ns, st_before.st_size) == self._warm_stats[md_path]
         return True
 
+    def _record_refused_writes(
+        self,
+        md_path: Path,
+        edits: list[tuple[UpdateItem, CardIds]],
+        refused: dict[int, str],
+    ) -> None:
+        """Record and log cards whose IDs could not be written back into `md_path`."""
+        for u, e in edits:
+            if e.index in refused:
+                why = refused[e.index]
+                self.write_refused.append((md_path, u.source_index, why))
+                self.logger.error(
+                    f"[write] {md_path.name} #{u.source_index}: not writing its "
+                    f"Anki ids, {why}; the file is unchanged"
+                )
+
     def _apply_file_updates(self, md_path: Path, ups: list[UpdateItem], *, dry_run: bool) -> bool:
         """Apply nid/cid write-back to a single file; return True when written to disk."""
         st_before = md_path.stat()
@@ -386,14 +402,7 @@ class VaultService:
             text, [e for _, e in edits], preparsed=(meta, body) if lf_only else None
         )
         if result.refused:
-            for u, e in edits:
-                if e.index in result.refused:
-                    why = result.refused[e.index]
-                    self.write_refused.append((md_path, u.source_index, why))
-                    self.logger.error(
-                        f"[write] {md_path.name} #{u.source_index}: not writing its "
-                        f"Anki ids, {why}; the file is unchanged"
-                    )
+            self._record_refused_writes(md_path, edits, result.refused)
             return False
         if result.text == text:
             return False

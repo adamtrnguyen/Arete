@@ -1,0 +1,130 @@
+# Layered DDD architecture and isolation contracts for arete.
+# Enforced by `just layers` (`lint-imports --config .importlinter`).
+
+[importlinter]
+root_package = arete
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Domain Driven Architecture Layers
+type = layers
+containers =
+    arete
+layers =
+    interface
+    composition
+    application
+    infrastructure
+    domain
+exhaustive = true
+exhaustive_ignores =
+    __main__
+
+[importlinter:contract:interface-via-composition]
+name = Interfaces reach adapters only through the composition root
+type = forbidden
+source_modules =
+    arete.interface
+forbidden_modules =
+    arete.infrastructure
+allow_indirect_imports = true
+
+[importlinter:contract:application-isolation]
+name = Application level isolation
+type = forbidden
+source_modules =
+    arete.application
+forbidden_modules =
+    arete.infrastructure
+
+[importlinter:contract:domain-isolation]
+name = Domain isolation
+type = forbidden
+source_modules =
+    arete.domain
+forbidden_modules =
+    arete.infrastructure
+    arete.application
+    arete.interface
+    arete.composition
+
+[importlinter:contract:domain-is-pure]
+name = Domain imports no HTTP, Anki, SQLite, CLI, YAML, or process modules
+type = forbidden
+source_modules =
+    arete.domain
+forbidden_modules =
+    httpx
+    anki
+    sqlite3
+    typer
+    rich
+    yaml
+    markdown
+    pydantic
+    pydantic_settings
+    subprocess
+    socket
+    http
+    urllib
+
+[importlinter:contract:application-no-io-drivers]
+name = Application imports no HTTP, Anki, SQLite, or CLI framework modules
+type = forbidden
+source_modules =
+    arete.application
+forbidden_modules =
+    httpx
+    anki
+    sqlite3
+    typer
+
+[importlinter:contract:single-http-door]
+name = Only infrastructure.adapters.anki_connect_client imports httpx
+type = forbidden
+source_modules =
+    arete
+forbidden_modules =
+    httpx
+ignore_imports =
+    arete.infrastructure.adapters.anki_connect_client -> httpx
+allow_indirect_imports = true
+
+[importlinter:contract:only-infrastructure-imports-anki-sqlite]
+name = Only infrastructure imports anki or sqlite3
+type = forbidden
+source_modules =
+    arete.domain
+    arete.application
+    arete.interface
+    arete.composition
+forbidden_modules =
+    anki
+    sqlite3
+allow_indirect_imports = true
+
+[importlinter:contract:cli-commands-independent]
+name = CLI command modules do not import each other
+type = independence
+modules =
+    arete.interface.anki_commands
+    arete.interface.config_commands
+    arete.interface.queue_commands
+    arete.interface.sync_commands
+    arete.interface.vault_commands
+    arete.interface.wizard
+
+[importlinter:contract:application-subpackages-independent]
+name = Application feature packages (sync, queue, stats) do not import each other
+type = independence
+modules =
+    arete.application.sync
+    arete.application.queue
+    arete.application.stats
+
+[importlinter:contract:acyclic-siblings]
+name = Internal packages and modules are acyclic
+type = acyclic_siblings
+ancestors =
+    arete
+depth = 10

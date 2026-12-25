@@ -141,42 +141,61 @@ def _log_preview(report: PruneReport, valid_nids: int, valid_decks: int, log: lo
         log.info(f"Decks kept, they hold notes prune may not delete ({len(report.decks_kept)}).")
 
 
+async def _delete_orphan_notes(
+    report: PruneReport, bridge: PrunePort, logger: logging.Logger
+) -> bool:
+    """Delete orphan notes in `report.notes`; return False and populate error on failure."""
+    if not report.notes:
+        return True
+    logger.info(f"[prune] Deleting {len(report.notes)} notes...")
+    try:
+        deleted = await bridge.delete_notes([n.nid for n in report.notes])
+    except Exception as e:
+        logger.error(f"[prune] Failed to delete notes: {e}")
+        report.status = "failed"
+        report.message = f"Failed to delete notes: {e}. No deck was deleted."
+        return False
+    if not deleted:
+        logger.error("[prune] Anki refused to delete notes.")
+        report.status = "failed"
+        report.message = "Anki refused to delete notes. No deck was deleted."
+        return False
+    return True
+
+
+async def _delete_empty_decks(
+    report: PruneReport, bridge: PrunePort, logger: logging.Logger
+) -> bool:
+    """Delete decks in `report.decks` that are empty after note deletion; False on failure."""
+    if not report.decks:
+        return True
+    empty = [d for d in report.decks if not await bridge.get_notes_in_deck(d)]
+    for d in sorted(set(report.decks) - set(empty)):
+        logger.warning(f"[prune] keeping deck {d!r}: it is not empty after the notes went.")
+    report.decks = empty
+    if not empty:
+        return True
+    logger.info(f"[prune] Deleting {len(empty)} decks...")
+    try:
+        deleted = await bridge.delete_decks(empty)
+    except Exception as e:
+        logger.error(f"[prune] Failed to delete decks: {e}")
+        report.status = "failed"
+        report.message = f"Failed to delete decks: {e}"
+        return False
+    if not deleted:
+        logger.error("[prune] Anki refused to delete decks.")
+        report.status = "failed"
+        report.message = "Anki refused to delete decks."
+        return False
+    return True
+
+
 async def _delete(report: PruneReport, bridge: PrunePort, logger: logging.Logger) -> PruneReport:
-    if report.notes:
-        logger.info(f"[prune] Deleting {len(report.notes)} notes...")
-        try:
-            deleted = await bridge.delete_notes([n.nid for n in report.notes])
-        except Exception as e:
-            logger.error(f"[prune] Failed to delete notes: {e}")
-            report.status = "failed"
-            report.message = f"Failed to delete notes: {e}. No deck was deleted."
-            return report
-        if not deleted:
-            logger.error("[prune] Anki refused to delete notes.")
-            report.status = "failed"
-            report.message = "Anki refused to delete notes. No deck was deleted."
-            return report
-
-    if report.decks:
-        empty = [d for d in report.decks if not await bridge.get_notes_in_deck(d)]
-        for d in sorted(set(report.decks) - set(empty)):
-            logger.warning(f"[prune] keeping deck {d!r}: it is not empty after the notes went.")
-        report.decks = empty
-        if empty:
-            logger.info(f"[prune] Deleting {len(empty)} decks...")
-            try:
-                deleted = await bridge.delete_decks(empty)
-            except Exception as e:
-                logger.error(f"[prune] Failed to delete decks: {e}")
-                report.status = "failed"
-                report.message = f"Failed to delete decks: {e}"
-                return report
-            if not deleted:
-                logger.error("[prune] Anki refused to delete decks.")
-                report.status = "failed"
-                report.message = "Anki refused to delete decks."
-                return report
-
+    if not await _delete_orphan_notes(report, bridge, logger):
+        return report
+    if not await _delete_empty_decks(report, bridge, logger):
+        return report
     report.status = "deleted"
     report.message = f"Deleted {len(report.notes)} notes and {len(report.decks)} decks."
     logger.info("[prune] Pruning complete.")

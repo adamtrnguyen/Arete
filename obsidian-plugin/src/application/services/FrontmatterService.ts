@@ -177,6 +177,49 @@ export function syncYamlMap(
 	}
 }
 
+function parseFrontmatterDocument(raw: string | null): Document {
+	if (raw === null) {
+		return new Document({});
+	}
+	const doc: Document = parseDocument(raw, {
+		keepSourceTokens: false,
+		prettyErrors: false,
+		uniqueKeys: true,
+	});
+	if (doc.errors.length > 0) {
+		throw new Error(`Invalid YAML frontmatter: ${doc.errors[0].message}`);
+	}
+	if (doc.contents === null) {
+		doc.contents = doc.createNode({});
+	} else if (!isMap(doc.contents)) {
+		throw new Error('Frontmatter must be a YAML mapping.');
+	}
+	return doc;
+}
+
+function serializeFrontmatterDocument(doc: Document): string {
+	let serialized = doc.toString({ lineWidth: 0, indent: 2 });
+	// `yaml` emits "{}\n" for an empty mapping; keep empty frontmatter cleanly empty.
+	if (serialized.trim() === '{}') {
+		serialized = '';
+	}
+	if (serialized.length > 0 && !serialized.endsWith('\n')) {
+		serialized += '\n';
+	}
+	// Safety round-trip verification before touching the file.
+	if (serialized.length > 0) {
+		const check = parseDocument(serialized, {
+			keepSourceTokens: false,
+			prettyErrors: false,
+			uniqueKeys: true,
+		});
+		if (check.errors.length > 0) {
+			throw new Error(`Refused to write invalid YAML: ${check.errors[0].message}`);
+		}
+	}
+	return serialized;
+}
+
 /**
  * Pure AST frontmatter edit over raw Markdown text.
  *
@@ -194,55 +237,13 @@ export function editFrontmatterText(
 
 	const eol: '\n' | '\r\n' = split ? split.eol : content.includes('\r\n') ? '\r\n' : '\n';
 	const bom = split ? split.bom : content.startsWith('\uFEFF') ? '\uFEFF' : '';
+	const doc = parseFrontmatterDocument(split === null ? null : split.raw);
 
-	let doc: Document;
-	if (split === null) {
-		doc = new Document({});
-	} else {
-		doc = parseDocument(split.raw, {
-			keepSourceTokens: false,
-			prettyErrors: false,
-			uniqueKeys: true,
-		});
-		if (doc.errors.length > 0) {
-			throw new Error(`Invalid YAML frontmatter: ${doc.errors[0].message}`);
-		}
-		if (doc.contents === null) {
-			doc.contents = doc.createNode({});
-		} else if (!isMap(doc.contents)) {
-			throw new Error('Frontmatter must be a YAML mapping.');
-		}
-	}
-
-	const result = mutate(doc);
-	if (result === false) {
+	if (mutate(doc) === false) {
 		return content;
 	}
 
-	let serialized = doc.toString({
-		lineWidth: 0,
-		indent: 2,
-	});
-	// `yaml` emits "{}\n" for an empty mapping; keep empty frontmatter cleanly empty.
-	if (serialized.trim() === '{}') {
-		serialized = '';
-	}
-	if (serialized.length > 0 && !serialized.endsWith('\n')) {
-		serialized += '\n';
-	}
-
-	// Safety round-trip verification before touching the file.
-	if (serialized.length > 0) {
-		const check = parseDocument(serialized, {
-			keepSourceTokens: false,
-			prettyErrors: false,
-			uniqueKeys: true,
-		});
-		if (check.errors.length > 0) {
-			throw new Error(`Refused to write invalid YAML: ${check.errors[0].message}`);
-		}
-	}
-
+	const serialized = serializeFrontmatterDocument(doc);
 	const serializedWithEol = eol === '\r\n' ? serialized.replace(/\r?\n/g, '\r\n') : serialized;
 
 	if (split === null) {

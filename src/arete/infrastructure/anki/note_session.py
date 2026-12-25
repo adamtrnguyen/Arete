@@ -99,21 +99,25 @@ class DirectNoteSession(NoteStoreSession):
             found.extend(held[n] for n in nids[i : i + CHUNK_SIZE] if n in held)
         return found
 
+    def _read_cards_for_chunk(self, nids: list[int]) -> dict[int, list[HeldCard]]:
+        """Read ordered `HeldCard` lists for every note ID in `nids`."""
+        cards: dict[int, list[HeldCard]] = {}
+        for cid, nid, ord_, did, odid in self._db.all(
+            f"select id, nid, ord, did, odid from cards where nid in ({_qs(len(nids))}) "
+            "order by nid, ord",
+            *nids,
+        ):
+            home = self._deck_name(odid or did)
+            cards.setdefault(nid, []).append(HeldCard(cid, ord_, home, bool(odid)))
+        return cards
+
     def _read_chunk(self, nids: list[int], with_cards: bool = True) -> dict[int, HeldNote]:
         if not nids:
             return {}
         rows = self._db.all(
             f"select id, mid, flds, tags from notes where id in ({_qs(len(nids))})", *nids
         )
-        cards: dict[int, list[HeldCard]] = {}
-        if with_cards:
-            for cid, nid, ord_, did, odid in self._db.all(
-                f"select id, nid, ord, did, odid from cards where nid in ({_qs(len(nids))}) "
-                "order by nid, ord",
-                *nids,
-            ):
-                home = self._deck_name(odid or did)
-                cards.setdefault(nid, []).append(HeldCard(cid, ord_, home, bool(odid)))
+        cards = self._read_cards_for_chunk(nids) if with_cards else {}
         out: dict[int, HeldNote] = {}
         for nid, mid, flds, tags in rows:
             model = self._model(mid)
@@ -202,21 +206,25 @@ class DirectNoteSession(NoteStoreSession):
                 out.append(e)
         return out
 
+    def _apply_fields_and_tags(self, nid: Any, change: NoteChange) -> None:
+        """Apply field edits and tag additions/removals in a single `update_note` write."""
+        note = self.col.get_note(nid)
+        for name, value in (change.fields or {}).items():
+            if name in note:
+                note[name] = value
+        present = _folded(note.tags)
+        note.tags = [*note.tags, *(t for t in change.add_tags if t.casefold() not in present)]
+        gone = _folded(change.remove_tags)
+        note.tags = [t for t in note.tags if t.casefold() not in gone]
+        self.col.update_note(note)
+
     def _apply(self, change: NoteChange) -> None:
         """Retype, then fields and tags in one note write, then the home deck."""
         nid = cast(Any, change.nid)
         if change.retype:
             self._retype(change.nid, *change.retype)
         if change.fields or change.add_tags or change.remove_tags:
-            note = self.col.get_note(nid)
-            for name, value in (change.fields or {}).items():
-                if name in note:
-                    note[name] = value
-            present = _folded(note.tags)
-            note.tags = [*note.tags, *(t for t in change.add_tags if t.casefold() not in present)]
-            gone = _folded(change.remove_tags)
-            note.tags = [t for t in note.tags if t.casefold() not in gone]
-            self.col.update_note(note)
+            self._apply_fields_and_tags(nid, change)
         if change.home_deck:
             cids, deck = change.home_deck
             if change.retype or change.fields:

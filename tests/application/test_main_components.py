@@ -1,7 +1,7 @@
 """Tests for the main entry point (Components & Cache Clearing)."""
 
+import logging
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -21,13 +21,25 @@ def sync_cfg(tmp_path):
     return make_config(vault, backend="direct")
 
 
+def _capture_pipeline(monkeypatch, tmp_path) -> list[tuple]:
+    captured: list[tuple] = []
+
+    def fake_setup_logging(_log_dir, _verbose):
+        return logging.getLogger("test.arete.components"), tmp_path / "log.txt", "run-123"
+
+    async def fake_run_pipeline(*args, **_kwargs) -> RunStats:
+        captured.append(args)
+        return RunStats(0, 0, 0)
+
+    monkeypatch.setattr("arete.composition.orchestrator.setup_logging", fake_setup_logging)
+    monkeypatch.setattr("arete.composition.orchestrator.run_pipeline", fake_run_pipeline)
+    return captured
+
+
 @pytest.mark.asyncio
-@patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
-@patch("arete.composition.orchestrator.setup_logging")
-async def test_cache_clearing(mock_setup_logging, mock_run_pipeline, sync_cfg):
+async def test_cache_clearing(monkeypatch, tmp_path, sync_cfg):
     """Test that clear_cache=True wipes pre-existing cache entries before running the pipeline."""
-    mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
-    mock_run_pipeline.return_value = RunStats(0, 0, 0)
+    captured = _capture_pipeline(monkeypatch, tmp_path)
 
     assert sync_cfg.cache_db is not None
     seeded = ContentCache(db_path=Path(sync_cfg.cache_db))
@@ -38,10 +50,9 @@ async def test_cache_clearing(mock_setup_logging, mock_run_pipeline, sync_cfg):
     sync_cfg.clear_cache = True
     await run_sync_logic(sync_cfg)
 
-    call_args = mock_run_pipeline.call_args.args
+    call_args = captured[0]
     assert len(call_args) == 6
-    cache = call_args[5]
-    assert isinstance(cache, ContentCache)
+    assert isinstance(call_args[5], ContentCache)
     check_cache = ContentCache(db_path=Path(sync_cfg.cache_db))
     try:
         assert check_cache.get_note(Path("/v/note.md"), 1) is None
@@ -50,16 +61,13 @@ async def test_cache_clearing(mock_setup_logging, mock_run_pipeline, sync_cfg):
 
 
 @pytest.mark.asyncio
-@patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
-@patch("arete.composition.orchestrator.setup_logging")
-async def test_services_initialization(mock_setup_logging, mock_run_pipeline, sync_cfg):
+async def test_services_initialization(monkeypatch, tmp_path, sync_cfg):
     """Test that all services are properly initialized and passed to run_pipeline."""
-    mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
-    mock_run_pipeline.return_value = RunStats(0, 0, 0)
+    captured = _capture_pipeline(monkeypatch, tmp_path)
 
     await run_sync_logic(sync_cfg)
 
-    call_args = mock_run_pipeline.call_args.args
+    call_args = captured[0]
     assert len(call_args) == 6
     assert isinstance(call_args[2], VaultService)
     assert isinstance(call_args[3], MarkdownParser)

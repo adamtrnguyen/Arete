@@ -1,5 +1,23 @@
+from collections import Counter
+
 from arete.application.stats.metrics_calculator import MetricsCalculator
+from arete.domain.stats.models import CardStatsAggregate, ReviewEntry
 from arete.domain.stats.ports import StatsRepository
+
+
+def _attach_reviews_and_backfill(stat: CardStatsAggregate, reviews: list[ReviewEntry]) -> None:
+    """Attach review entries and backfill aggregates unavailable from AnkiConnect cardsInfo."""
+    stat.reviews = reviews
+    if not reviews:
+        return
+    if stat.last_review is None:
+        stat.last_review = max(r.review_time for r in reviews)
+    if not stat.answer_distribution:
+        stat.answer_distribution = dict(Counter(r.rating for r in reviews))
+    if stat.average_time_ms == 0:
+        total_time = sum(r.time_ms for r in reviews)
+        if total_time > 0:
+            stat.average_time_ms = int(total_time / len(reviews))
 
 
 class FsrsStatsService:
@@ -19,9 +37,7 @@ class FsrsStatsService:
         # 2. Fetch full review history for these cards
         cids = [s.card_id for s in stats]
         all_reviews = await self.repo.get_review_history(cids)
-
-        # Group reviews by card_id
-        reviews_by_cid = {}
+        reviews_by_cid: dict[int, list[ReviewEntry]] = {}
         for r in all_reviews:
             reviews_by_cid.setdefault(r.card_id, []).append(r)
 
@@ -32,27 +48,8 @@ class FsrsStatsService:
         # 4. Enrich each card
         results = []
         for s in stats:
-            # Attach reviews and backfill aggregates unavailable from cardsInfo (AnkiConnect)
-            reviews = reviews_by_cid.get(s.card_id, [])
-            s.reviews = reviews
-            if reviews:
-                if s.last_review is None:
-                    s.last_review = max(r.review_time for r in reviews)
-                if not s.answer_distribution:
-                    dist: dict[int, int] = {}
-                    for r in reviews:
-                        dist[r.rating] = dist.get(r.rating, 0) + 1
-                    s.answer_distribution = dist
-                if s.average_time_ms == 0:
-                    total_time = sum(r.time_ms for r in reviews)
-                    if total_time > 0:
-                        s.average_time_ms = int(total_time / len(reviews))
-
-            # Enrich
-            d_params = deck_params.get(s.deck_name)
-            enriched = self.calculator.enrich(s, d_params)
-            results.append(enriched)
-
+            _attach_reviews_and_backfill(s, reviews_by_cid.get(s.card_id, []))
+            results.append(self.calculator.enrich(s, deck_params.get(s.deck_name)))
         return results
 
     async def close(self) -> None:

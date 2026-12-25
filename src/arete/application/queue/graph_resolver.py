@@ -7,6 +7,7 @@ builds the full dependency graph, and provides traversal utilities.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
@@ -153,6 +154,24 @@ def _index_card_entry(
             pending_deps.append((card_id, requires, related))
 
 
+def _add_dep_edges(
+    card_id: str,
+    own_file: str | None,
+    refs: list[str],
+    add_edge: Callable[[str, str], None],
+    card_file: dict[str, str],
+    index: _FileIndex,
+    graph: DependencyGraph,
+) -> None:
+    """Resolve one list of refs (`requires` or `related`) and add non-self edges."""
+    for ref in refs:
+        is_id_ref = is_arete_id(ref) or graph.canonical_id(ref) is not None
+        for target_id in _resolve_reference(ref, card_id, index, graph):
+            if target_id == card_id or (not is_id_ref and card_file.get(target_id) == own_file):
+                continue
+            add_edge(card_id, target_id)
+
+
 def _link_pending_deps(
     pending_deps: list[tuple[str, list[str], list[str]]],
     card_file: dict[str, str],
@@ -162,15 +181,8 @@ def _link_pending_deps(
     """Pass 2: resolve every card's dependency references into graph edges."""
     for card_id, requires, related in pending_deps:
         own_file = card_file.get(card_id)
-        for refs, add_edge in ((requires, graph.add_requires), (related, graph.add_related)):
-            for ref in refs:
-                is_id_ref = is_arete_id(ref) or graph.canonical_id(ref) is not None
-                for target_id in _resolve_reference(ref, card_id, index, graph):
-                    if target_id == card_id or (
-                        not is_id_ref and card_file.get(target_id) == own_file
-                    ):
-                        continue
-                    add_edge(card_id, target_id)
+        _add_dep_edges(card_id, own_file, requires, graph.add_requires, card_file, index, graph)
+        _add_dep_edges(card_id, own_file, related, graph.add_related, card_file, index, graph)
 
 
 def build_graph(vault_root: Path) -> DependencyGraph:

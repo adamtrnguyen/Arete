@@ -245,6 +245,69 @@ class MarkdownParser:
         if cached_nid := self._decode_cached_nid(md_path, idx, entry[1]):
             inventory.append({"nid": cached_nid, "deck": None})
 
+    def _handle_duplicate_id_conflict(
+        self,
+        md_path: Path,
+        idx: int,
+        card: dict[str, Any],
+        card_id: str,
+        deck_frontmatter: str | None,
+        cache: ContentCache,
+        inventory: list[dict[str, str | None]],
+    ) -> None:
+        """Log a duplicate Arete ID conflict and keep its cached nid/deck in prune inventory."""
+        others = ", ".join(self.duplicate_ids[card_id.casefold()])
+        self.logger.error(
+            f"[conflict] {md_path.name} card#{idx}: Arete id {card_id} is declared "
+            f"by {others}. Not syncing these cards; give each card its own id."
+        )
+        deck_this = sanitize(card.get("deck") or deck_frontmatter or "")
+        inventory.append(
+            {
+                "nid": self._cached_nid(md_path, idx, cache),
+                "deck": deck_this or self.default_deck,
+            }
+        )
+
+    def _resolve_card_deck(
+        self, md_path: Path, idx: int, card: dict[str, Any], deck_frontmatter: str | None
+    ) -> str:
+        """Resolve a card's effective deck (card -> file frontmatter -> default)."""
+        # `or`, not a get() default: an empty `deck: ''` on a card takes the file's
+        # deck, not Default.
+        deck_this = sanitize(card.get("deck") or deck_frontmatter or "")
+        if not deck_this:
+            deck_this = self.default_deck
+            self.logger.debug(
+                f"[info] {md_path} card#{idx}: no deck set, using default: {deck_this}"
+            )
+        return deck_this
+
+    def _extract_validated_ids(
+        self,
+        card: dict[str, Any],
+        duplicate_nids: set[str],
+        md_path: Path,
+        idx: int,
+    ) -> tuple[str | None, str | None]:
+        """Extract and validate `(nid, cid)` from a card dict."""
+        anki_block = card.get("anki") if isinstance(card.get("anki"), dict) else {}
+        nid = self.extract_raw_nid(card)
+        cid = sanitize((anki_block or {}).get("cid", "")).strip() or None
+        return self._validate_card_ids(nid, cid, duplicate_nids, md_path, idx)
+
+    def _is_contested_nid(self, nid: str | None, md_path: Path, idx: int) -> bool:
+        """Log an error and return True when `nid` is claimed by cards in multiple files."""
+        if not nid or nid not in self.contested_nids:
+            return False
+        others = ", ".join(self.contested_nids[nid])
+        self.logger.error(
+            f"[conflict] {md_path.name} card#{idx}: anki.nid {nid} is claimed by "
+            f"{others}. Not syncing these cards; keep the anki: block only on the "
+            "card that owns the note."
+        )
+        return True
+
     def _parse_card(
         self,
         md_path: Path,
@@ -263,20 +326,8 @@ class MarkdownParser:
         """Parse one card dict into an AnkiNote, updating `inventory`; None when skipped."""
         card_id = self.declared_id(card)
         if card_id and card_id.casefold() in self.duplicate_ids:
-            # Several cards declare this id: each would claim the others' note.
-            # None is sent; every declared or cached nid stays in the inventory,
-            # so prune keeps the notes.
-            others = ", ".join(self.duplicate_ids[card_id.casefold()])
-            self.logger.error(
-                f"[conflict] {md_path.name} card#{idx}: Arete id {card_id} is declared "
-                f"by {others}. Not syncing these cards; give each card its own id."
-            )
-            deck_this = sanitize(card.get("deck") or deck_frontmatter or "")
-            inventory.append(
-                {
-                    "nid": self._cached_nid(md_path, idx, cache),
-                    "deck": deck_this or self.default_deck,
-                }
+            self._handle_duplicate_id_conflict(
+                md_path, idx, card, card_id, deck_frontmatter, cache, inventory
             )
             return None
 
@@ -294,33 +345,13 @@ class MarkdownParser:
             return None
         media_deps = self._render_fields(fields, md_path, name_index)
 
-        anki_block = card.get("anki") if isinstance(card.get("anki"), dict) else {}
-        nid = self.extract_raw_nid(card)
-        cid = sanitize((anki_block or {}).get("cid", "")).strip() or None
+        nid, cid = self._extract_validated_ids(card, duplicate_nids, md_path, idx)
         start_line = int(card.get("__line__", 0))
-        nid, cid = self._validate_card_ids(nid, cid, duplicate_nids, md_path, idx)
-
-        # `or`, not a get() default: an empty `deck: ''` on a card takes the file's
-        # deck, not Default.
-        deck_this = sanitize(card.get("deck") or deck_frontmatter or "")
-        if not deck_this:
-            deck_this = self.default_deck
-            self.logger.debug(
-                f"[info] {md_path} card#{idx}: no deck set, using default: {deck_this}"
-            )
-
+        deck_this = self._resolve_card_deck(md_path, idx, card, deck_frontmatter)
         # Prune inventory: record the deck even without a nid, so prune keeps the deck.
         inventory.append({"nid": nid, "deck": deck_this})
 
-        if nid and nid in self.contested_nids:
-            # Cards in two files claim one note: sending either would overwrite
-            # the other's. The note stays in the inventory, so prune keeps it.
-            others = ", ".join(self.contested_nids[nid])
-            self.logger.error(
-                f"[conflict] {md_path.name} card#{idx}: anki.nid {nid} is claimed by "
-                f"{others}. Not syncing these cards; keep the anki: block only on the "
-                "card that owns the note."
-            )
+        if self._is_contested_nid(nid, md_path, idx):
             return None
 
         raw_card_id = sanitize(card.get("id", "")).strip()
@@ -331,9 +362,6 @@ class MarkdownParser:
         content_hash = card_content_hash(model, deck_this, card_tags, fields, nid, cid)
         self._protect_cached_nid(md_path, idx, content_hash, cache, inventory)
 
-        # The content cache is written by the pipeline AFTER Anki accepts the note.
-        # Writing it here marked a card as synced before the sync ran, so a failed
-        # sync or a --dry-run left the card permanently skipped.
         return AnkiNote(
             model=model,
             deck=deck_this,

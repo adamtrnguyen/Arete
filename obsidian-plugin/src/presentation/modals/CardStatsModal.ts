@@ -41,26 +41,11 @@ export class CardStatsModal extends Modal {
 		this.settings = settings;
 	}
 
-	onOpen() {
-		const { contentEl, modalEl } = this;
-		contentEl.empty();
-		modalEl.addClass('arete-stats-modal');
-		contentEl.addClass('arete-stats-modal-content');
-		this.setTitle('Card memory insights');
-
+	private renderMemoryStateSection(
+		leftPanel: HTMLElement,
+		states: ReturnType<typeof metricStates>,
+	): void {
 		const c = this.card;
-		const states = metricStates(c, this.settings);
-
-		// Main 2-column layout: Stats on left, Curve on right
-		const mainLayout = contentEl.createDiv({ cls: 'arete-stats-layout' });
-
-		// Left panel: Stats
-		const leftPanel = mainLayout.createDiv({ cls: 'arete-stats-panel' });
-
-		// Right panel: Forgetting Curve
-		const rightPanel = mainLayout.createDiv({ cls: 'arete-curve-panel' });
-
-		// --- Section 1: Memory State ---
 		// difficulty is stored 0..1; difficultyOutOfTen renders it the way Anki shows it
 		this.renderSection(leftPanel, 'Memory state', [
 			{
@@ -79,8 +64,10 @@ export class CardStatsModal extends Modal {
 				state: states.retrievability,
 			},
 		]);
+	}
 
-		// --- Forgetting Curve Visualization (in right panel) ---
+	private renderForgettingPanel(rightPanel: HTMLElement): void {
+		const c = this.card;
 		if (c.stability != null && c.stability > 0.1) {
 			this.renderForgettingCurve(
 				rightPanel,
@@ -89,17 +76,21 @@ export class CardStatsModal extends Modal {
 				c.desiredRetention ?? 0.9,
 				c.decay,
 			);
-		} else {
-			// No meaningful stability yet - show placeholder
-			const placeholder = rightPanel.createDiv({ cls: 'arete-curve-placeholder' });
-			placeholder.createDiv({
-				text: 'Forgetting curve',
-				cls: 'arete-curve-placeholder-title',
-			});
-			placeholder.createDiv({ text: 'Not enough review history' });
+			return;
 		}
+		const placeholder = rightPanel.createDiv({ cls: 'arete-curve-placeholder' });
+		placeholder.createDiv({
+			text: 'Forgetting curve',
+			cls: 'arete-curve-placeholder-title',
+		});
+		placeholder.createDiv({ text: 'Not enough review history' });
+	}
 
-		// --- Section 2: Learning Dynamics (in left panel) ---
+	private renderDynamicsAndHistory(
+		leftPanel: HTMLElement,
+		states: ReturnType<typeof metricStates>,
+	): void {
+		const c = this.card;
 		this.renderSection(leftPanel, 'Learning dynamics', [
 			{
 				label: 'Interval growth',
@@ -125,7 +116,6 @@ export class CardStatsModal extends Modal {
 			},
 		]);
 
-		// --- Section 3: Review History (in left panel) ---
 		this.renderSection(leftPanel, 'Review history', [
 			{
 				label: 'Total lapses',
@@ -142,32 +132,51 @@ export class CardStatsModal extends Modal {
 				value: c.averageTime ? `${(c.averageTime / 1000).toFixed(1)}s` : '-',
 			},
 		]);
+	}
 
-		// Answer Distribution (in left panel)
-		if (c.answerDistribution) {
-			const distribution = c.answerDistribution;
-			const distSection = leftPanel.createDiv({ cls: 'arete-modal-section' });
-			new Setting(distSection).setName('Rating distribution').setHeading();
+	private renderAnswerDistribution(leftPanel: HTMLElement): void {
+		const distribution = this.card.answerDistribution;
+		if (!distribution) return;
+		const distSection = leftPanel.createDiv({ cls: 'arete-modal-section' });
+		new Setting(distSection).setName('Rating distribution').setHeading();
 
-			const distTable = distSection.createDiv({ cls: 'arete-modal-dist' });
-			const ratings = [
-				{ label: 'Again', key: 1 },
-				{ label: 'Hard', key: 2 },
-				{ label: 'Good', key: 3 },
-				{ label: 'Easy', key: 4 },
-			];
-
-			ratings.forEach((r) => {
-				const box = distTable.createDiv({ cls: 'arete-modal-dist-box' });
-				box.createDiv({ text: r.label, cls: 'arete-modal-dist-label' });
-				box.createDiv({
-					text: (distribution[r.key] || 0).toString(),
-					cls: 'arete-modal-dist-count',
-				});
+		const distTable = distSection.createDiv({ cls: 'arete-modal-dist' });
+		const ratings = [
+			{ label: 'Again', key: 1 },
+			{ label: 'Hard', key: 2 },
+			{ label: 'Good', key: 3 },
+			{ label: 'Easy', key: 4 },
+		];
+		ratings.forEach((r) => {
+			const box = distTable.createDiv({ cls: 'arete-modal-dist-box' });
+			box.createDiv({ text: r.label, cls: 'arete-modal-dist-label' });
+			box.createDiv({
+				text: (distribution[r.key] || 0).toString(),
+				cls: 'arete-modal-dist-count',
 			});
-		}
+		});
+	}
 
-		// Flags section
+	onOpen() {
+		const { contentEl, modalEl } = this;
+		contentEl.empty();
+		modalEl.addClass('arete-stats-modal');
+		contentEl.addClass('arete-stats-modal-content');
+		this.setTitle('Card memory insights');
+
+		const c = this.card;
+		const states = metricStates(c, this.settings);
+
+		// Main 2-column layout: Stats on left, Curve on right
+		const mainLayout = contentEl.createDiv({ cls: 'arete-stats-layout' });
+		const leftPanel = mainLayout.createDiv({ cls: 'arete-stats-panel' });
+		const rightPanel = mainLayout.createDiv({ cls: 'arete-curve-panel' });
+
+		this.renderMemoryStateSection(leftPanel, states);
+		this.renderForgettingPanel(rightPanel);
+		this.renderDynamicsAndHistory(leftPanel, states);
+		this.renderAnswerDistribution(leftPanel);
+
 		if (c.isOverlearning) {
 			const alert = contentEl.createDiv({ cls: 'arete-alert' });
 			const title = alert.createDiv({ cls: 'arete-alert-title' });

@@ -132,7 +132,10 @@ class _Frontmatter:
             and node.value
         ):
             last = node.value[-1]
-            node = last[1] if isinstance(node, yaml.MappingNode) else last
+            child = last[1] if isinstance(node, yaml.MappingNode) else last
+            if not isinstance(child, yaml.Node):
+                break
+            node = child
         return node
 
     def _end_row(self, node: yaml.Node) -> int:
@@ -268,20 +271,25 @@ def _scalar(value: str, style: str | None = "insert") -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _norm_card_ids(card: dict[str, Any]) -> None:
+    """Normalize `id`, `anki.nid`, and `anki.cid` in-place to stripped strings."""
+    if "id" in card:
+        card["id"] = sanitize(card["id"]).strip()
+    anki = card.get("anki")
+    if isinstance(anki, dict):
+        for k in ("nid", "cid"):
+            if k in anki:
+                anki[k] = sanitize(anki[k]).strip()
+
+
 def _norm(meta: Any) -> Any:
     """Frontmatter without line numbers, its ids compared as the parser reads them."""
     meta = scrub_internal_keys(meta)
     cards = meta.get("cards") if isinstance(meta, dict) else None
-    for card in cards if isinstance(cards, list) else []:
-        if not isinstance(card, dict):
-            continue
-        if "id" in card:
-            card["id"] = sanitize(card["id"]).strip()
-        anki = card.get("anki")
-        if isinstance(anki, dict):
-            for k in ("nid", "cid"):
-                if k in anki:
-                    anki[k] = sanitize(anki[k]).strip()
+    if isinstance(cards, list):
+        for card in cards:
+            if isinstance(card, dict):
+                _norm_card_ids(card)
     return meta
 
 
@@ -371,6 +379,24 @@ class _Located:
     end: int
 
 
+def _compose_frontmatter_root(raw_yaml: str) -> tuple[str, yaml.MappingNode]:
+    """Compose `raw_yaml` into a block mapping node, retrying with structural tabs expanded."""
+    read_yaml = raw_yaml
+    try:
+        try:
+            root = compose_yaml(raw_yaml)
+        except yaml.scanner.ScannerError as err:
+            if "\t" not in raw_yaml or "\\t" not in (err.problem or ""):
+                raise
+            read_yaml = replace_structural_tabs(raw_yaml)
+            root = compose_yaml(read_yaml)
+    except yaml.YAMLError as err:
+        raise _Refused(f"the frontmatter does not parse for editing: {err}") from err
+    if not isinstance(root, yaml.MappingNode) or root.flow_style:
+        raise _Refused("the frontmatter is not a block mapping")
+    return read_yaml, root
+
+
 def _locate(text: str, preparsed: tuple[dict[str, Any], str] | None = None) -> _Located:
     """The parse of `text` and the nodes of its `cards`, or _Refused for the whole file."""
     meta, body = preparsed if preparsed is not None else parse_frontmatter(text)
@@ -383,21 +409,7 @@ def _locate(text: str, preparsed: tuple[dict[str, Any], str] | None = None) -> _
     if end is None:
         raise _Refused("the frontmatter has no closing `---`")
     rows = lines[1:end]
-    raw_yaml = "\n".join(rows)
-    read_yaml = raw_yaml
-    try:
-        try:
-            root = compose_yaml(raw_yaml)
-        except yaml.scanner.ScannerError as err:
-            if "\t" in raw_yaml and "\\t" in (err.problem or ""):
-                read_yaml = replace_structural_tabs(raw_yaml)
-                root = compose_yaml(read_yaml)
-            else:
-                raise
-    except yaml.YAMLError as err:
-        raise _Refused(f"the frontmatter does not parse for editing: {err}") from err
-    if not isinstance(root, yaml.MappingNode) or root.flow_style:
-        raise _Refused("the frontmatter is not a block mapping")
+    read_yaml, root = _compose_frontmatter_root("\n".join(rows))
     fm = _Frontmatter(rows, read_yaml.split("\n"), root)
     seq = fm.keys(root).get("cards", (None, None))[1]
     if not isinstance(seq, yaml.SequenceNode) or len(seq.value) != len(cards):
@@ -405,6 +417,18 @@ def _locate(text: str, preparsed: tuple[dict[str, Any], str] | None = None) -> _
     if seq.flow_style:
         raise _Refused("`cards` is written in flow style (`[...]`)")
     return _Located(meta, body, cards, fm, seq, bom, lines, end)
+
+
+def _plan_card_edits(at: _Located, edits: Sequence[CardIds]) -> dict[int, str]:
+    """Plan every edit in `edits` against `at`; return refused card indices mapped to reasons."""
+    refused: dict[int, str] = {}
+    for e in edits:
+        card = at.cards[e.index] if 0 <= e.index < len(at.cards) else None
+        try:
+            _plan(at.fm, at.seq, card, e)
+        except _Refused as err:
+            refused[e.index] = str(err)
+    return refused
 
 
 def write_card_ids(
@@ -425,13 +449,7 @@ def write_card_ids(
     except _Refused as err:
         return IdWrite(text, {e.index: str(err) for e in edits})
 
-    refused: dict[int, str] = {}
-    for e in edits:
-        card = at.cards[e.index] if 0 <= e.index < len(at.cards) else None
-        try:
-            _plan(at.fm, at.seq, card, e)
-        except _Refused as err:
-            refused[e.index] = str(err)
+    refused = _plan_card_edits(at, edits)
     if refused or not (at.fm.replaces or at.fm.inserts):
         return IdWrite(text, refused)
 

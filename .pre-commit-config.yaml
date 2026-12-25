@@ -30,13 +30,15 @@ repos:
         args: [--fix]
       - id: ruff-format
 
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
-    hooks:
-      - id: gitleaks
-
   - repo: local
     hooks:
+      - id: gitleaks
+        name: gitleaks secret scan (staged changes)
+        entry: gitleaks protect --staged --no-banner --config .gitleaks.toml
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
       # THE GATE ITSELF -- `just qa`, not a list of what qa contains: naming the recipe means hook
       # and gate cannot disagree. On pre-push, not each commit, because the tests are most of the
       # cost.

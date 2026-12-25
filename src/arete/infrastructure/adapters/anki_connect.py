@@ -115,6 +115,20 @@ class ConnectNoteSession(NoteStoreSession):
                 out[nid] = _held(info, homes)
         return out
 
+    @staticmethod
+    def _record_home_decks(
+        chunk: list[int],
+        reply: list[Any],
+        homes: dict[int, tuple[str | None, bool | None, int | None]],
+    ) -> None:
+        """Populate `homes` entries from one `getHomeDecks` chunk response."""
+        for cid, home in zip(chunk, reply, strict=True):
+            if not home:
+                continue
+            raw_ord = home.get("ord")
+            ord_ = raw_ord if type(raw_ord) is int else None
+            homes[cid] = (home.get("homeDeck"), bool(home.get("filteredDeck")), ord_)
+
     async def _homes_of(
         self, cids: list[int]
     ) -> dict[int, tuple[str | None, bool | None, int | None]]:
@@ -124,11 +138,7 @@ class ConnectNoteSession(NoteStoreSession):
             chunk = [int(c) for c in cids[i : i + CHUNK_SIZE]]
             try:
                 reply = await self._client.invoke("getHomeDecks", cards=chunk)
-                for cid, home in zip(chunk, reply, strict=True):
-                    if home:
-                        raw_ord = home.get("ord")
-                        ord_ = raw_ord if type(raw_ord) is int else None
-                        homes[cid] = (home.get("homeDeck"), bool(home.get("filteredDeck")), ord_)
+                self._record_home_decks(chunk, reply, homes)
             except Exception as e:
                 if outdated := _outdated("getHomeDecks", e):
                     raise outdated from e
@@ -485,6 +495,21 @@ class AnkiConnectAdapter(AnkiBridge):
             self.logger.error(f"Failed to open Anki browser: {e}")
             return False
 
+    @staticmethod
+    def _append_chunk_cids(
+        chunk: list[str], replies: list[Any], seen: set[int], cids_ordered: list[int]
+    ) -> None:
+        """Validate `findCards` replies for `chunk` and append unique CIDs in order."""
+        for aid, reply in zip(chunk, replies, strict=True):
+            if isinstance(reply, Exception):
+                raise RuntimeError(f"looking up the cards of {aid} failed: {reply}") from reply
+            if not isinstance(reply, list):
+                raise RuntimeError(f"looking up the cards of {aid} failed: {reply}")
+            for cid in reply:
+                if cid not in seen:
+                    seen.add(cid)
+                    cids_ordered.append(cid)
+
     async def get_card_ids_for_arete_ids(
         self, arete_ids: list[str], *, deck_name: str | None = None
     ) -> list[int]:
@@ -506,15 +531,7 @@ class AnkiConnectAdapter(AnkiBridge):
                 ],
                 results=True,
             )
-            for aid, reply in zip(chunk, replies, strict=True):
-                if isinstance(reply, Exception):
-                    raise RuntimeError(f"looking up the cards of {aid} failed: {reply}") from reply
-                if not isinstance(reply, list):
-                    raise RuntimeError(f"looking up the cards of {aid} failed: {reply}")
-                for cid in reply:
-                    if cid not in seen:
-                        seen.add(cid)
-                        cids_ordered.append(cid)
+            self._append_chunk_cids(chunk, replies, seen, cids_ordered)
         return cids_ordered
 
     async def create_topo_deck(

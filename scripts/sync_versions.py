@@ -85,20 +85,23 @@ def sync_json(path: Path, version: str, check: bool) -> str | None:
     return f"{path.relative_to(ROOT)}: {', '.join(drifted)} -> {version}"
 
 
-def check_anki_pin_parity(anki_ver: str) -> list[str]:
-    """Verify Dockerfile and arete_ankiconnect match pyproject.toml's pinned Anki version."""
+def _check_dockerfile_anki_pins(anki_ver: str) -> list[str]:
+    """Verify `anki` and `aqt` pins in `docker/Dockerfile` match `anki_ver`."""
+    if not DOCKERFILE.exists():
+        return []
+    docker_text = DOCKERFILE.read_text(encoding="utf-8")
     mismatches: list[str] = []
-    parts = tuple(int(p) for p in anki_ver.split("."))
-    point_version = parts[0] * 10000 + parts[1] * 100 + parts[2]
+    for pkg in ("anki", r"aqt(?:\[qt6\])?"):
+        match = re.search(rf"{pkg}==(\d+\.\d+\.\d+)", docker_text)
+        if not match or match.group(1) != anki_ver:
+            found = match.group(1) if match else "missing"
+            mismatches.append(f"docker/Dockerfile ({pkg}): {found} != {anki_ver}")
+    return mismatches
 
-    if DOCKERFILE.exists():
-        docker_text = DOCKERFILE.read_text(encoding="utf-8")
-        for pkg in ("anki", r"aqt(?:\[qt6\])?"):
-            match = re.search(rf"{pkg}==(\d+\.\d+\.\d+)", docker_text)
-            if not match or match.group(1) != anki_ver:
-                found = match.group(1) if match else "missing"
-                mismatches.append(f"docker/Dockerfile ({pkg}): {found} != {anki_ver}")
 
+def _check_addon_anki_pins(parts: tuple[int, ...], point_version: int) -> list[str]:
+    """Verify `arete_ankiconnect/__init__.py` and `manifest.json` match the pinned Anki version."""
+    mismatches: list[str] = []
     if ADDON_INIT.exists():
         init_text = ADDON_INIT.read_text(encoding="utf-8")
         match = re.search(r"anki_version\s*<\s*\((\d+),\s*(\d+),\s*(\d+)\)", init_text)
@@ -114,6 +117,13 @@ def check_anki_pin_parity(anki_ver: str) -> list[str]:
                 f"{manifest.get('min_point_version')} != {point_version}"
             )
     return mismatches
+
+
+def check_anki_pin_parity(anki_ver: str) -> list[str]:
+    """Verify Dockerfile and arete_ankiconnect match pyproject.toml's pinned Anki version."""
+    parts = tuple(int(p) for p in anki_ver.split("."))
+    point_version = parts[0] * 10000 + parts[1] * 100 + parts[2]
+    return _check_dockerfile_anki_pins(anki_ver) + _check_addon_anki_pins(parts, point_version)
 
 
 def sync_root_manifest(version: str, check: bool) -> str | None:

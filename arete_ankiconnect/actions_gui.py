@@ -15,75 +15,65 @@ class GuiActions:
     def version(self):
         return util.setting("apiVersion")
 
+    def _build_permission_dialog(self, origin):
+        """Construct the modal prompt asking the user whether to grant `origin` access."""
+        msg = QMessageBox(None)
+        msg.setWindowTitle("A website wants to access to Anki")
+        msg.setText(
+            f'"{origin}" requests permission to use Anki through AnkiConnect. '
+            "Do you want to give it access?"
+        )
+        msg.setInformativeText(
+            "By granting permission, you'll allow the website to modify your collection "
+            "on your behalf, including the execution of destructive actions such as deck "
+            "deletion."
+        )
+        msg.setWindowIcon(self.window().windowIcon())
+        msg.setIcon(QMessageBox.Icon.Question)
+        msg.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        msg.setDefaultButton(QMessageBox.StandardButton.No)
+        msg.setCheckBox(QCheckBox(text=f'Ignore further requests from "{origin}"', parent=msg))
+        msg.setWindowFlags(Qt.WindowType.WindowStaysOnTopHint)
+        return msg
+
+    @staticmethod
+    def _append_origin_setting(setting_key, origin):
+        """Persist `origin` in add-on config list `setting_key` if not already present."""
+        config = aqt.mw.addonManager.getConfig(__name__) or {}
+        origin_list = util.setting(setting_key)
+        if origin not in origin_list:
+            origin_list.append(origin)
+        config[setting_key] = origin_list
+        aqt.mw.addonManager.writeConfig(__name__, config)
+
+    @staticmethod
+    def _granted_permission_reply():
+        return {
+            "permission": "granted",
+            "requireApikey": bool(util.setting("apiKey")),
+            "version": util.setting("apiVersion"),
+        }
+
     @util.api()
     def requestPermission(self, origin, allowed):
-        results = {"permission": "denied"}
         origin = origin.replace("\r", "").replace("\n", "") if isinstance(origin, str) else ""
-
         if allowed:
-            results = {
-                "permission": "granted",
-                "requireApikey": bool(util.setting("apiKey")),
-                "version": util.setting("apiVersion"),
-            }
+            return self._granted_permission_reply()
+        if not origin or origin in util.setting("ignoreOriginList") or self._permissionPromptOpen:
+            return {"permission": "denied"}
 
-        elif not origin or origin in util.setting("ignoreOriginList") or self._permissionPromptOpen:
-            pass  # defaults to denied
-
-        else:
-            self._permissionPromptOpen = True
-            try:
-                msg = QMessageBox(None)
-                msg.setWindowTitle("A website wants to access to Anki")
-                msg.setText(
-                    f'"{origin}" requests permission to use Anki through AnkiConnect. '
-                    "Do you want to give it access?"
-                )
-                msg.setInformativeText(
-                    "By granting permission, you'll allow the website to modify your collection "
-                    "on your behalf, including the execution of destructive actions such as deck "
-                    "deletion."
-                )
-                msg.setWindowIcon(self.window().windowIcon())
-                msg.setIcon(QMessageBox.Icon.Question)
-                msg.setStandardButtons(
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-                )
-                msg.setDefaultButton(QMessageBox.StandardButton.No)
-                msg.setCheckBox(
-                    QCheckBox(text=f'Ignore further requests from "{origin}"', parent=msg)
-                )
-                msg.setWindowFlags(Qt.WindowType.WindowStaysOnTopHint)
-                pressedButton = msg.exec()
-
-                if pressedButton == QMessageBox.StandardButton.Yes:
-                    config = aqt.mw.addonManager.getConfig(__name__) or {}
-                    cors_list = util.setting("webCorsOriginList")
-                    if origin not in cors_list:
-                        cors_list.append(origin)
-                    config["webCorsOriginList"] = cors_list
-                    aqt.mw.addonManager.writeConfig(__name__, config)
-                    results = {
-                        "permission": "granted",
-                        "requireApikey": bool(util.setting("apiKey")),
-                        "version": util.setting("apiVersion"),
-                    }
-
-                elif (
-                    origin
-                    and pressedButton == QMessageBox.StandardButton.No
-                    and msg.checkBox().isChecked()
-                ):
-                    config = aqt.mw.addonManager.getConfig(__name__) or {}
-                    ignore_list = util.setting("ignoreOriginList")
-                    if origin not in ignore_list:
-                        ignore_list.append(origin)
-                    config["ignoreOriginList"] = ignore_list
-                    aqt.mw.addonManager.writeConfig(__name__, config)
-            finally:
-                self._permissionPromptOpen = False
-
-        return results
+        self._permissionPromptOpen = True
+        try:
+            msg = self._build_permission_dialog(origin)
+            pressedButton = msg.exec()
+            if pressedButton == QMessageBox.StandardButton.Yes:
+                self._append_origin_setting("webCorsOriginList", origin)
+                return self._granted_permission_reply()
+            if pressedButton == QMessageBox.StandardButton.No and msg.checkBox().isChecked():
+                self._append_origin_setting("ignoreOriginList", origin)
+            return {"permission": "denied"}
+        finally:
+            self._permissionPromptOpen = False
 
     @util.api()
     def getProfiles(self):

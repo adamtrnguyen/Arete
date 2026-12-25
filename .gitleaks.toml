@@ -1,0 +1,10 @@
+title = "arete secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Non-repo/untracked runtime directories, venvs, build artifacts, and caches"
+paths = [
+    '''(^|/)(\.env(\..*)?|\.venv|node_modules|obsidian-plugin/node_modules|obsidian-plugin/coverage|obsidian-plugin/main\.js|dist|release_artifacts|site|docker/anki_data|\.git|\.pytest_cache|\.ruff_cache|\.grimp_cache|\.import_linter_cache|\.complexipy_cache|\.hypothesis)(/|$)''',
+]

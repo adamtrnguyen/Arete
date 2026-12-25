@@ -248,6 +248,21 @@ def _split_markdown_image_target(raw: str) -> tuple[str, str]:
     return target, title_suffix
 
 
+def _record_media_dep(
+    cand: Path,
+    media_name: str,
+    deps: list[dict[str, Any]] | None,
+    logger: logging.Logger,
+) -> None:
+    """Append a media dependency snapshot for `cand` when `deps` tracking is enabled."""
+    if deps is None:
+        return
+    try:
+        deps.append(snapshot_media_dep(cand, media_name))
+    except OSError as e:
+        logger.warning(f"[media] failed to snapshot '{cand}': {e}")
+
+
 def _copy_first_existing(
     candidates: list[Path],
     anki_media_dir: Path,
@@ -263,11 +278,7 @@ def _copy_first_existing(
             continue
         media_name = _copy_to_anki_media(cand, anki_media_dir, logger, dry_run=dry_run)
         if media_name:
-            if deps is not None:
-                try:
-                    deps.append(snapshot_media_dep(cand, media_name))
-                except OSError as e:
-                    logger.warning(f"[media] failed to snapshot '{cand}': {e}")
+            _record_media_dep(cand, media_name, deps, logger)
             return media_name
         if warn_on_copy_fail:
             logger.warning(f"[media] Copy failed for '{cand}'")

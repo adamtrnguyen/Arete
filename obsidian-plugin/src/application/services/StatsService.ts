@@ -215,12 +215,11 @@ export class StatsService {
 		return results.sort((a, b) => b.score - a.score);
 	}
 
-	getAggregatedStats(concepts: ConceptStats[]): StatsNode {
-		// 1. Create Root
-		const root: StatsNode = {
-			title: 'Vault',
+	private createFolderNode(title: string, deckName: string): StatsNode {
+		return {
+			title,
 			filePath: '',
-			deckName: 'All',
+			deckName,
 			isLeaf: false,
 			children: [],
 			count: 0,
@@ -232,94 +231,80 @@ export class StatsService {
 			problematicCount: 0,
 			score: 0,
 		};
+	}
 
-		// 2. Build Tree Structure
-		// Map deck names to nodes for quick lookup
-		const deckMap = new Map<string, StatsNode>();
-		const leafMetricCounts = new WeakMap<
-			StatsNode,
-			{ diff: number; stab: number; ret: number }
-		>();
-		deckMap.set('All', root); // 'All' concept is abstract root
-
-		for (const c of concepts) {
-			// Determine deck hierarchy
-			const deckPath =
-				c.primaryDeck && c.primaryDeck !== 'Unknown' ? c.primaryDeck : 'Default';
-			const parts = deckPath.split('::');
-
-			let currentPath = '';
-			let parent = root;
-
-			// Traverse/Create Deck Nodes
-			for (const part of parts) {
-				const fullPath = currentPath ? `${currentPath}::${part}` : part;
-
-				if (!deckMap.has(fullPath)) {
-					const deckNode: StatsNode = {
-						title: part,
-						filePath: '', // Folder
-						deckName: fullPath,
-						isLeaf: false,
-						children: [],
-						count: 0,
-						lapses: 0,
-						difficulty: null,
-						stability: null,
-						retrievability: null,
-						stateCounts: emptyCardStateCounts(),
-						problematicCount: 0,
-						score: 0,
-					};
-					parent.children.push(deckNode);
-					deckMap.set(fullPath, deckNode);
-					parent = deckNode;
-				} else {
-					parent = deckMap.get(fullPath)!;
-				}
-				currentPath = fullPath;
+	private ensureDeckNode(
+		root: StatsNode,
+		deckMap: Map<string, StatsNode>,
+		deckPath: string,
+	): StatsNode {
+		let currentPath = '';
+		let parent = root;
+		for (const part of deckPath.split('::')) {
+			const fullPath = currentPath ? `${currentPath}::${part}` : part;
+			let node = deckMap.get(fullPath);
+			if (!node) {
+				node = this.createFolderNode(part, fullPath);
+				parent.children.push(node);
+				deckMap.set(fullPath, node);
 			}
+			parent = node;
+			currentPath = fullPath;
+		}
+		return parent;
+	}
 
-			// Add File Node (Leaf) to the specific deck
-			const diffCount = c.countDifficulty || 0;
-			const stabCount = c.countStability || 0;
-			const retCount = c.countRetrievability || 0;
-			const diff = diffCount > 0 ? (c.sumDifficulty || 0) / diffCount : null;
-			const stab = stabCount > 0 ? (c.sumStability || 0) / stabCount : null;
-			const ret = retCount > 0 ? (c.sumRetrievability || 0) / retCount : null;
-
-			// Each card is judged once, with the same function the gutter uses.
-			const stateCounts = emptyCardStateCounts();
-			for (const card of uniqueCardStats(c.cardStats)) {
-				const { state } = cardState(card, true, this.settings);
-				if (state !== 'muted') stateCounts[state]++;
-			}
-
-			const leaf: StatsNode = {
+	private buildConceptLeaf(
+		c: ConceptStats,
+		deckName: string,
+	): { leaf: StatsNode; counts: { diff: number; stab: number; ret: number } } {
+		const diffCount = c.countDifficulty || 0;
+		const stabCount = c.countStability || 0;
+		const retCount = c.countRetrievability || 0;
+		const stateCounts = emptyCardStateCounts();
+		for (const card of uniqueCardStats(c.cardStats)) {
+			const { state } = cardState(card, true, this.settings);
+			if (state !== 'muted') stateCounts[state]++;
+		}
+		return {
+			counts: { diff: diffCount, stab: stabCount, ret: retCount },
+			leaf: {
 				title: c.fileName.replace(/\.md$/, ''),
 				filePath: c.filePath,
-				deckName: currentPath,
+				deckName,
 				isLeaf: true,
 				children: [],
 				count: c.totalCards,
 				lapses: c.totalLapses,
-				difficulty: diff,
-				stability: stab,
-				retrievability: ret,
+				difficulty: diffCount > 0 ? (c.sumDifficulty || 0) / diffCount : null,
+				stability: stabCount > 0 ? (c.sumStability || 0) / stabCount : null,
+				retrievability: retCount > 0 ? (c.sumRetrievability || 0) / retCount : null,
 				stateCounts,
 				problematicCount: c.problematicCardsCount,
 				score: c.score,
-			};
-			leafMetricCounts.set(leaf, { diff: diffCount, stab: stabCount, ret: retCount });
+			},
+		};
+	}
+
+	getAggregatedStats(concepts: ConceptStats[]): StatsNode {
+		const root = this.createFolderNode('Vault', 'All');
+		const deckMap = new Map<string, StatsNode>([['All', root]]);
+		const leafMetricCounts = new WeakMap<
+			StatsNode,
+			{ diff: number; stab: number; ret: number }
+		>();
+
+		for (const c of concepts) {
+			const deckPath =
+				c.primaryDeck && c.primaryDeck !== 'Unknown' ? c.primaryDeck : 'Default';
+			const parent = this.ensureDeckNode(root, deckMap, deckPath);
+			const { leaf, counts } = this.buildConceptLeaf(c, parent.deckName);
+			leafMetricCounts.set(leaf, counts);
 			parent.children.push(leaf);
 		}
 
-		// 3. Aggregate Metrics (Post-Order Traversal)
 		this.aggregateNode(root, leafMetricCounts);
-
-		// 4. Sort (Optional: by score or name)
 		this.sortTree(root);
-
 		return root;
 	}
 

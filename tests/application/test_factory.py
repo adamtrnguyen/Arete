@@ -1,9 +1,14 @@
 """Tests for arete.composition.factory — adapter selection logic."""
 
+import json
+import sqlite3
+import subprocess
+import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
+import respx
 
 from arete.application.config import AppConfig
 from arete.composition.factory import (
@@ -14,25 +19,45 @@ from arete.composition.factory import (
     opened_vault_service,
 )
 from arete.infrastructure.adapters.anki_connect import AnkiConnectAdapter
-from arete.infrastructure.adapters.anki_connect_client import AnkiConnectClient
+from arete.infrastructure.adapters.anki_connect_client import AnkiConnectAuthError
 from arete.infrastructure.adapters.anki_direct import AnkiDirectAdapter
 from arete.infrastructure.adapters.stats import ConnectStatsRepository, DirectStatsRepository
 from arete.infrastructure.persistence.cache import ContentCache
 
 
-def _make_config(**overrides) -> MagicMock:
-    """Create a mock AppConfig with sensible defaults."""
-    config = MagicMock(spec=AppConfig)
-    config.backend = overrides.get("backend", "auto")
-    config.anki_connect_url = overrides.get("anki_connect_url", "http://127.0.0.1:8765")
-    config.anki_connect_api_key = overrides.get("anki_connect_api_key", None)
-    config.anki_base = overrides.get("anki_base", Path("/fake/anki"))
-    config.vault_root = overrides.get("vault_root", Path("/fake/vault"))
-    config.root_input = overrides.get("root_input", Path("/fake/vault/note.md"))
-    config.clear_cache = overrides.get("clear_cache", False)
-    config.cache_db = overrides.get("cache_db", None)
-    config.force = overrides.get("force", False)
-    return config
+class _ClosableFake:
+    """Minimal typed async-closable resource double."""
+
+    def __init__(self) -> None:
+        self.closed = 0
+
+    async def close(self) -> None:
+        self.closed += 1
+
+
+def _make_config(**overrides) -> AppConfig:
+    """Create a real AppConfig with deterministic defaults."""
+    defaults = {
+        "backend": "auto",
+        "anki_connect_url": "http://127.0.0.1:8765",
+        "anki_connect_api_key": None,
+        "anki_base": Path("/fake/anki"),
+        "vault_root": Path("/fake/vault"),
+        "root_input": Path("/fake/vault/note.md"),
+        "clear_cache": False,
+        "cache_db": None,
+        "force": False,
+    }
+    defaults.update(overrides)
+    return AppConfig(**defaults)
+
+
+def _mock_ankiconnect_version(url: str, *, responsive: bool) -> respx.Route:
+    if responsive:
+        return respx.post(url).mock(
+            return_value=httpx.Response(200, json={"result": 6, "error": None})
+        )
+    return respx.post(url).mock(side_effect=httpx.ConnectError("Connection refused"))
 
 
 # ---------- get_anki_bridge ----------
@@ -41,66 +66,73 @@ def _make_config(**overrides) -> MagicMock:
 @pytest.mark.asyncio
 async def test_get_anki_bridge_manual_ankiconnect():
     """When backend='ankiconnect', returns AnkiConnectAdapter without checking responsiveness."""
-    config = _make_config(backend="ankiconnect")
-    bridge = await get_anki_bridge(config)
-    assert isinstance(bridge, AnkiConnectAdapter)
+    bridge = await get_anki_bridge(_make_config(backend="ankiconnect"))
+    try:
+        assert isinstance(bridge, AnkiConnectAdapter)
+    finally:
+        await bridge.close()
 
 
 @pytest.mark.asyncio
 async def test_get_anki_bridge_manual_direct():
     """When backend='direct', returns AnkiDirectAdapter without checking responsiveness."""
-    config = _make_config(backend="direct")
-    bridge = await get_anki_bridge(config)
-    assert isinstance(bridge, AnkiDirectAdapter)
+    bridge = await get_anki_bridge(_make_config(backend="direct"))
+    try:
+        assert isinstance(bridge, AnkiDirectAdapter)
+    finally:
+        await bridge.close()
 
 
 @pytest.mark.asyncio
+@respx.mock
 async def test_get_anki_bridge_auto_ankiconnect_responsive():
     """When backend='auto' and AnkiConnect is responsive, returns AnkiConnectAdapter."""
-    config = _make_config(backend="auto")
-
-    with patch.object(
-        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=True
-    ):
-        bridge = await get_anki_bridge(config)
+    route = _mock_ankiconnect_version("http://127.0.0.1:8765", responsive=True)
+    bridge = await get_anki_bridge(_make_config(backend="auto"))
+    try:
         assert isinstance(bridge, AnkiConnectAdapter)
+        assert route.call_count == 1
+    finally:
+        await bridge.close()
 
 
 @pytest.mark.asyncio
+@respx.mock
 async def test_get_anki_bridge_auto_ankiconnect_not_responsive():
     """When backend='auto' and AnkiConnect is NOT responsive, falls back to AnkiDirectAdapter."""
-    config = _make_config(backend="auto")
-
-    with patch.object(
-        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=False
-    ):
-        bridge = await get_anki_bridge(config)
+    _mock_ankiconnect_version("http://127.0.0.1:8765", responsive=False)
+    bridge = await get_anki_bridge(_make_config(backend="auto"))
+    try:
         assert isinstance(bridge, AnkiDirectAdapter)
+    finally:
+        await bridge.close()
 
 
 @pytest.mark.asyncio
+@respx.mock
 async def test_get_anki_bridge_auto_uses_configured_url():
     """Auto mode creates AnkiConnectAdapter with the configured URL."""
-    config = _make_config(backend="auto", anki_connect_url="http://10.0.0.1:9999")
-
-    with patch.object(
-        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=True
-    ) as mock_resp:
-        bridge = await get_anki_bridge(config)
+    url = "http://10.0.0.1:9999"
+    route = _mock_ankiconnect_version(url, responsive=True)
+    bridge = await get_anki_bridge(_make_config(backend="auto", anki_connect_url=url))
+    try:
         assert isinstance(bridge, AnkiConnectAdapter)
-        assert bridge.url == "http://10.0.0.1:9999"
-        mock_resp.assert_awaited_once()
+        assert bridge.url == url
+        assert route.call_count == 1
+    finally:
+        await bridge.close()
 
 
 @pytest.mark.asyncio
 async def test_get_anki_bridge_direct_uses_anki_base():
     """Direct mode passes anki_base from config to the adapter."""
     anki_base = Path("/custom/anki/base")
-    config = _make_config(backend="direct", anki_base=anki_base)
-
-    bridge = await get_anki_bridge(config)
-    assert isinstance(bridge, AnkiDirectAdapter)
-    assert bridge.anki_base == anki_base
+    bridge = await get_anki_bridge(_make_config(backend="direct", anki_base=anki_base))
+    try:
+        assert isinstance(bridge, AnkiDirectAdapter)
+        assert bridge.anki_base == anki_base
+    finally:
+        await bridge.close()
 
 
 # ---------- get_stats_repo ----------
@@ -109,55 +141,69 @@ async def test_get_anki_bridge_direct_uses_anki_base():
 @pytest.mark.asyncio
 async def test_get_stats_repo_ankiconnect():
     """When backend='ankiconnect', returns ConnectStatsRepository."""
-    config = _make_config(backend="ankiconnect", anki_connect_url="http://127.0.0.1:8765")
-    repo = await get_stats_repo(config)
-    assert isinstance(repo, ConnectStatsRepository)
-    assert repo.url == "http://127.0.0.1:8765"
+    repo = await get_stats_repo(
+        _make_config(backend="ankiconnect", anki_connect_url="http://127.0.0.1:8765")
+    )
+    try:
+        assert isinstance(repo, ConnectStatsRepository)
+        assert repo.url == "http://127.0.0.1:8765"
+    finally:
+        await repo.close()
 
 
 @pytest.mark.asyncio
 async def test_get_stats_repo_direct():
     """When backend='direct', returns DirectStatsRepository."""
-    config = _make_config(backend="direct", anki_base=Path("/fake/anki"))
-    repo = await get_stats_repo(config)
-    assert isinstance(repo, DirectStatsRepository)
+    repo = await get_stats_repo(_make_config(backend="direct", anki_base=Path("/fake/anki")))
+    try:
+        assert isinstance(repo, DirectStatsRepository)
+    finally:
+        await repo.close()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("answers", "expected"), [(True, ConnectStatsRepository), (False, DirectStatsRepository)]
 )
+@respx.mock
 async def test_get_stats_repo_auto_uses_ankiconnect_when_anki_answers(answers, expected):
     """With Anki open the collection is held, so auto must go through the add-on."""
-    config = _make_config(backend="auto")
-    with patch.object(
-        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=answers
-    ):
-        repo = await get_stats_repo(config)
-    assert isinstance(repo, expected)
+    _mock_ankiconnect_version("http://127.0.0.1:8765", responsive=answers)
+    repo = await get_stats_repo(_make_config(backend="auto"))
+    try:
+        assert isinstance(repo, expected)
+    finally:
+        await repo.close()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend", ["auto", "ankiconnect", "direct"])
 @pytest.mark.parametrize("answers", [True, False])
+@respx.mock
 async def test_the_stats_reach_anki_the_way_the_bridge_does(backend, answers):
+    _mock_ankiconnect_version("http://127.0.0.1:8765", responsive=answers)
     config = _make_config(backend=backend)
-    with patch.object(
-        AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=answers
-    ):
-        bridge = await get_anki_bridge(config)
-        repo = await get_stats_repo(config)
-    over_connect = isinstance(bridge, AnkiConnectAdapter)
-    assert isinstance(repo, ConnectStatsRepository) == over_connect
+    bridge = await get_anki_bridge(config)
+    repo = await get_stats_repo(config)
+    try:
+        over_connect = isinstance(bridge, AnkiConnectAdapter)
+        assert isinstance(repo, ConnectStatsRepository) == over_connect
+    finally:
+        await bridge.close()
+        await repo.close()
 
 
 @pytest.mark.asyncio
 async def test_get_stats_repo_ankiconnect_none_url_uses_default():
     """When backend='ankiconnect' and URL is None, uses shared 127.0.0.1 default."""
-    config = _make_config(backend="ankiconnect", anki_connect_url=None)
+    config = _make_config(backend="ankiconnect")
+    config.anki_connect_url = None  # type: ignore[assignment]
     repo = await get_stats_repo(config)
-    assert isinstance(repo, ConnectStatsRepository)
-    assert repo.url == "http://127.0.0.1:8765"
+    try:
+        assert isinstance(repo, ConnectStatsRepository)
+        assert repo.url == "http://127.0.0.1:8765"
+    finally:
+        await repo.close()
 
 
 # ---------- opened_vault_service ----------
@@ -199,8 +245,6 @@ def test_opened_vault_service_clear_cache(tmp_path):
 
 
 def test_opened_vault_service_uses_root_input_and_closes_cache(tmp_path):
-    import sqlite3
-
     single = tmp_path / "one.md"
     single.write_text("# x\n", encoding="utf-8")
     db = tmp_path / "c.db"
@@ -213,51 +257,55 @@ def test_opened_vault_service_uses_root_input_and_closes_cache(tmp_path):
 
 
 @pytest.mark.asyncio
+@respx.mock
 async def test_get_stats_repo_reuses_probed_client_without_double_probe():
-    """Auto mode probes once and hands the same AnkiConnectClient to ConnectStatsRepository."""
-    config = _make_config(backend="auto", anki_connect_url="http://127.0.0.1:8765")
-    with (
-        patch.object(
-            AnkiConnectClient, "is_responsive", new_callable=AsyncMock, return_value=True
-        ) as mock_probe,
-        patch.object(AnkiConnectClient, "close", new_callable=AsyncMock) as mock_close,
-    ):
-        repo = await get_stats_repo(config)
+    """Auto mode probes once and hands the same open AnkiConnectClient to ConnectStatsRepository."""
+    route = _mock_ankiconnect_version("http://127.0.0.1:8765", responsive=True)
+    repo = await get_stats_repo(
+        _make_config(backend="auto", anki_connect_url="http://127.0.0.1:8765")
+    )
+    try:
         assert isinstance(repo, ConnectStatsRepository)
-        mock_probe.assert_awaited_once()
-        mock_close.assert_not_awaited()
-    await repo.close()
+        assert route.call_count == 1
+        assert repo.client._client is not None
+        assert not repo.client._client.is_closed
+    finally:
+        await repo.close()
+    assert repo.client._client is None
 
 
 @pytest.mark.asyncio
-async def test_opened_anki_bridge_closes_on_exit():
+async def test_opened_anki_bridge_closes_on_exit(monkeypatch):
     config = _make_config(backend="direct")
-    fake_bridge = MagicMock()
-    fake_bridge.close = AsyncMock()
-    with patch("arete.composition.factory.get_anki_bridge", AsyncMock(return_value=fake_bridge)):
-        async with opened_anki_bridge(config) as bridge:
-            assert bridge is fake_bridge
-            fake_bridge.close.assert_not_awaited()
-    fake_bridge.close.assert_awaited_once()
+    fake_bridge = _ClosableFake()
+
+    async def fake_get_bridge(_cfg: AppConfig):
+        return fake_bridge
+
+    monkeypatch.setattr("arete.composition.factory.get_anki_bridge", fake_get_bridge)
+    async with opened_anki_bridge(config) as bridge:
+        assert bridge is fake_bridge
+        assert fake_bridge.closed == 0
+    assert fake_bridge.closed == 1
 
 
 @pytest.mark.asyncio
-async def test_opened_stats_service_closes_on_exit():
+async def test_opened_stats_service_closes_on_exit(monkeypatch):
     config = _make_config(backend="direct")
-    fake_service = MagicMock()
-    fake_service.close = AsyncMock()
-    with patch("arete.composition.factory.get_stats_service", AsyncMock(return_value=fake_service)):
-        async with opened_stats_service(config) as service:
-            assert service is fake_service
-            fake_service.close.assert_not_awaited()
-    fake_service.close.assert_awaited_once()
+    fake_service = _ClosableFake()
+
+    async def fake_get_stats(_cfg: AppConfig):
+        return fake_service
+
+    monkeypatch.setattr("arete.composition.factory.get_stats_service", fake_get_stats)
+    async with opened_stats_service(config) as service:
+        assert service is fake_service
+        assert fake_service.closed == 0
+    assert fake_service.closed == 1
 
 
 def test_cli_and_factory_defer_heavy_imports():
     """Fresh CLI/factory imports must not eagerly load anki, httpx, yaml, or networkx."""
-    import json
-    import subprocess
-    import sys
 
     def imported(target: str, forbidden: tuple[str, ...]) -> list[str]:
         code = (
@@ -272,22 +320,16 @@ def test_cli_and_factory_defer_heavy_imports():
 
 
 @pytest.mark.asyncio
+@respx.mock
 async def test_get_anki_bridge_auto_raises_on_auth_error_instead_of_falling_back_to_direct():
     """Auto mode must fail loudly on AnkiConnect API key rejection instead of opening SQLite."""
-    from arete.infrastructure.adapters.anki_connect_client import AnkiConnectAuthError
-
-    config = _make_config(backend="auto")
-
-    async def reject_auth(_self, _payload, *, timeout=None):
-        return {"result": None, "error": "valid api key must be provided"}
-
-    with (
-        patch.object(AnkiConnectClient, "_http_request", new=reject_auth),
-        patch.object(AnkiConnectClient, "close", new_callable=AsyncMock) as mock_close,
-    ):
-        with pytest.raises(AnkiConnectAuthError, match="api key"):
-            await get_anki_bridge(config)
-        mock_close.assert_awaited_once()
+    respx.post("http://127.0.0.1:8765").mock(
+        return_value=httpx.Response(
+            200, json={"result": None, "error": "valid api key must be provided"}
+        )
+    )
+    with pytest.raises(AnkiConnectAuthError, match="api key"):
+        await get_anki_bridge(_make_config(backend="auto"))
 
 
 @pytest.mark.asyncio
@@ -295,6 +337,8 @@ async def test_get_anki_bridge_passes_api_key_to_client():
     """Configured anki_connect_api_key is forwarded to AnkiConnectClient."""
     config = AppConfig(backend="ankiconnect", anki_connect_api_key="s3cr3t")
     bridge = await get_anki_bridge(config)
-    assert isinstance(bridge, AnkiConnectAdapter)
-    assert bridge.client.api_key == "s3cr3t"
-    await bridge.close()
+    try:
+        assert isinstance(bridge, AnkiConnectAdapter)
+        assert bridge.client.api_key == "s3cr3t"
+    finally:
+        await bridge.close()

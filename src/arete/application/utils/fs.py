@@ -92,6 +92,19 @@ def replace_text(path: Path, text: str, newline: str = "\n") -> None:
     replace_file(path, text.replace("\n", newline).encode("utf-8"))
 
 
+_SKIP_DIRS = frozenset({".git", ".obsidian", ".trash", ".venv", "node_modules"})
+
+
+def _walk_markdown_dir(root: Path, onerror: Callable[[OSError], None] | None) -> Iterable[Path]:
+    """Yield sorted markdown files under directory `root`, skipping hidden and system dirs."""
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS and not d.startswith("."))
+        base = Path(dirpath)
+        for name in sorted(filenames):
+            if name.lower().endswith(".md"):
+                yield base / name
+
+
 def iter_markdown_files(
     root: Path, *, onerror: Callable[[OSError], None] | None = None
 ) -> Iterable[Path]:
@@ -104,13 +117,7 @@ def iter_markdown_files(
         if onerror is not None:
             onerror(NotADirectoryError(errno.ENOTDIR, "Cannot scan vault", str(root)))
         return
-    skip_dirs = {".git", ".obsidian", ".trash", ".venv", "node_modules"}
-    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
-        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs and not d.startswith("."))
-        base = Path(dirpath)
-        for name in sorted(filenames):
-            if name.lower().endswith(".md"):
-                yield base / name
+    yield from _walk_markdown_dir(root, onerror)
 
 
 def file_md5(p: Path) -> str:

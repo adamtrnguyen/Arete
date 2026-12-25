@@ -1,9 +1,10 @@
 """Tests for the main entry point (Backend Selection)."""
 
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+import logging
 
+import httpx
 import pytest
+import respx
 
 from arete.application.sync.pipeline import RunStats
 from arete.composition.orchestrator import run_sync_logic
@@ -20,99 +21,77 @@ def sync_cfg(tmp_path):
     return make_config(vault, backend="auto")
 
 
+def _capture_pipeline(monkeypatch, tmp_path) -> list[tuple]:
+    captured: list[tuple] = []
+
+    def fake_setup_logging(_log_dir, _verbose):
+        return logging.getLogger("test.arete.backend"), tmp_path / "log.txt", "run-123"
+
+    async def fake_run_pipeline(*args, **_kwargs) -> RunStats:
+        captured.append(args)
+        return RunStats(0, 0, 0)
+
+    monkeypatch.setattr("arete.composition.orchestrator.setup_logging", fake_setup_logging)
+    monkeypatch.setattr("arete.composition.orchestrator.run_pipeline", fake_run_pipeline)
+    return captured
+
+
 @pytest.mark.asyncio
-@patch(
-    "arete.infrastructure.adapters.anki_connect_client.AnkiConnectClient.is_responsive",
-    new_callable=AsyncMock,
-    return_value=True,
-)
-@patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
-@patch("arete.composition.orchestrator.setup_logging")
-async def test_backend_selection_ankiconnect(
-    mock_setup_logging, mock_run_pipeline, mock_is_responsive, sync_cfg
-):
+@respx.mock
+async def test_backend_selection_ankiconnect(monkeypatch, tmp_path, sync_cfg):
     """Test that AnkiConnect is selected when available."""
-    mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
-    mock_run_pipeline.return_value = RunStats(0, 0, 0)
+    route = respx.post("http://127.0.0.1:8765").mock(
+        return_value=httpx.Response(200, json={"result": 6, "error": None})
+    )
+    captured = _capture_pipeline(monkeypatch, tmp_path)
 
     sync_cfg.backend = "auto"
     await run_sync_logic(sync_cfg)
 
-    mock_is_responsive.assert_called()
-    call_args = mock_run_pipeline.call_args.args
-    assert isinstance(call_args[4], AnkiConnectAdapter)
+    assert route.call_count == 1
+    assert isinstance(captured[0][4], AnkiConnectAdapter)
 
 
 @pytest.mark.asyncio
-@patch(
-    "arete.infrastructure.adapters.anki_connect_client.AnkiConnectClient.is_responsive",
-    new_callable=AsyncMock,
-    return_value=False,
-)
-@patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
-@patch("arete.composition.orchestrator.setup_logging")
-async def test_backend_selection_direct_fallback(
-    mock_setup_logging, mock_run_pipeline, mock_is_responsive, sync_cfg
-):
+@respx.mock
+async def test_backend_selection_direct_fallback(monkeypatch, tmp_path, sync_cfg):
     """Test fallback to AnkiDirectAdapter when AnkiConnect is unavailable."""
-    mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
-    mock_run_pipeline.return_value = RunStats(0, 0, 0)
+    route = respx.post("http://127.0.0.1:8765").mock(
+        side_effect=httpx.ConnectError("Connection refused")
+    )
+    captured = _capture_pipeline(monkeypatch, tmp_path)
 
     sync_cfg.backend = "auto"
     await run_sync_logic(sync_cfg)
 
-    mock_is_responsive.assert_called()
-    call_args = mock_run_pipeline.call_args.args
-    assert isinstance(call_args[4], AnkiDirectAdapter)
+    assert route.call_count == 1
+    assert isinstance(captured[0][4], AnkiDirectAdapter)
 
 
 @pytest.mark.asyncio
-@patch("arete.composition.factory.AnkiConnectClient")
-@patch("arete.composition.factory.AnkiConnectAdapter")
-@patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
-@patch("arete.composition.orchestrator.setup_logging")
-async def test_backend_manual_ankiconnect_and_fallback(
-    mock_setup_logging,
-    mock_run_pipeline,
-    mock_anki_connect_adapter_cls,
-    mock_client_cls,
-    sync_cfg,
-):
+@respx.mock
+async def test_backend_manual_ankiconnect_and_fallback(monkeypatch, tmp_path, sync_cfg):
     """Test manual selection of AnkiConnect backend and auto fallback to direct."""
-    mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
-    mock_run_pipeline.return_value = RunStats(0, 0, 0)
+    captured = _capture_pipeline(monkeypatch, tmp_path)
 
-    mock_client = MagicMock()
-    mock_client.is_responsive = AsyncMock(return_value=True)
-    mock_client.close = AsyncMock()
-    mock_client_cls.return_value = mock_client
-
-    mock_ac_instance = MagicMock()
-    mock_ac_instance.close = AsyncMock()
-    mock_anki_connect_adapter_cls.return_value = mock_ac_instance
-
-    # 1. Force AnkiConnect
+    # 1. Force AnkiConnect (no responsiveness probe required)
     sync_cfg.backend = "ankiconnect"
     await run_sync_logic(sync_cfg)
-    assert mock_run_pipeline.call_args_list[0].args[4] is mock_ac_instance
+    assert isinstance(captured[0][4], AnkiConnectAdapter)
 
     # 2. Auto fallback when AnkiConnect is unresponsive
-    mock_client.is_responsive = AsyncMock(return_value=False)
+    respx.post("http://127.0.0.1:8765").mock(side_effect=httpx.ConnectError("Connection refused"))
     sync_cfg.backend = "auto"
     await run_sync_logic(sync_cfg)
-    assert isinstance(mock_run_pipeline.call_args_list[1].args[4], AnkiDirectAdapter)
+    assert isinstance(captured[1][4], AnkiDirectAdapter)
 
 
 @pytest.mark.asyncio
-@patch("arete.composition.orchestrator.run_pipeline", new_callable=AsyncMock)
-@patch("arete.composition.orchestrator.setup_logging")
-async def test_backend_manual_direct(mock_setup_logging, mock_run_pipeline, sync_cfg):
+async def test_backend_manual_direct(monkeypatch, tmp_path, sync_cfg):
     """Test manual selection of direct backend."""
-    mock_setup_logging.return_value = (MagicMock(), Path("/tmp/log.txt"), "run-123")
-    mock_run_pipeline.return_value = RunStats(0, 0, 0)
+    captured = _capture_pipeline(monkeypatch, tmp_path)
 
     sync_cfg.backend = "direct"
     await run_sync_logic(sync_cfg)
 
-    call_args = mock_run_pipeline.call_args.args
-    assert isinstance(call_args[4], AnkiDirectAdapter)
+    assert isinstance(captured[0][4], AnkiDirectAdapter)

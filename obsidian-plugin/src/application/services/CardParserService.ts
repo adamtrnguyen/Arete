@@ -302,6 +302,53 @@ export class CardParserService {
 		return { fastResult: NO_CARDS_NO_FRONTMATTER };
 	}
 
+	private static hasMisindentedCardsKey(
+		doc: ReturnType<typeof parseDocument>,
+		cardsPair: unknown,
+		lineStarts: number[],
+	): boolean {
+		if (!isMap(doc.contents) || doc.contents.flow) return false;
+		if (!isPair(cardsPair) || !isScalar(cardsPair.key) || !cardsPair.key.range) return false;
+		const cardsKeyLine = offsetToLine(lineStarts, cardsPair.key.range[0]);
+		return doc.errors.some(
+			(e) =>
+				e.code === 'BAD_INDENT' &&
+				e.pos &&
+				offsetToLine(lineStarts, e.pos[0]) === cardsKeyLine,
+		);
+	}
+
+	private static buildCardRange(
+		item: unknown,
+		idx: number,
+		cardsNode: Parameters<typeof seqItemDashOffset>[0],
+		split: NonNullable<ReturnType<typeof splitFrontmatter>>,
+		doc: ReturnType<typeof parseDocument>,
+		lineStarts: number[],
+	): CardRange | null {
+		if (!isMap(item) || !item.range) return null;
+
+		const [itemStart, itemValueEnd] = item.range;
+		const dashOffset = seqItemDashOffset(cardsNode, idx);
+		const startOffset = dashOffset !== null ? Math.min(dashOffset, itemStart) : itemStart;
+		const lastContentOffset = trimTrailingWhitespaceOffset(
+			split.raw,
+			startOffset,
+			itemValueEnd,
+		);
+
+		const startLine = 1 + offsetToLine(lineStarts, startOffset);
+		const endLine = 1 + offsetToLine(lineStarts, lastContentOffset);
+
+		const broken = hasParseErrorInRange(doc, startOffset, itemValueEnd);
+		const { nid, cid } = broken ? { nid: null, cid: null } : extractAnkiIds(item);
+
+		const spans: CardAstSpan[] = [];
+		collectCardSpans(item, split.contentStart, split.raw, spans);
+
+		return { index: idx, startLine, endLine, nid, cid, spans };
+	}
+
 	/**
 	 * Parse a document string with `yaml` v2 (`parseDocument`) to locate every card's
 	 * exact line range, Anki IDs (`anki.nid`/`anki.cid`), and AST highlight spans.
@@ -345,57 +392,21 @@ export class CardParserService {
 
 		const lineStarts = buildLineStarts(split.raw);
 		// Reject a misindented nested `cards:` key that `yaml` error-recovered to root.
-		if (
-			!doc.contents.flow &&
-			cardsPair &&
-			isPair(cardsPair) &&
-			isScalar(cardsPair.key) &&
-			cardsPair.key.range
-		) {
-			const cardsKeyLine = offsetToLine(lineStarts, cardsPair.key.range[0]);
-			const badIndent = doc.errors.some(
-				(e) =>
-					e.code === 'BAD_INDENT' &&
-					e.pos &&
-					offsetToLine(lineStarts, e.pos[0]) === cardsKeyLine,
-			);
-			if (badIndent) {
-				return emptyResult();
-			}
+		if (CardParserService.hasMisindentedCardsKey(doc, cardsPair, lineStarts)) {
+			return emptyResult();
 		}
 
 		const ranges: CardRange[] = [];
-
 		for (let idx = 0; idx < cardsNode.items.length; idx++) {
-			const item = cardsNode.items[idx];
-			if (!isMap(item) || !item.range) continue;
-
-			const [itemStart, itemValueEnd] = item.range;
-			const dashOffset = seqItemDashOffset(cardsNode, idx);
-			const startOffset = dashOffset !== null ? Math.min(dashOffset, itemStart) : itemStart;
-			const lastContentOffset = trimTrailingWhitespaceOffset(
-				split.raw,
-				startOffset,
-				itemValueEnd,
+			const range = CardParserService.buildCardRange(
+				cardsNode.items[idx],
+				idx,
+				cardsNode,
+				split,
+				doc,
+				lineStarts,
 			);
-
-			const startLine = 1 + offsetToLine(lineStarts, startOffset);
-			const endLine = 1 + offsetToLine(lineStarts, lastContentOffset);
-
-			const broken = hasParseErrorInRange(doc, startOffset, itemValueEnd);
-			const { nid, cid } = broken ? { nid: null, cid: null } : extractAnkiIds(item);
-
-			const spans: CardAstSpan[] = [];
-			collectCardSpans(item, split.contentStart, split.raw, spans);
-
-			ranges.push({
-				index: idx,
-				startLine,
-				endLine,
-				nid,
-				cid,
-				spans,
-			});
+			if (range) ranges.push(range);
 		}
 
 		if (ranges.length === 0) {

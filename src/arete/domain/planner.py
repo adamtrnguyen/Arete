@@ -257,6 +257,44 @@ def lookup_note_type(
     return f"note type '{name}' could not be read: {info}"
 
 
+def _plan_retype(
+    held: HeldNote,
+    info: NoteTypeInfo,
+    note_types: Mapping[str, NoteTypeInfo | None | Exception],
+) -> tuple[tuple[str, tuple[int, ...]] | None, str | None]:
+    """Compute `(retype_spec, error)` when `held.model` differs from `info.name`."""
+    if held.model.casefold() == info.name.casefold():
+        return None, None
+    lost = 0 if info.is_cloze else sum(1 for c in held.cards if c.ord >= info.n_templates)
+    if lost:
+        return (
+            None,
+            f"Changing note {held.nid} from {held.model} to {info.name} would delete "
+            f"{lost} of its {len(held.cards)} cards and their reviews; not "
+            "converting. Split the card in the vault, or change the type in Anki.",
+        )
+    old = note_types.get(held.model.casefold())
+    old_fields = list(old.fields) if isinstance(old, NoteTypeInfo) else list(held.fields)
+    return (info.name, tuple(map_note_type_fields(old_fields, list(info.fields)))), None
+
+
+def _diff_note_fields(
+    info: NoteTypeInfo,
+    card_fields: Mapping[str, str],
+    held_fields: Mapping[str, str],
+    *,
+    force_write: bool,
+) -> dict[str, str] | None:
+    """Return full mapped fields if any changed (or `force_write`), else None."""
+    fields = type_fields(info, card_fields)
+    for name in info.fields:
+        if name not in fields and name != SOURCE_FIELD:
+            fields[name] = ""
+    if not force_write and all(held_fields.get(k, "") == v for k, v in fields.items()):
+        return None
+    return fields or None
+
+
 def compute_note_change(
     card: CardSpec,
     held: HeldNote,
@@ -266,32 +304,16 @@ def compute_note_change(
     info = lookup_note_type(note_types, card.model)
     if not isinstance(info, NoteTypeInfo):
         return None, info
-    retype = None
-    if held.model.casefold() != info.name.casefold():
-        n_cards = len(held.cards)
-        lost = 0 if info.is_cloze else sum(1 for c in held.cards if c.ord >= info.n_templates)
-        if lost:
-            return (
-                None,
-                f"Changing note {held.nid} from {held.model} to {info.name} would delete "
-                f"{lost} of its {n_cards} cards and their reviews; not "
-                "converting. Split the card in the vault, or change the type in Anki.",
-            )
-        old = note_types.get(held.model.casefold())
-        old_fields = list(old.fields) if isinstance(old, NoteTypeInfo) else list(held.fields)
-        retype = (info.name, tuple(map_note_type_fields(old_fields, list(info.fields))))
-    fields = type_fields(info, card.fields)
-    for name in info.fields:
-        if name not in fields and name != SOURCE_FIELD:
-            fields[name] = ""
-    if retype is None and all(held.fields.get(k, "") == v for k, v in fields.items()):
-        fields = {}
+    retype, err = _plan_retype(held, info, note_types)
+    if err is not None:
+        return None, err
+    fields = _diff_note_fields(info, card.fields, held.fields, force_write=retype is not None)
     add, remove = tag_change(card.tags, held.tags)
     return (
         NoteChange(
             held.nid,
             retype=retype,
-            fields=fields or None,
+            fields=fields,
             add_tags=add,
             remove_tags=remove,
             home_deck=deck_change(card.deck, held),
@@ -435,6 +457,27 @@ def parse_declared_nids(draft: PlanDraft) -> list[tuple[PlanEntry, int]]:
     return ordered
 
 
+def _handle_foreign_arete_tags(
+    draft: PlanDraft, entry: PlanEntry, nid: int, held: HeldNote
+) -> bool:
+    """Warn on copied vault nid or fail on unknown foreign Arete tag; return True if handled."""
+    foreign = sorted(t for t in held.tags if is_arete_id(t) and t.casefold() != entry.spec.own_id)
+    if not foreign:
+        return False
+    if {t.casefold() for t in foreign} & draft.claims.arete_ids:
+        entry.warnings.append(
+            f"[copied-nid] {entry.spec.label}: nid={nid} is the note of another vault card "
+            f"({', '.join(foreign)}); reconciling by ID tag / content"
+        )
+        return True
+    entry.fail(
+        f"anki.nid {nid} points at a note carrying Arete id {foreign[0]}, "
+        "which no card in the vault declares. Not syncing: if this card's id was "
+        "edited, restore it"
+    )
+    return True
+
+
 def _check_nid_identity(
     draft: PlanDraft,
     entry: PlanEntry,
@@ -456,19 +499,7 @@ def _check_nid_identity(
         if draft.claim_nid(entry, nid, "update"):
             entry.held = held
         return
-    foreign = sorted(t for t in held.tags if is_arete_id(t) and t.casefold() != entry.spec.own_id)
-    if {t.casefold() for t in foreign} & draft.claims.arete_ids:
-        entry.warnings.append(
-            f"[copied-nid] {entry.spec.label}: nid={nid} is the note of another vault card "
-            f"({', '.join(foreign)}); reconciling by ID tag / content"
-        )
-        return
-    if foreign:
-        entry.fail(
-            f"anki.nid {nid} points at a note carrying Arete id {foreign[0]}, "
-            "which no card in the vault declares. Not syncing: if this card's id was "
-            "edited, restore it"
-        )
+    if _handle_foreign_arete_tags(draft, entry, nid, held):
         return
     info = lookup_note_type(note_types, entry.spec.model)
     key = first_key(info, entry.spec.fields) if isinstance(info, NoteTypeInfo) else ""
@@ -543,6 +574,31 @@ def plan_id_resolution(
             _adopt_by_id(draft, entry, result, note_types)
 
 
+def _adopt_entry_by_content(
+    draft: PlanDraft,
+    entry: PlanEntry,
+    note_types: Mapping[str, NoteTypeInfo | None | Exception],
+    content_index: Mapping[str, Mapping[str, Sequence[tuple[int, frozenset[str]]]] | Exception],
+) -> None:
+    """Try to claim a free Anki note matching `entry`'s note type and first field."""
+    info = lookup_note_type(note_types, entry.spec.model)
+    if not isinstance(info, NoteTypeInfo):
+        return
+    key = first_key(info, entry.spec.fields)
+    if not key:
+        return
+    index = content_index.get(info.name.casefold())
+    if isinstance(index, Exception):
+        entry.fail(f"matching by content failed, scanning '{info.name}': {index}")
+        return
+    if index is None:
+        return
+    for nid, ids in index.get(key, ()):
+        if ids <= {entry.spec.own_id} and draft.is_free(entry.spec, nid):
+            draft.claim_nid(entry, nid, "adopt")
+            return
+
+
 def plan_content_resolution(
     draft: PlanDraft,
     note_types: Mapping[str, NoteTypeInfo | None | Exception],
@@ -550,24 +606,8 @@ def plan_content_resolution(
 ) -> None:
     """Stage 3 of sync planning: reconcile remaining open cards by exact first field."""
     for entry in draft.entries:
-        if not entry.is_open:
-            continue
-        info = lookup_note_type(note_types, entry.spec.model)
-        if not isinstance(info, NoteTypeInfo):
-            continue
-        key = first_key(info, entry.spec.fields)
-        if not key:
-            continue
-        index = content_index.get(info.name.casefold())
-        if isinstance(index, Exception):
-            entry.fail(f"matching by content failed, scanning '{info.name}': {index}")
-            continue
-        if index is None:
-            continue
-        for nid, ids in index.get(key, ()):
-            if ids <= {entry.spec.own_id} and draft.is_free(entry.spec, nid):
-                draft.claim_nid(entry, nid, "adopt")
-                break
+        if entry.is_open:
+            _adopt_entry_by_content(draft, entry, note_types, content_index)
 
 
 def _occupies_slot(entry: PlanEntry, slot: FrontSlot) -> bool:
@@ -640,46 +680,70 @@ def _validate_entry_fields(entry: PlanEntry, info: NoteTypeInfo) -> bool:
     return False
 
 
+def _classify_entry_front(
+    draft: PlanDraft,
+    entry: PlanEntry,
+    note_types: Mapping[str, NoteTypeInfo | None | Exception],
+) -> tuple[PlanEntry, NoteTypeInfo, FrontSlot] | None:
+    """Validate `entry` fields; claim stationary slot or return moving `(entry, info, slot)`."""
+    if entry.error is not None:
+        return None
+    info = lookup_note_type(note_types, entry.spec.model)
+    if not isinstance(info, NoteTypeInfo) or not _validate_entry_fields(entry, info):
+        return None
+    if entry.nid is None:
+        return None
+    key = first_key(info, entry.spec.fields)
+    if not key:
+        return None
+    slot = (info.name.casefold(), entry.spec.deck.casefold(), key)
+    if _occupies_slot(entry, slot):
+        if allow_front_assignment(False, True, False, False, False):
+            draft.claimed_fronts.setdefault(slot, (entry.spec.loc, entry.spec.label, entry.nid))
+        return None
+    return entry, info, slot
+
+
+def _validate_and_collect_moving(
+    draft: PlanDraft, note_types: Mapping[str, NoteTypeInfo | None | Exception]
+) -> list[tuple[PlanEntry, NoteTypeInfo, FrontSlot]]:
+    """Validate user fields, claim stationary front slots, and return moving entries."""
+    moving: list[tuple[PlanEntry, NoteTypeInfo, FrontSlot]] = []
+    for entry in draft.entries:
+        item = _classify_entry_front(draft, entry, note_types)
+        if item is not None:
+            moving.append(item)
+    return moving
+
+
+def _claim_moving_front(
+    draft: PlanDraft, entry: PlanEntry, info: NoteTypeInfo, slot: FrontSlot
+) -> None:
+    """Claim `slot` for an updating card whose front/deck/model changes, or refuse on duplicate."""
+    earlier = draft.claimed_fronts.get(slot)
+    slot_claimed = earlier is not None and earlier[0] != entry.spec.loc
+    reserved = _reserved_front_holder(draft, entry, slot, earlier_only=True)
+    if allow_front_assignment(
+        is_create=False,
+        same_slot=False,
+        slot_claimed_in_run=slot_claimed,
+        slot_reserved_by_other=reserved is not None,
+        anki_other_holds_slot=False,
+    ):
+        draft.claimed_fronts[slot] = (entry.spec.loc, entry.spec.label, entry.nid)
+        return
+    holder: FrontHolder | None = earlier if slot_claimed else reserved
+    assert holder is not None
+    entry.duplicate = DuplicateRef(holder, entry.spec.deck, info.name)
+    entry.fail("duplicate first field")
+
+
 def plan_fields_and_fronts(
     draft: PlanDraft, note_types: Mapping[str, NoteTypeInfo | None | Exception]
 ) -> None:
     """Stage 4: validate user fields (`allow_field_write`) and check resolved fronts."""
-    moving: list[tuple[PlanEntry, NoteTypeInfo, FrontSlot]] = []
-    for entry in draft.entries:
-        if entry.error is not None:
-            continue
-        info = lookup_note_type(note_types, entry.spec.model)
-        if not isinstance(info, NoteTypeInfo) or not _validate_entry_fields(entry, info):
-            continue
-        if entry.nid is None:
-            continue
-        key = first_key(info, entry.spec.fields)
-        if not key:
-            continue
-        slot = (info.name.casefold(), entry.spec.deck.casefold(), key)
-        if _occupies_slot(entry, slot):
-            if allow_front_assignment(False, True, False, False, False):
-                draft.claimed_fronts.setdefault(slot, (entry.spec.loc, entry.spec.label, entry.nid))
-        else:
-            moving.append((entry, info, slot))
-
-    for entry, info, slot in moving:
-        earlier = draft.claimed_fronts.get(slot)
-        slot_claimed = earlier is not None and earlier[0] != entry.spec.loc
-        reserved = _reserved_front_holder(draft, entry, slot, earlier_only=True)
-        if allow_front_assignment(
-            is_create=False,
-            same_slot=False,
-            slot_claimed_in_run=slot_claimed,
-            slot_reserved_by_other=reserved is not None,
-            anki_other_holds_slot=False,
-        ):
-            draft.claimed_fronts[slot] = (entry.spec.loc, entry.spec.label, entry.nid)
-        else:
-            holder: FrontHolder | None = earlier if slot_claimed else reserved
-            assert holder is not None
-            entry.duplicate = DuplicateRef(holder, entry.spec.deck, info.name)
-            entry.fail("duplicate first field")
+    for entry, info, slot in _validate_and_collect_moving(draft, note_types):
+        _claim_moving_front(draft, entry, info, slot)
 
 
 def prepare_creates(
@@ -705,6 +769,39 @@ def prepare_creates(
     return candidates
 
 
+def _reserve_create_front(
+    draft: PlanDraft,
+    entry: PlanEntry,
+    new: NewNote,
+    key: str,
+    content_index: Mapping[str, Mapping[str, Sequence[tuple[int, frozenset[str]]]] | Exception],
+    content_notes: Mapping[int, HeldNote | None | Exception],
+) -> bool:
+    """Reserve a front slot for a new note; return False and fail `entry` if already occupied."""
+    if not key:
+        return True
+    slot = (new.model.casefold(), new.deck.casefold(), key)
+    earlier = draft.claimed_fronts.get(slot)
+    reserved = _reserved_front_holder(draft, entry, slot, earlier_only=False)
+    anki_holder = _anki_front_holder(entry, slot, content_index, content_notes)
+    if allow_front_assignment(
+        is_create=True,
+        same_slot=False,
+        slot_claimed_in_run=earlier is not None,
+        slot_reserved_by_other=reserved is not None,
+        anki_other_holds_slot=anki_holder is not None,
+    ):
+        draft.claimed_fronts.setdefault(slot, (entry.spec.loc, entry.spec.label, None))
+        return True
+    holder: FrontHolder | None = (
+        earlier if earlier is not None else (reserved if reserved is not None else anki_holder)
+    )
+    assert holder is not None
+    entry.duplicate = DuplicateRef(holder, new.deck, new.model)
+    entry.fail("duplicate first field")
+    return False
+
+
 def plan_creates(
     draft: PlanDraft,
     note_types: Mapping[str, NoteTypeInfo | None | Exception],
@@ -716,31 +813,9 @@ def plan_creates(
     """Stage 5: refuse duplicate-front creates and record accepted `NewNote`s."""
     candidates = prepare_creates(draft, note_types) if prepared is None else prepared
     for entry, new, key in candidates:
-        if key:
-            slot = (new.model.casefold(), new.deck.casefold(), key)
-            earlier = draft.claimed_fronts.get(slot)
-            reserved = _reserved_front_holder(draft, entry, slot, earlier_only=False)
-            anki_holder = _anki_front_holder(entry, slot, content_index, content_notes)
-            if allow_front_assignment(
-                is_create=True,
-                same_slot=False,
-                slot_claimed_in_run=earlier is not None,
-                slot_reserved_by_other=reserved is not None,
-                anki_other_holds_slot=anki_holder is not None,
-            ):
-                draft.claimed_fronts.setdefault(slot, (entry.spec.loc, entry.spec.label, None))
-            else:
-                holder: FrontHolder | None = (
-                    earlier
-                    if earlier is not None
-                    else (reserved if reserved is not None else anki_holder)
-                )
-                assert holder is not None
-                entry.duplicate = DuplicateRef(holder, new.deck, new.model)
-                entry.fail("duplicate first field")
-                continue
-        entry.how = "create"
-        entry.new_note = new
+        if _reserve_create_front(draft, entry, new, key, content_index, content_notes):
+            entry.how = "create"
+            entry.new_note = new
 
 
 def plan_updates(
@@ -879,6 +954,33 @@ def prune_digest(orphan_notes: Sequence[tuple[int, str, str]], decks: Sequence[s
     return hashlib.sha256(json.dumps(targets).encode()).hexdigest()
 
 
+def _subtree_is_deletable(
+    d_folded: str,
+    notes: frozenset[int],
+    orphan_nids: set[int],
+    candidates: Sequence[str],
+    deletable_folded: set[str],
+) -> bool:
+    """True when every note in `d_folded` is an orphan and every subdeck is already deletable."""
+    if not (notes <= orphan_nids):
+        return False
+    prefix = d_folded + "::"
+    return all(
+        c.casefold() in deletable_folded for c in candidates if c.casefold().startswith(prefix)
+    )
+
+
+def _top_level_deletable_decks(deletable: set[str], deletable_folded: set[str]) -> tuple[str, ...]:
+    """Keep only root decks whose ancestors are not also scheduled for deletion."""
+    return tuple(
+        sorted(
+            d
+            for d in deletable
+            if not any(p.casefold() in deletable_folded for p in deck_parents(d))
+        )
+    )
+
+
 def _plan_deletable_decks(
     candidates: Sequence[str],
     notes_by_deck: Mapping[str, frozenset[int]],
@@ -905,22 +1007,47 @@ def _plan_deletable_decks(
         claimed_count = sum(1 for n in notes if n in claimed_nids)
         if claimed_count:
             claimed_warnings.append((d, claimed_count))
-        prefix = d_folded + "::"
-        subdecks = [c for c in candidates if c.casefold().startswith(prefix)]
-        if notes <= orphan_nids and all(c.casefold() in deletable_folded for c in subdecks):
+        if _subtree_is_deletable(d_folded, notes, orphan_nids, candidates, deletable_folded):
             deletable.add(d)
             deletable_folded.add(d_folded)
         else:
             kept.append(d)
 
-    top_decks = tuple(
-        sorted(
-            d
-            for d in deletable
-            if not any(p.casefold() in deletable_folded for p in deck_parents(d))
-        )
-    )
+    top_decks = _top_level_deletable_decks(deletable, deletable_folded)
     return top_decks, tuple(sorted(empty)), tuple(sorted(kept)), tuple(claimed_warnings)
+
+
+def _protected_decks(snap: PruneSnapshot) -> set[str]:
+    """Return vault decks plus ancestors of vault and filtered decks that prune must keep."""
+    protected = set(snap.vault_decks)
+    for d in snap.vault_decks:
+        protected.update(deck_parents(d))
+    for d in snap.filtered_decks:
+        protected.update(deck_parents(d))
+    return protected
+
+
+def _find_claimed_and_orphans(
+    snap: PruneSnapshot, candidates: Sequence[str]
+) -> tuple[set[int], dict[int, str]]:
+    """Partition candidate-deck note IDs into vault-claimed IDs and Arete-owned orphans."""
+    all_nids = sorted(set().union(*(snap.notes_by_deck.get(d, frozenset()) for d in candidates)))
+    declared_folded = {aid.casefold() for aid in snap.vault_arete_ids}
+    claimed = {
+        nid
+        for nid in all_nids
+        if str(nid) in snap.vault_nids
+        or any(
+            is_arete_id(t) and t.casefold() in declared_folded for t in snap.note_tags.get(nid, ())
+        )
+    }
+    orphans: dict[int, str] = {}
+    for nid in all_nids:
+        owner = next((t for t in snap.note_tags.get(nid, ()) if is_arete_id(t)), None)
+        if orphan(owner is not None, nid in claimed, nid in snap.default_nids):
+            assert owner is not None
+            orphans[nid] = owner
+    return claimed, orphans
 
 
 def plan_prune_pure(
@@ -939,42 +1066,22 @@ def plan_prune_pure(
         if not _is_default_deck(d) and d.casefold() not in filtered_folded
     ]
     if not candidates:
-        digest = prune_digest((), ())
-        return PrunePlan((), (), (), (), (), digest, False)
+        return PrunePlan((), (), (), (), (), prune_digest((), ()), False)
 
-    protected = set(snap.vault_decks)
-    for d in snap.vault_decks:
-        protected.update(deck_parents(d))
-    for d in snap.filtered_decks:
-        protected.update(deck_parents(d))
-
-    all_nids = sorted(set().union(*(snap.notes_by_deck.get(d, frozenset()) for d in candidates)))
-    declared_folded = {aid.casefold() for aid in snap.vault_arete_ids}
-    claimed = {
-        nid
-        for nid in all_nids
-        if str(nid) in snap.vault_nids
-        or any(
-            is_arete_id(t) and t.casefold() in declared_folded for t in snap.note_tags.get(nid, ())
-        )
-    }
-    orphans: dict[int, str] = {}
-    for nid in all_nids:
-        owner = next((t for t in snap.note_tags.get(nid, ()) if is_arete_id(t)), None)
-        if orphan(owner is not None, nid in claimed, nid in snap.default_nids):
-            assert owner is not None
-            orphans[nid] = owner
-
+    protected = _protected_decks(snap)
+    claimed, orphans = _find_claimed_and_orphans(snap, candidates)
     decks, empty, kept, claimed_warnings = _plan_deletable_decks(
         candidates, snap.notes_by_deck, set(orphans), protected, claimed
     )
 
-    def _deepest_deck(nid: int) -> str:
-        return max(
-            (d for d in candidates if nid in snap.notes_by_deck.get(d, frozenset())), key=len
+    orphan_notes = tuple(
+        (
+            nid,
+            orphans[nid],
+            max((d for d in candidates if nid in snap.notes_by_deck.get(d, frozenset())), key=len),
         )
-
-    orphan_notes = tuple((nid, orphans[nid], _deepest_deck(nid)) for nid in sorted(orphans))
+        for nid in sorted(orphans)
+    )
     digest = prune_digest(orphan_notes, decks)
     same_plan = confirmed is True or confirmed == digest
     authorized = bool(orphan_notes or decks) and allow_prune(

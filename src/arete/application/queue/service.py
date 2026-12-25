@@ -122,6 +122,43 @@ def _build_queue_items(
     return items
 
 
+def _combine_queue_order(
+    algo: QueueAlgo, build_result: QueueBuildResult, graph: DependencyGraph
+) -> list[str]:
+    """Return final ordered card IDs for either dynamic or static queue builds."""
+    if algo == "dynamic" and build_result.ordered_queue:
+        return build_result.ordered_queue
+    all_ids = list(dict.fromkeys(build_result.prereq_queue + build_result.main_queue))
+    return topological_sort(graph, all_ids)
+
+
+async def _apply_queue_deck(
+    anki: QueuePort,
+    result: QueueOrchestratorResult,
+    combined: list[str],
+    *,
+    deck: str | None,
+    cross_deck: bool,
+    deck_name: str,
+    reschedule: bool,
+    max_cards: int,
+) -> None:
+    """Create the filtered deck for `combined` and record its status on `result`."""
+    scope_deck = deck if (deck and not cross_deck) else None
+    made = await create_queue_deck(
+        anki,
+        combined,
+        deck_name=deck_name,
+        reschedule=reschedule,
+        scope_deck=scope_deck,
+        max_cards=max_cards,
+    )
+    if made.card_count:
+        result.deck_created = made.ok
+        result.deck_name = deck_name
+        result.deck_card_count = made.card_count
+
+
 async def build_study_queue(
     anki: QueuePort,
     vault_root: Path,
@@ -145,27 +182,20 @@ async def build_study_queue(
     """
     result = QueueOrchestratorResult(algo=algo, dry_run=dry_run)
 
-    # -- Step 1: Fetch due cards --
     nids = await anki.get_due_cards(deck, include_new=include_new)
     result.due_count = len(nids)
-
     if not nids:
         return result
 
-    # -- Step 2: Map NIDs to Arete IDs --
     arete_ids = await anki.map_nids_to_arete_ids(nids)
     result.unmapped_count = len(nids) - len(arete_ids)
-
     valid_ids = [aid for aid in arete_ids if aid]
     if not valid_ids:
         return result
 
-    # -- Step 3: Business rule — effective depth --
-    # When --deck is specified without --cross-deck, don't walk prerequisites
-    # outside the deck. This keeps the queue as an isolated set.
+    # When --deck is specified without --cross-deck, don't walk prerequisites outside the deck.
     effective_depth = depth if (not deck or cross_deck) else 0
 
-    # -- Step 4: Build the queue --
     # One graph per request: the builder, the final sort and the enrich step share it.
     graph = build_graph(vault_root)
     build_fn = build_dynamic_queue if algo == "dynamic" else build_simple_queue
@@ -178,33 +208,22 @@ async def build_study_queue(
     )
     result.build_result = build_result
 
-    # -- Step 5: Determine final ordering --
-    if algo == "dynamic" and build_result.ordered_queue:
-        combined = build_result.ordered_queue
-    else:
-        all_ids = list(dict.fromkeys(build_result.prereq_queue + build_result.main_queue))
-        combined = topological_sort(graph, all_ids)
-
-    # -- Step 6: Enrich with graph metadata --
+    combined = _combine_queue_order(algo, build_result, graph)
     result.queue_items = _build_queue_items(
         combined, build_result.prereq_queue, graph, vault_root, enrich=enrich
     )
 
-    # -- Step 7: Create filtered deck (unless dry run) --
     if not dry_run and combined:
-        scope_deck = deck if (deck and not cross_deck) else None
-        made = await create_queue_deck(
+        await _apply_queue_deck(
             anki,
+            result,
             combined,
+            deck=deck,
+            cross_deck=cross_deck,
             deck_name=deck_name,
             reschedule=reschedule,
-            scope_deck=scope_deck,
             max_cards=max_cards,
         )
-        if made.card_count:
-            result.deck_created = made.ok
-            result.deck_name = deck_name
-            result.deck_card_count = made.card_count
 
     return result
 

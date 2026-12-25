@@ -136,6 +136,22 @@ class ModelActions:
         models.update_dict(ankiModel)
         self.scheduleRefresh()
 
+    @staticmethod
+    def _replace_in_model(model, findText, replaceText, *, front, back, css):
+        """Apply find-and-replace across CSS and templates of `model`; return True if changed."""
+        changed = False
+        if css and findText in model["css"]:
+            changed = True
+            model["css"] = model["css"].replace(findText, replaceText)
+        for tmpls in model.get("tmpls"):
+            if front and findText in tmpls["qfmt"]:
+                changed = True
+                tmpls["qfmt"] = tmpls["qfmt"].replace(findText, replaceText)
+            if back and findText in tmpls["afmt"]:
+                changed = True
+                tmpls["afmt"] = tmpls["afmt"].replace(findText, replaceText)
+        return changed
+
     @util.api()
     def findAndReplaceInModels(
         self, modelName, findText, replaceText, front=True, back=True, css=True
@@ -150,18 +166,9 @@ class ModelActions:
         models = self.collection().models
         for name in ankiModelNames:
             model = models.by_name(name)
-            checkForText = False
-            if css and findText in model["css"]:
-                checkForText = True
-                model["css"] = model["css"].replace(findText, replaceText)
-            for tmpls in model.get("tmpls"):
-                if front and findText in tmpls["qfmt"]:
-                    checkForText = True
-                    tmpls["qfmt"] = tmpls["qfmt"].replace(findText, replaceText)
-                if back and findText in tmpls["afmt"]:
-                    checkForText = True
-                    tmpls["afmt"] = tmpls["afmt"].replace(findText, replaceText)
-            if checkForText:
+            if self._replace_in_model(
+                model, findText, replaceText, front=front, back=back, css=css
+            ):
                 models.update_dict(model)
                 updatedModels += 1
         if updatedModels:

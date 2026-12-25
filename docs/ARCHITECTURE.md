@@ -92,9 +92,9 @@ src/arete/
 |---|---|---|---|
 | `interface` | 9 | 1700 | application, composition |
 | `composition` | 2 | 426 | application, infrastructure, domain |
-| `application` | 20 | 6688 | domain (ports only) |
-| `infrastructure` | 11 | 2479 | domain |
-| `domain` | 12 | 2083 | nothing in arete |
+| `application` | 20 | 6996 | domain (ports only) |
+| `infrastructure` | 11 | 2517 | domain |
+| `domain` | 12 | 2190 | nothing in arete |
 
 The import rules in the last column are enforced by `just layers`
 (import-linter), not by convention.

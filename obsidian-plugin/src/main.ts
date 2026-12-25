@@ -2,6 +2,7 @@ import {
 	MarkdownView,
 	Notice,
 	Plugin,
+	TAbstractFile,
 	TFile,
 	setIcon,
 	setTooltip,
@@ -277,45 +278,7 @@ export default class AretePlugin extends Plugin {
 		);
 		this.registerEvent(
 			this.app.vault.on('rename', (file, oldPath) => {
-				const pending = this.syncOnSaveTimers.get(oldPath);
-				if (pending !== undefined) {
-					window.clearTimeout(pending);
-					this.syncOnSaveTimers.delete(oldPath);
-				}
-				const rememberedCard = this.activeCardContext.get(oldPath);
-				if (rememberedCard !== undefined) {
-					this.activeCardContext.delete(oldPath);
-					this.activeCardContext.set(file.path, rememberedCard);
-				}
-				let statsChanged = false;
-				const cache = this.statsService?.getCache();
-				if (cache?.concepts && oldPath in cache.concepts) {
-					const nextConcepts = { ...cache.concepts };
-					const moved = { ...nextConcepts[oldPath], filePath: file.path };
-					if (file instanceof TFile) moved.fileName = file.name;
-					nextConcepts[file.path] = moved;
-					delete nextConcepts[oldPath];
-					cache.concepts = nextConcepts;
-					this.statsCache = cache;
-					statsChanged = true;
-				}
-				const expandedIdx = this.settings.ui_expanded_concepts.indexOf(oldPath);
-				if (expandedIdx !== -1) {
-					this.settings.ui_expanded_concepts = this.settings.ui_expanded_concepts.map(
-						(p) => (p === oldPath ? file.path : p),
-					);
-					this.requestSaveUiState();
-				}
-				if (statsChanged || expandedIdx !== -1) {
-					for (const leaf of this.app.workspace.getLeavesOfType(DASHBOARD_VIEW_TYPE)) {
-						(leaf.view as DashboardView).syncRenamedFile?.(oldPath, file.path);
-					}
-				}
-				if (!(file instanceof TFile)) return;
-				if (!file.path.endsWith('.md') && !oldPath.endsWith('.md')) return;
-				if (mayAffectGraph(this.app.metadataCache.getFileCache(file))) {
-					this.dependencyResolver?.invalidate();
-				}
+				this.handleVaultRename(file, oldPath);
 			}),
 		);
 
@@ -353,6 +316,50 @@ export default class AretePlugin extends Plugin {
 				this.syncOnSaveTimers.set(file.path, timer);
 			}),
 		);
+	}
+
+	private renameCachedConcept(file: TAbstractFile, oldPath: string): boolean {
+		const cache = this.statsService?.getCache();
+		if (!cache?.concepts || !(oldPath in cache.concepts)) return false;
+		const nextConcepts = { ...cache.concepts };
+		const moved = { ...nextConcepts[oldPath], filePath: file.path };
+		if (file instanceof TFile) moved.fileName = file.name;
+		nextConcepts[file.path] = moved;
+		delete nextConcepts[oldPath];
+		cache.concepts = nextConcepts;
+		this.statsCache = cache;
+		return true;
+	}
+
+	private handleVaultRename(file: TAbstractFile, oldPath: string): void {
+		const pending = this.syncOnSaveTimers.get(oldPath);
+		if (pending !== undefined) {
+			window.clearTimeout(pending);
+			this.syncOnSaveTimers.delete(oldPath);
+		}
+		const rememberedCard = this.activeCardContext.get(oldPath);
+		if (rememberedCard !== undefined) {
+			this.activeCardContext.delete(oldPath);
+			this.activeCardContext.set(file.path, rememberedCard);
+		}
+		const statsChanged = this.renameCachedConcept(file, oldPath);
+		const expandedIdx = this.settings.ui_expanded_concepts.indexOf(oldPath);
+		if (expandedIdx !== -1) {
+			this.settings.ui_expanded_concepts = this.settings.ui_expanded_concepts.map((p) =>
+				p === oldPath ? file.path : p,
+			);
+			this.requestSaveUiState();
+		}
+		if (statsChanged || expandedIdx !== -1) {
+			for (const leaf of this.app.workspace.getLeavesOfType(DASHBOARD_VIEW_TYPE)) {
+				(leaf.view as DashboardView).syncRenamedFile?.(oldPath, file.path);
+			}
+		}
+		if (!(file instanceof TFile)) return;
+		if (!file.path.endsWith('.md') && !oldPath.endsWith('.md')) return;
+		if (mayAffectGraph(this.app.metadataCache.getFileCache(file))) {
+			this.dependencyResolver?.invalidate();
+		}
 	}
 
 	// Highlight card lines in editor (permanent until different card is clicked)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import AsyncExitStack
 
 from arete.domain.interfaces import NoteStorePort, NoteStoreSession
@@ -188,6 +188,23 @@ class NoteSync:
             for work, entry in zip(work_items, draft.entries, strict=True)
         ]
 
+    def _index_snapshot_note(
+        self, nid: int, note: HeldNote | None | Exception, slots: dict[FrontSlot, set[int]]
+    ) -> None:
+        """Record one prefetched note in `self._snapshot` and its occupied front slots."""
+        if isinstance(note, Exception):
+            return
+        self._snapshot[nid] = note
+        if not (isinstance(note, HeldNote) and note.cards):
+            return
+        key = held_first_key(note)
+        if not key:
+            return
+        model_key = note.model.casefold()
+        for c in note.cards:
+            if c.home_deck:
+                slots.setdefault((model_key, c.home_deck.casefold(), key), set()).add(nid)
+
     async def prefetch(self, nids: Collection[int], models: Collection[str]) -> None:
         """Read note types, decks, and declared notes in one session before batches run."""
         try:
@@ -204,18 +221,7 @@ class NoteSync:
             return
         slots: dict[FrontSlot, set[int]] = {}
         for nid, note in held.items():
-            if isinstance(note, Exception):
-                continue
-            self._snapshot[nid] = note
-            if isinstance(note, HeldNote) and note.cards:
-                key = held_first_key(note)
-                if key:
-                    model_key = note.model.casefold()
-                    for c in note.cards:
-                        if c.home_deck:
-                            slots.setdefault((model_key, c.home_deck.casefold(), key), set()).add(
-                                nid
-                            )
+            self._index_snapshot_note(nid, note, slots)
         self._initial_slots = {k: frozenset(v) for k, v in slots.items()}
 
     async def rewrite_fields(
@@ -321,6 +327,16 @@ class NoteSync:
                     info.name, (*info.fields, SOURCE_FIELD), info.is_cloze, info.n_templates
                 )
 
+    async def _create_missing_decks(
+        self, s: NoteStoreSession, todo: list[str]
+    ) -> dict[str, Exception | None]:
+        """Create missing decks (or log them in dry-run mode) and return per-deck errors."""
+        if self._dry:
+            for name in todo:
+                self._plan(f"would create deck '{name}'")
+            return dict.fromkeys(todo)
+        return await s.create_decks(todo) if todo else {}
+
     async def _ensure_decks(self, s: NoteStoreSession, names: Collection[str]) -> dict[str, str]:
         async with self._decks_lock:
             try:
@@ -328,12 +344,7 @@ class NoteSync:
                     self._decks = {d.casefold() for d in await s.deck_names()}
                 known = self._decks
                 todo = sorted({n for n in names if n.casefold() not in known})
-                if self._dry:
-                    for name in todo:
-                        self._plan(f"would create deck '{name}'")
-                    created: dict[str, Exception | None] = dict.fromkeys(todo)
-                else:
-                    created = await s.create_decks(todo) if todo else {}
+                created = await self._create_missing_decks(s, todo)
             except Exception as e:
                 return {n: f"deck '{n}' could not be checked or created: {e}" for n in names}
             failed: dict[str, str] = {}
@@ -515,6 +526,32 @@ class NoteSync:
             return
         await self._send_creates(s, draft, todo, changed)
 
+    def _reconcile_lost_entry(
+        self,
+        draft: PlanDraft,
+        entry: PlanEntry,
+        error: Exception,
+        found: Mapping[str, list[HeldNote] | Exception],
+    ) -> None:
+        """Adopt a note created before an ambiguous transport failure, or fail the entry."""
+        result = found.get(entry.spec.lookup_id or "", [])
+        free = (
+            []
+            if isinstance(result, Exception)
+            else [h for h in result if draft.is_free(entry.spec, h.nid)]
+        )
+        landed = min(free, key=lambda h: h.nid) if free else None
+        if landed is not None and draft.claim_nid(entry, landed.nid, "adopt"):
+            entry.held = landed
+            self._log.warning(
+                f"[adopt] {error}; Anki holds {entry.spec.lookup_id} as nid={entry.nid}"
+            )
+            return
+        entry.fail(
+            f"{error}. No note with id {entry.spec.lookup_id} found in Anki, so it was not "
+            "sent again; the next sync reconciles this card"
+        )
+
     async def _adopt_lost(
         self, s: NoteStoreSession, draft: PlanDraft, lost: Sequence[tuple[PlanEntry, Exception]]
     ) -> None:
@@ -528,23 +565,28 @@ class NoteSync:
         except Exception as e:
             found = dict.fromkeys(ids, e)
         for entry, error in lost:
-            result = found.get(entry.spec.lookup_id or "", [])
-            free = (
-                []
-                if isinstance(result, Exception)
-                else [h for h in result if draft.is_free(entry.spec, h.nid)]
-            )
-            landed = min(free, key=lambda h: h.nid) if free else None
-            if landed is not None and draft.claim_nid(entry, landed.nid, "adopt"):
-                entry.held = landed
-                self._log.warning(
-                    f"[adopt] {error}; Anki holds {entry.spec.lookup_id} as nid={entry.nid}"
-                )
-                continue
-            entry.fail(
-                f"{error}. No note with id {entry.spec.lookup_id} found in Anki, so it was not "
-                "sent again; the next sync reconciles this card"
-            )
+            self._reconcile_lost_entry(draft, entry, error, found)
+
+    async def _apply_planned_changes(
+        self,
+        s: NoteStoreSession,
+        planned: Sequence[tuple[PlanEntry, NoteChange]],
+        changed: dict[CardLoc, bool],
+    ) -> None:
+        """Send non-empty note changes through `s`, recording successes or per-entry failures."""
+        if not planned:
+            return
+        try:
+            errors = await s.apply_changes([c for _, c in planned])
+        except AddonOutdated:
+            raise
+        except Exception as e:
+            errors = [e] * len(planned)
+        for (entry, _), error in zip(planned, errors, strict=True):
+            if error is None:
+                changed[entry.spec.loc] = True
+            else:
+                entry.fail(error)
 
     async def _write(
         self, s: NoteStoreSession, entries: Sequence[PlanEntry], changed: dict[CardLoc, bool]
@@ -561,18 +603,7 @@ class NoteSync:
                 changed[entry.spec.loc] = True
                 self._plan(_describe(entry, change))
             return
-        if planned:
-            try:
-                errors = await s.apply_changes([c for _, c in planned])
-            except AddonOutdated:
-                raise
-            except Exception as e:
-                errors = [e] * len(planned)
-            for (entry, _), error in zip(planned, errors, strict=True):
-                if error is None:
-                    changed[entry.spec.loc] = True
-                else:
-                    entry.fail(error)
+        await self._apply_planned_changes(s, planned, changed)
         await self._read_created(s, [e for e in entries if e.how == "create" and e.error is None])
 
     async def _read_created(self, s: NoteStoreSession, entries: Sequence[PlanEntry]) -> None:
@@ -593,19 +624,37 @@ class NoteSync:
 
     # -- reporting -----------------------------------------------------------
 
+    def _dry_run_result(self, work: WorkItem, entry: PlanEntry, did_change: bool) -> UpdateItem:
+        """Build the dry-run `UpdateItem` for `entry` and log what would have happened."""
+        if entry.error is not None:
+            self._plan(f"would refuse {entry.spec.label}: {entry.error}")
+            return UpdateItem(
+                work.source_file, work.source_index, None, None, False, entry.error, work.note
+            )
+        if entry.how == "adopt":
+            self._plan(f"would adopt nid={entry.nid} for {entry.spec.label}")
+        nid = None if entry.nid is None else str(entry.nid)
+        return UpdateItem(
+            work.source_file, work.source_index, nid, None, True, None, work.note, did_change
+        )
+
+    def _new_cid_for(self, work: WorkItem, entry: PlanEntry) -> str | None:
+        """Return a replacement CID to write back for created/adopted or stale-CID notes."""
+        cids = [c.cid for c in entry.held.cards] if entry.held else []
+        if entry.how != "update":
+            new_cid = str(cids[0]) if cids else None
+            self._log.info(
+                f"[{'heal' if entry.how == 'adopt' else 'create'}] {work.source_file.as_posix()} "
+                f"#{work.source_index} -> nid={entry.nid} cid={new_cid}"
+            )
+            return new_cid
+        if work.note.cid and cids and work.note.cid.strip() not in {str(c) for c in cids}:
+            return str(cids[0])
+        return None
+
     def _result(self, work: WorkItem, entry: PlanEntry, did_change: bool) -> UpdateItem:
         if self._dry:
-            if entry.error is not None:
-                self._plan(f"would refuse {entry.spec.label}: {entry.error}")
-                return UpdateItem(
-                    work.source_file, work.source_index, None, None, False, entry.error, work.note
-                )
-            if entry.how == "adopt":
-                self._plan(f"would adopt nid={entry.nid} for {entry.spec.label}")
-            nid = None if entry.nid is None else str(entry.nid)
-            return UpdateItem(
-                work.source_file, work.source_index, nid, None, True, None, work.note, did_change
-            )
+            return self._dry_run_result(work, entry, did_change)
         if entry.error is not None or entry.nid is None:
             error = entry.error or "no decision was reached for this card"
             self._log.error(
@@ -614,21 +663,11 @@ class NoteSync:
             return UpdateItem(
                 work.source_file, work.source_index, None, None, False, error, work.note
             )
-        cids = [c.cid for c in entry.held.cards] if entry.held else []
-        new_cid = None
-        if entry.how != "update":
-            new_cid = str(cids[0]) if cids else None
-            self._log.info(
-                f"[{'heal' if entry.how == 'adopt' else 'create'}] {work.source_file.as_posix()} "
-                f"#{work.source_index} -> nid={entry.nid} cid={new_cid}"
-            )
-        elif work.note.cid and cids and work.note.cid.strip() not in {str(c) for c in cids}:
-            new_cid = str(cids[0])
         return UpdateItem(
             work.source_file,
             work.source_index,
             str(entry.nid),
-            new_cid,
+            self._new_cid_for(work, entry),
             True,
             None,
             work.note,
