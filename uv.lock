@@ -128,7 +128,7 @@ dev = [
     { name = "respx", specifier = ">=0.22.0" },
     { name = "ruff", specifier = "==0.17.2" },
     { name = "rust-just", specifier = ">=1.46.0" },
-    { name = "ty", specifier = ">=1.0.0" },
+    { name = "ty", specifier = "==1.2.0" },
     { name = "vulture", specifier = ">=2.16" },
     { name = "z3-solver", specifier = ">=5.5.0.0" },
 ]
