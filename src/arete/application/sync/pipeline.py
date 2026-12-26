@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -423,7 +423,10 @@ def _cache_row_for_synced(u: UpdateItem) -> tuple[Path, int, str, str] | None:
     prev_nid, prev_cid = u.note.nid, u.note.cid
     u.note.nid = u.new_nid or u.note.nid
     u.note.cid = u.new_cid or u.note.cid
-    if (u.note.nid, u.note.cid) != (prev_nid, prev_cid):
+    ids_unchanged = (u.note.nid, u.note.cid) == (prev_nid, prev_cid)
+    if u.note.from_cache and u.changed is False and ids_unchanged:
+        return None
+    if not ids_unchanged:
         u.note.content_hash = card_content_hash(
             u.note.model,
             u.note.deck,
@@ -695,30 +698,32 @@ async def run_pipeline(
         )
         scanned = vault_claims(compatible, parser, parsed_items=work_items)
         note_sync = note_sync_factory(anki_bridge, scanned, logger, dry_run=config.dry_run)
-        await note_sync.prefetch(scanned.nid_owners, vault_models(compatible))
+        scope = note_sync.session_scope() if hasattr(note_sync, "session_scope") else nullcontext()
+        async with scope:
+            await note_sync.prefetch(scanned.nid_owners, vault_models(compatible))
 
-        updates = await _sync_batches(
-            work_items,
-            note_sync,
-            recorder,
-            failed_files,
-            cache,
-            logger,
-            dry_run=config.dry_run,
-            progress_tracker=progress_tracker,
-        )
-        await _persist_writeback(
-            updates,
-            compatible,
-            vault_service,
-            parser,
-            note_sync,
-            cache,
-            config,
-            logger,
-            recorder,
-            failed_files,
-        )
+            updates = await _sync_batches(
+                work_items,
+                note_sync,
+                recorder,
+                failed_files,
+                cache,
+                logger,
+                dry_run=config.dry_run,
+                progress_tracker=progress_tracker,
+            )
+            await _persist_writeback(
+                updates,
+                compatible,
+                vault_service,
+                parser,
+                note_sync,
+                cache,
+                config,
+                logger,
+                recorder,
+                failed_files,
+            )
 
     prune_report = await _run_prune_stage(
         config,

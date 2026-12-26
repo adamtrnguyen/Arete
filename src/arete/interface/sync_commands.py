@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from arete.application.config import AppConfig
 from arete.interface._common import resolve_cli_config, stdout_to_stderr
 from arete.interface._options import (
     ANKI_PANEL,
@@ -26,6 +25,7 @@ from arete.interface._options import (
 )
 
 if TYPE_CHECKING:
+    from arete.application.config import AppConfig
     from arete.application.sync.pipeline import ProgressAdvance
 
 logger = logging.getLogger(__name__)

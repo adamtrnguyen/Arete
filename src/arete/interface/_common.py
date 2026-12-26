@@ -11,13 +11,14 @@ import tomllib
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
-from pydantic import ValidationError
 
-from arete.application.config import AppConfig, resolve_config
 from arete.application.utils.logging import configure_stderr_logging
+
+if TYPE_CHECKING:
+    from arete.application.config import AppConfig
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,8 @@ def configure_cli_logging(verbose_count: int) -> None:
 
 def _format_config_error(exc: Exception) -> str:
     """Render a configuration/TOML/validation error as a concise, user-readable message."""
+    from pydantic import ValidationError
+
     if isinstance(exc, ValidationError):
         parts = []
         for err in exc.errors():
@@ -70,6 +73,15 @@ def _format_config_error(exc: Exception) -> str:
     if isinstance(exc, tomllib.TOMLDecodeError):
         return f"Invalid TOML in config file: {exc}"
     return str(exc)
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy access for `resolve_config` so `--help`/`--version` skips `pydantic_settings`."""
+    if name == "resolve_config":
+        from arete.application.config import resolve_config
+
+        return resolve_config
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def resolve_cli_config(
@@ -84,6 +96,12 @@ def resolve_cli_config(
     Applies resolved `config.verbose` to the stderr logger so `config.toml` and
     `ARETE_VERBOSE` take effect consistently across every command.
     """
+    from pydantic import ValidationError
+
+    resolve_fn = globals().get("resolve_config")
+    if resolve_fn is None:
+        from arete.application.config import resolve_config as resolve_fn
+
     state = get_cli_state(ctx)
     if "verbose" not in overrides and state.verbose is not None:
         overrides["verbose"] = state.verbose
@@ -96,7 +114,7 @@ def resolve_cli_config(
         kwargs["detect_anki"] = True
 
     try:
-        config = resolve_config(filtered, **kwargs)
+        config = resolve_fn(filtered, **kwargs)
     except (ValidationError, tomllib.TOMLDecodeError, OSError) as exc:
         msg = _format_config_error(exc)
         typer.secho(f"Error: {msg}", fg="red", err=True)

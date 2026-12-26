@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -44,24 +44,36 @@ class AnkiNote:
     arete_id: str | None = None
     render_key: str | None = None
     media_deps: list[dict[str, Any]] | None = None
+    from_cache: bool = field(default=False, repr=False, compare=False)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """The note as the content cache stores it."""
-        from dataclasses import asdict
-
-        d = asdict(self)
-        d["source_file"] = str(self.source_file)
-        return d
+        return {
+            "model": self.model,
+            "deck": self.deck,
+            "fields": self.fields,
+            "tags": self.tags,
+            "source_file": str(self.source_file),
+            "source_index": self.source_index,
+            "nid": self.nid,
+            "cid": self.cid,
+            "content_hash": self.content_hash,
+            "arete_id": self.arete_id,
+            "render_key": self.render_key,
+            "media_deps": self.media_deps,
+        }
 
     @classmethod
     def from_dict(cls, d: dict) -> "AnkiNote":
         """A cached note; keys this class does not hold (an older entry's) are ignored."""
-        from dataclasses import fields
+        filtered = {k: v for k, v in d.items() if k in _ANKI_NOTE_FIELDS}
+        filtered["source_file"] = Path(filtered["source_file"])
+        return cls(**filtered)
 
-        known = {f.name for f in fields(cls)}
-        d = {k: v for k, v in d.items() if k in known}
-        d["source_file"] = Path(d["source_file"])
-        return cls(**d)
+
+_ANKI_NOTE_FIELDS: frozenset[str] = frozenset(
+    f.name for f in fields(AnkiNote) if f.name != "from_cache"
+)
 
 
 @dataclass

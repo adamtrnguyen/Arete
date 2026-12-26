@@ -50,6 +50,23 @@ class ContentCache(ABC):
         ...
 
     @abstractmethod
+    def preload(self) -> None:
+        """Load cached file and card rows into memory in bulk for fast point lookups."""
+        ...
+
+    @abstractmethod
+    def get_graph_meta_by_stat(
+        self, md_path: Path, mtime: float, size: int
+    ) -> dict[str, Any] | None:
+        """Return cached graph frontmatter metadata for unchanged `(mtime, size)`, or None."""
+        ...
+
+    @abstractmethod
+    def set_graph_metas(self, rows: list[tuple[Path, dict[str, Any], float, int]]) -> None:
+        """Write `(path, meta, mtime, size)` graph-cache rows in one transaction."""
+        ...
+
+    @abstractmethod
     def clear(self) -> None: ...
 
 

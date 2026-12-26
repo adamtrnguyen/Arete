@@ -42,6 +42,7 @@ import { vaultBasePath } from '@infrastructure/arete/PythonProcess';
 
 import { LocalGraphView, LOCAL_GRAPH_VIEW_TYPE } from '@presentation/views/LocalGraphView';
 import { GlobalGraphView, GLOBAL_GRAPH_VIEW_TYPE } from '@presentation/views/GlobalGraphView';
+import { configureForceGraph3DPath } from '@presentation/graph/ForceGraph3D';
 import { DependencyResolver } from '@application/services/DependencyResolver';
 import { cardYamlHighlight } from '@presentation/extensions/CardYamlHighlight';
 import {
@@ -65,6 +66,9 @@ const UI_STATE_SAVE_DELAY_MS = 1000;
 const STATUS_BAR_RESET_MS = 3000;
 /** How long `showCard` waits for a freshly written note to be parsed. */
 const PARSE_WAIT_MS = 2000;
+/** Local, `.stignore`-friendly stats cache stored beside `data.json`. */
+const STATS_CACHE_FILENAME = 'stats-cache.json';
+const FORCE_GRAPH_3D_FILENAME = 'force-graph-3d.js';
 
 export default class AretePlugin extends Plugin {
 	settings!: AretePluginSettings;
@@ -114,6 +118,11 @@ export default class AretePlugin extends Plugin {
 
 			// Initialize Services
 			const vaultRoot = vaultBasePath(this.app);
+			if (vaultRoot && this.manifest?.dir) {
+				configureForceGraph3DPath(
+					path.join(vaultRoot, this.manifest.dir, FORCE_GRAPH_3D_FILENAME),
+				);
+			}
 			this.areteClient = new AreteClient(this.settings, vaultRoot);
 			this.templateRenderer = new TemplateRenderer(this.app, this.areteClient);
 			this.templateRenderer.setMode(this.settings.renderer_mode);
@@ -480,6 +489,7 @@ export default class AretePlugin extends Plugin {
 		}
 		// No `arete` process outlives the plugin; a call in flight rejects.
 		setDebugLogSwitch(() => false);
+		configureForceGraph3DPath(null);
 		this.syncScheduler.dispose();
 		this.areteClient?.dispose();
 		this.checkService?.dispose();
@@ -657,21 +667,69 @@ export default class AretePlugin extends Plugin {
 		await this.checkService.testAnkiConnect();
 	}
 
+	private statsCachePath(): string {
+		const dir =
+			this.manifest?.dir ||
+			`${this.app.vault.configDir}/plugins/${this.manifest?.id ?? 'arete'}`;
+		return `${dir.replace(/\/+$/, '')}/${STATS_CACHE_FILENAME}`;
+	}
+
+	private async readStatsCacheFile(): Promise<unknown> {
+		const adapter = this.app.vault?.adapter;
+		if (
+			!adapter ||
+			typeof adapter.exists !== 'function' ||
+			typeof adapter.read !== 'function'
+		) {
+			return null;
+		}
+		const cachePath = this.statsCachePath();
+		try {
+			if (!(await adapter.exists(cachePath))) return null;
+			const raw = await adapter.read(cachePath);
+			return raw ? JSON.parse(raw) : null;
+		} catch (e) {
+			console.warn('[Arete] Failed to read stats-cache.json, starting empty:', e);
+			return null;
+		}
+	}
+
+	private async writeStatsCacheFile(cache: StatsCache): Promise<void> {
+		const adapter = this.app.vault?.adapter;
+		if (!adapter || typeof adapter.write !== 'function') return;
+		const cachePath = this.statsCachePath();
+		await adapter.write(cachePath, JSON.stringify(serializeStatsCache(cache)));
+	}
+
 	async loadSettings() {
 		const data = await this.loadData();
 		this.settings = normalizeSettings(data);
-		this.statsCache = normalizeStatsCache(data?.statsCache, this.settings.stats_algorithm);
 		const home = os.homedir();
 		const root = this.settings.project_root;
 		if (root === '~' || root.startsWith('~/') || root.startsWith('~\\')) {
 			this.settings.project_root = home + root.slice(1);
 		}
+		const fileCache = await this.readStatsCacheFile();
+		if (fileCache !== null) {
+			this.statsCache = normalizeStatsCache(fileCache, this.settings.stats_algorithm);
+		} else if (data?.statsCache) {
+			// Migrate legacy statsCache out of synced data.json into local stats-cache.json.
+			this.statsCache = normalizeStatsCache(data.statsCache, this.settings.stats_algorithm);
+			try {
+				await this.writeStatsCacheFile(this.statsCache);
+				await this.saveData(this.dataToSave());
+			} catch (e) {
+				console.warn('[Arete] Failed to migrate statsCache out of data.json:', e);
+			}
+		} else {
+			this.statsCache = { concepts: {} };
+		}
 		this.savedUiState = this.uiStateKey();
 	}
 
-	/** What `data.json` holds: the settings, `project_root` relative to home, and the stats cache. */
+	/** What `data.json` holds: settings only (`statsCache` lives in `stats-cache.json`). */
 	private dataToSave() {
-		const toSave = { ...this.settings, statsCache: serializeStatsCache(this.statsCache) };
+		const toSave = { ...this.settings };
 		const home = os.homedir();
 		const root = toSave.project_root;
 		if (root === home || root.startsWith(`${home}/`) || root.startsWith(`${home}\\`)) {
@@ -735,7 +793,7 @@ export default class AretePlugin extends Plugin {
 	async saveStats() {
 		if (this.statsService) {
 			this.statsCache = this.statsService.getCache();
-			await this.saveSettings();
+			await this.writeStatsCacheFile(this.statsCache);
 		}
 	}
 

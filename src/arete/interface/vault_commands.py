@@ -9,7 +9,6 @@ from typing import Annotated
 
 import typer
 
-from arete.application.config import VaultRootUnknown
 from arete.interface._common import make_typer, resolve_cli_config, stdout_to_stderr
 from arete.interface._options import DryRunOption, JsonOption
 
@@ -126,6 +125,7 @@ def format_cmd(
 
     Normalize serialization to use stripped block scalars (|-).
     """
+    from arete.application.config import VaultRootUnknown
     from arete.composition.orchestrator import (
         EXIT_SYNC_LOCKED,
         SyncLocked,

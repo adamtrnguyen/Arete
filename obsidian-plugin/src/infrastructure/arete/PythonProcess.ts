@@ -172,6 +172,7 @@ export interface ProcessExecResult {
 export interface ProcessExecOptions {
 	env?: Record<string, string | undefined>;
 	timeoutMs?: number;
+	stdin?: string;
 	onStdout?: (chunk: string) => void;
 	onStderr?: (chunk: string) => void;
 }
@@ -284,6 +285,14 @@ export class AreteProcesses {
 			let stdout = '';
 			let stderr = '';
 			let settled = false;
+
+			if (options.stdin !== undefined && child.stdin) {
+				child.stdin.on('error', () => {
+					// Child may exit before draining stdin (EPIPE); close/exit reports the error.
+				});
+				child.stdin.write(options.stdin);
+				child.stdin.end();
+			}
 
 			child.stdout?.on('data', (d) => {
 				if (!d) return;

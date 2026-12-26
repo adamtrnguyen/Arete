@@ -345,9 +345,34 @@ class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
         kept.source = node.value
         return kept
 
-    def construct_mapping(self, node, deep=False):
-        mapping = set()
+    def _construct_mapping_with_merge(self, node, deep: bool) -> dict[Any, Any]:
+        seen: set[Any] = set()
         for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, collections.abc.Hashable):
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    "found unhashable key",
+                    key_node.start_mark,
+                )
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"found duplicate key '{key}'", key_node.start_mark
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+    def construct_mapping(self, node, deep=False):
+        if not isinstance(node, yaml.MappingNode):
+            raise yaml.constructor.ConstructorError(
+                None, None, f"expected a mapping node, but found {node.id}", node.start_mark
+            )
+        mapping: dict[Any, Any] = {}
+        for key_node, value_node in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                mapping = self._construct_mapping_with_merge(node, deep)
+                break
             key = self.construct_object(key_node, deep=deep)
             if not isinstance(key, collections.abc.Hashable):
                 raise yaml.constructor.ConstructorError(
@@ -360,13 +385,10 @@ class _UniqueKeyConstructor(yaml.constructor.SafeConstructor):
                 raise yaml.constructor.ConstructorError(
                     None, None, f"found duplicate key '{key}'", key_node.start_mark
                 )
-            mapping.add(key)
-
-        result = super().construct_mapping(node, deep)
-        if isinstance(result, dict):
-            # Inject line number (1-based)
-            result["__line__"] = node.start_mark.line + 1
-        return result
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        if isinstance(mapping, dict):
+            mapping["__line__"] = node.start_mark.line + 1
+        return mapping
 
 
 _UniqueKeyConstructor.add_constructor(
@@ -443,6 +465,10 @@ def _flow_scalar_has_question_mark(root: Any) -> bool:
     return False
 
 
+def _needs_flow_qmark_check(raw: str) -> bool:
+    return "?" in raw and ("[" in raw or "{" in raw)
+
+
 def _load_yaml(raw: str) -> Any:
     if _FastUniqueKeyLoader is None or _PURE_PYTHON_ONLY.search(raw) is not None:
         return yaml.load(raw, Loader=UniqueKeyLoader)  # noqa: S506 - SafeLoader subclass
@@ -451,7 +477,7 @@ def _load_yaml(raw: str) -> Any:
         node = loader.get_single_node()
         if node is None:
             return None
-        if not _flow_scalar_has_question_mark(node):
+        if not (_needs_flow_qmark_check(raw) and _flow_scalar_has_question_mark(node)):
             return loader.construct_document(node)
     except Exception:  # noqa: S110 - UniqueKeyLoader below raises the error users see
         pass
@@ -469,7 +495,7 @@ def compose_yaml(raw: str) -> yaml.Node | None:
         node = loader.get_single_node()
         if node is None:
             return None
-        if not _flow_scalar_has_question_mark(node):
+        if not (_needs_flow_qmark_check(raw) and _flow_scalar_has_question_mark(node)):
             return node
     except Exception:  # noqa: S110 - UniqueKeyLoader below raises the error users see
         pass

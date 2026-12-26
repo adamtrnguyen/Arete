@@ -6,11 +6,10 @@ import asyncio
 import json
 from dataclasses import asdict
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from arete.application.config import AppConfig, VaultRootUnknown, require_vault_root
 from arete.domain.constants import DEFAULT_MAX_QUEUE_SIZE, DEFAULT_PREREQ_DEPTH, QueueAlgo
 from arete.interface._common import make_typer, resolve_cli_config, stdout_to_stderr
 from arete.interface._options import (
@@ -21,6 +20,9 @@ from arete.interface._options import (
     JsonOption,
 )
 
+if TYPE_CHECKING:
+    from arete.application.config import AppConfig
+
 graph_app = make_typer(name="graph", help="Dependency graph diagnostics.")
 
 
@@ -30,6 +32,8 @@ def _resolve_graph_root(config: AppConfig) -> Path:
     Directories (including vault subfolders) stay scoped as given. A single file path
     resolves to its enclosing vault root, exiting 1 cleanly when no vault is found.
     """
+    from arete.application.config import VaultRootUnknown, require_vault_root
+
     assert config.root_input is not None
     if not config.root_input.exists():
         typer.secho(f"Error: path not found: {config.root_input}", fg="red", err=True)
@@ -107,8 +111,9 @@ def queue(
     are included (isolated set). Use --cross-deck to also pull in
     prerequisites from other decks.
     """
+    from arete.application.config import cache_path_for
     from arete.application.queue.service import build_study_queue
-    from arete.composition.factory import opened_anki_bridge
+    from arete.composition.factory import opened_anki_bridge, opened_cache
 
     config = resolve_cli_config(
         ctx,
@@ -120,19 +125,21 @@ def queue(
     vault_root = _resolve_graph_root(config)
 
     async def run():
-        async with opened_anki_bridge(config) as anki:
-            return await build_study_queue(
-                anki,
-                vault_root,
-                deck=deck,
-                depth=depth,
-                max_cards=max_cards,
-                include_new=include_new,
-                cross_deck=cross_deck,
-                algo=algo,
-                dry_run=dry_run,
-                enrich=json_output,
-            )
+        with opened_cache(cache_path_for(config)) as cache:
+            async with opened_anki_bridge(config) as anki:
+                return await build_study_queue(
+                    anki,
+                    vault_root,
+                    deck=deck,
+                    depth=depth,
+                    max_cards=max_cards,
+                    include_new=include_new,
+                    cross_deck=cross_deck,
+                    algo=algo,
+                    dry_run=dry_run,
+                    enrich=json_output,
+                    cache=cache,
+                )
 
     if json_output:
         try:
@@ -285,20 +292,23 @@ def graph_check(
     json_output: JsonOption = False,
 ):
     """Check dependency graph health: cycles, isolated cards, missing refs, components."""
+    from arete.application.config import cache_path_for
     from arete.application.queue.graph_resolver import check_graph_health
+    from arete.composition.factory import opened_cache
 
     config = resolve_cli_config(ctx, root_input=path)
     vault_root = _resolve_graph_root(config)
 
     if json_output:
-        with stdout_to_stderr():
-            result = check_graph_health(vault_root)
+        with stdout_to_stderr(), opened_cache(cache_path_for(config)) as cache:
+            result = check_graph_health(vault_root, cache=cache)
         typer.echo(json.dumps(asdict(result), indent=2))
         if not result.ok:
             raise typer.Exit(1)
         return
 
-    result = check_graph_health(vault_root)
+    with opened_cache(cache_path_for(config)) as cache:
+        result = check_graph_health(vault_root, cache=cache)
     _print_graph_health(result)
     if not result.ok:
         raise typer.Exit(1)
@@ -310,11 +320,13 @@ def graph_export(
     path: Annotated[Path | None, typer.Argument(help="Vault path override.")] = None,
 ):
     """Print the resolved dependency graph as JSON (what the Obsidian graph views draw)."""
+    from arete.application.config import cache_path_for
     from arete.application.queue.graph_resolver import export_graph
+    from arete.composition.factory import opened_cache
 
     config = resolve_cli_config(ctx, root_input=path)
     vault_root = _resolve_graph_root(config)
 
-    with stdout_to_stderr():
-        graph = asdict(export_graph(vault_root))
-    typer.echo(json.dumps(graph))
+    with stdout_to_stderr(), opened_cache(cache_path_for(config)) as cache:
+        graph = asdict(export_graph(vault_root, cache=cache))
+    typer.echo(json.dumps(graph, separators=(",", ":")))

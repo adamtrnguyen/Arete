@@ -211,6 +211,7 @@ class AddonHost:
         # `__init__` is skipped because it starts the web server; set what it sets.
         addon.log = None
         addon.timer = None
+        addon.acceptNotifier = None
         addon.refreshTimer = None
         addon.refreshPendingSince = 0.0
         addon.refreshing = False

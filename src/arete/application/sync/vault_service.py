@@ -69,10 +69,13 @@ class VaultService:
         # The last apply_updates' cards whose ids could not be written: (file, index, why).
         self.write_refused: list[tuple[Path, int, str]] = []
 
-    def parse(self, md_path: Path, text: str) -> tuple[dict[str, Any], str]:
+    def parse(
+        self, md_path: Path, text: str, *, copy_meta: bool = True
+    ) -> tuple[dict[str, Any], str]:
         """parse_frontmatter(text), reusing this run's parse of the same text of this file.
 
-        The caller owns the meta it gets and may change it: a reused parse is a deep copy.
+        The caller owns the meta it gets when `copy_meta=True` (default): a reused parse is
+        a deep copy. Read-only callers may pass `copy_meta=False` to skip cloning.
         Every stage still reads the file itself, so an edit made during the sync is seen.
         The text is parsed with LF line endings, so the scan (`read_text`, which turns CRLF
         into LF) and the id write-back (`read_exact`, which keeps it) share one parse of a
@@ -81,9 +84,10 @@ class VaultService:
         text = text.replace("\r\n", "\n")
         hit = self._parsed.get(md_path)
         if hit is not None and hit[0] == text:
-            return copy.deepcopy(hit[1]), hit[2]
+            return (copy.deepcopy(hit[1]) if copy_meta else hit[1]), hit[2]
         meta, body = parse_frontmatter(text)
-        self._parsed[md_path] = (text, copy.deepcopy(meta), body)
+        stored = copy.deepcopy(meta) if copy_meta else meta
+        self._parsed[md_path] = (text, stored, body)
         return meta, body
 
     def snapshot(self) -> VaultSnapshot:
@@ -93,6 +97,11 @@ class VaultService:
         self._parsed = {}
         self._snapshots = {}
         self._warm_stats = {}
+        if self.cache and not self.ignore_cache:
+            try:
+                self.cache.preload()
+            except Exception as e:
+                self.logger.warning(f"[vault] cache preload skipped: {e}")
         files: list[ScannedFile] = []
 
         def failed_directory(exc: OSError) -> None:
@@ -240,6 +249,40 @@ class VaultService:
         expected = self._snapshots[md_path]
         return expected is not None and normalized_text == expected
 
+    def _prepare_synced_row(
+        self, md_path: Path
+    ) -> tuple[Path, str, dict[str, Any], float, int] | None:
+        """Build a stat-cache row for one synced file, or None if unstable/invalid."""
+        st = md_path.stat()
+        text = md_path.read_text(encoding="utf-8")
+        st_after = md_path.stat()
+        stat_stable = (st_after.st_mtime_ns, st_after.st_size) == (
+            st.st_mtime_ns,
+            st.st_size,
+        )
+        snapshot_matches = self._snapshot_matches(md_path, text.replace("\r\n", "\n"))
+        meta = (
+            self.parse(md_path, text, copy_meta=False)[0]
+            if (stat_stable and snapshot_matches)
+            else None
+        )
+        meta_valid = bool(meta) and "__yaml_error__" not in meta
+        if not allow_cache_commit(
+            dry_run=False,
+            file_failed=False,
+            snapshot_matches=snapshot_matches,
+            stat_stable=stat_stable,
+            meta_valid=meta_valid,
+        ):
+            if not snapshot_matches:
+                self.logger.info(
+                    f"[cache] {md_path.name} changed during sync; skipping cache commit"
+                )
+            return None
+        assert meta is not None
+        file_hash = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
+        return (md_path, file_hash, meta, st.st_mtime, st.st_size)
+
     def record_synced(self, paths: Iterable[Path]) -> None:
         """Mark files as synced in the stat cache, so the next run can skip them.
 
@@ -248,37 +291,19 @@ class VaultService:
         """
         if not self.cache:
             return
+        rows: list[tuple[Path, str, dict[str, Any], float, int]] = []
         for md_path in paths:
             try:
-                st = md_path.stat()
-                text = md_path.read_text(encoding="utf-8")
-                st_after = md_path.stat()
-                stat_stable = (st_after.st_mtime_ns, st_after.st_size) == (
-                    st.st_mtime_ns,
-                    st.st_size,
-                )
-                snapshot_matches = self._snapshot_matches(md_path, text.replace("\r\n", "\n"))
-                meta = self.parse(md_path, text)[0] if (stat_stable and snapshot_matches) else None
-                meta_valid = bool(meta) and "__yaml_error__" not in meta
-                if not allow_cache_commit(
-                    dry_run=False,
-                    file_failed=False,
-                    snapshot_matches=snapshot_matches,
-                    stat_stable=stat_stable,
-                    meta_valid=meta_valid,
-                ):
-                    if not snapshot_matches:
-                        self.logger.info(
-                            f"[cache] {md_path.name} changed during sync; skipping cache commit"
-                        )
-                    continue
-                assert meta is not None
-                file_hash = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
-                self.cache.set_file_meta(
-                    md_path, file_hash, meta, mtime=st.st_mtime, size=st.st_size
-                )
+                if (row := self._prepare_synced_row(md_path)) is not None:
+                    rows.append(row)
             except Exception as e:
                 self.logger.warning(f"[cache] could not record {md_path.name} as synced: {e}")
+        if not rows:
+            return
+        try:
+            self.cache.set_file_metas(rows)
+        except Exception as e:
+            self.logger.warning(f"[cache] could not record {len(rows)} synced files: {e}")
 
     def format_vault(self, dry_run: bool = False) -> int:
         """Scan and re-serialize all compatible files to normalize YAML.
@@ -313,7 +338,7 @@ class VaultService:
     def card_lines(self, md_path: Path) -> dict[int, int]:
         """Each card's start line in the file as it is now, by card index (1-based)."""
         try:
-            meta, _ = self.parse(md_path, md_path.read_text(encoding="utf-8"))
+            meta, _ = self.parse(md_path, md_path.read_text(encoding="utf-8"), copy_meta=False)
         except Exception as e:
             self.logger.warning(f"[vault] could not read card lines of {md_path.name}: {e}")
             return {}

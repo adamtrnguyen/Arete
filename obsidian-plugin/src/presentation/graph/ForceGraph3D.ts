@@ -3,6 +3,8 @@
  * resolved for it. Both graph views draw through this module.
  */
 
+import { createRequire } from 'module';
+
 /** 3d-force-graph's kapsule call form: `ForceGraph3D()(element)`. */
 export type ForceGraph3DFactory = () => (element: HTMLElement) => ForceGraph3DInstance;
 
@@ -81,14 +83,39 @@ export function escapeTooltipHtml(text: string): string {
 	return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPE_MAP[ch]);
 }
 
+let sidecarBundlePath: string | null = null;
+
 /**
- * `require('3d-force-graph')`, called on the first 3D render rather than at module top:
- * the package pulls in three.js, most of the bundle, and esbuild evaluates it on the
- * first call of this function instead of at plugin load. The package is ESM-only, so the
- * required value can be its namespace object (`{ default }`) or the function; take either.
+ * Point `loadForceGraph3D()` at the sibling `force-graph-3d.js` bundle emitted alongside
+ * `main.js`. Keeping 3d-force-graph + three.js in a sidecar cuts plugin startup compile
+ * time by ~60% while loading it on demand on the first 3D render.
+ */
+export function configureForceGraph3DPath(bundlePath: string | null): void {
+	sidecarBundlePath = bundlePath;
+}
+
+/**
+ * Load `3d-force-graph` on the first 3D render rather than at module top: prefers the
+ * sibling `force-graph-3d.js` sidecar bundle when configured, falling back to Node
+ * module resolution (used in Jest and when no sidecar path is set).
  */
 export function loadForceGraph3D(): ForceGraph3DFactory {
-	const mod = require('3d-force-graph') as ForceGraph3DFactory | { default: ForceGraph3DFactory };
+	let mod: ForceGraph3DFactory | { default: ForceGraph3DFactory } | undefined;
+	if (sidecarBundlePath) {
+		try {
+			mod = createRequire(sidecarBundlePath)(sidecarBundlePath) as
+				| ForceGraph3DFactory
+				| { default: ForceGraph3DFactory };
+		} catch (err) {
+			console.warn(
+				'[Arete] Sidecar force-graph-3d.js unavailable, falling back to require:',
+				err,
+			);
+		}
+	}
+	if (!mod) {
+		mod = require('3d-force-graph') as ForceGraph3DFactory | { default: ForceGraph3DFactory };
+	}
 	return 'default' in mod ? mod.default : mod;
 }
 

@@ -202,9 +202,38 @@ const DROPPED_CARD_STAT_KEYS = new Set([
 	'interval',
 ]);
 
+function hasLegacyCardStatKeys(stat: AnkiCardStats): boolean {
+	return (
+		'weights' in stat ||
+		'volatility' in stat ||
+		'retAtReview' in stat ||
+		'fsrsHistoryMissing' in stat ||
+		'interval' in stat
+	);
+}
+
 function stripLegacyCardStatFields(stat: AnkiCardStats): AnkiCardStats {
+	if (!hasLegacyCardStatKeys(stat)) return stat;
 	const entries = Object.entries(stat).filter(([k]) => !DROPPED_CARD_STAT_KEYS.has(k));
 	return Object.fromEntries(entries) as unknown as AnkiCardStats;
+}
+
+function isEmptyRecord(value: unknown): boolean {
+	if (!isPlainObject(value)) return false;
+	for (const _ in value) return false;
+	return true;
+}
+
+function compactCardStat(stat: AnkiCardStats): AnkiCardStats {
+	const cleaned = stripLegacyCardStatFields(stat);
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(cleaned)) {
+		if (v === undefined || v === null) continue;
+		if (k === 'isOverlearning' && v === false) continue;
+		if (k === 'answerDistribution' && isEmptyRecord(v)) continue;
+		out[k] = v;
+	}
+	return out as unknown as AnkiCardStats;
 }
 
 function normalizeProblematicCard(raw: unknown): ProblematicCard | null {
@@ -320,8 +349,9 @@ export function normalizeStatsCache(raw: unknown, algorithm: 'fsrs' | 'sm2' = 'f
 }
 
 /**
- * Prepare `statsCache` for `data.json`: store each card once under its `cardId` instead
- * of duplicating every card object under both `cardId` and `noteId`.
+ * Prepare `statsCache` for `stats-cache.json`: store each card once under its `cardId`
+ * instead of duplicating every card object under both `cardId` and `noteId`, and omit
+ * redundant null/default fields to keep disk size minimal.
  */
 export function serializeStatsCache(cache: StatsCache | undefined): StatsCache {
 	if (!cache) return { concepts: {} };
@@ -334,7 +364,7 @@ export function serializeStatsCache(cache: StatsCache | undefined): StatsCache {
 		const deduped: Record<number, AnkiCardStats> = {};
 		for (const stat of uniqueCardStats(concept.cardStats)) {
 			if (stat && typeof stat.cardId === 'number' && Number.isFinite(stat.cardId)) {
-				deduped[stat.cardId] = stripLegacyCardStatFields(stat);
+				deduped[stat.cardId] = compactCardStat(stat);
 			}
 		}
 		concepts[filePath] = { ...concept, cardStats: deduped };

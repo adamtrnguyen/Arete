@@ -43,13 +43,15 @@ describe('plugin load', () => {
 		expect(plugin.settings.backend).toBe('direct');
 	});
 
-	test('initializes statsCache on fresh install and persists it after stats refresh', async () => {
+	test('initializes statsCache on fresh install and persists it to stats-cache.json without bloating data.json', async () => {
 		await load({});
 		expect(plugin.statsCache).toEqual({ concepts: {} });
 		expect(plugin.statsService.getCache()).toBe(plugin.statsCache);
 
 		const saveData = jest.fn().mockResolvedValue(undefined);
 		plugin.saveData = saveData;
+		const writeSpy = plugin.app.vault.adapter.write as jest.Mock;
+		writeSpy.mockClear();
 		const refreshedConcept = { filePath: 'A.md', totalCards: 1 } as any;
 		jest.spyOn(plugin.statsService, 'refreshStats').mockImplementation(async () => {
 			plugin.statsService.getCache().concepts['A.md'] = refreshedConcept;
@@ -59,10 +61,54 @@ describe('plugin load', () => {
 		layoutReady!();
 		await new Promise((r) => setImmediate(r));
 
-		expect(saveData).toHaveBeenCalledWith(
-			expect.objectContaining({
-				statsCache: { concepts: { 'A.md': refreshedConcept } },
-			}),
+		expect(saveData).not.toHaveBeenCalled();
+		expect(writeSpy).toHaveBeenCalledWith(
+			'test-plugin-dir/stats-cache.json',
+			JSON.stringify({ concepts: { 'A.md': refreshedConcept } }),
 		);
+	});
+
+	test('migrates legacy statsCache from data.json into stats-cache.json and slims data.json', async () => {
+		const legacyConcept = {
+			filePath: 'Legacy.md',
+			fileName: 'Legacy.md',
+			primaryDeck: 'Math',
+			totalCards: 1,
+			problematicCardsCount: 0,
+			problematicCards: [],
+			cardStats: {
+				10: {
+					cardId: 10,
+					noteId: 10,
+					lapses: 0,
+					ease: 2500,
+					deckName: 'Math',
+					due: 0,
+					reps: 1,
+					averageTime: 1000,
+				},
+			},
+			totalLapses: 0,
+			score: 0,
+		};
+		const app = new App();
+		(app.workspace.onLayoutReady as jest.Mock).mockImplementation(() => {});
+		plugin = new AretePlugin(app, { dir: 'test-plugin-dir' } as any);
+		plugin.loadData = jest.fn().mockResolvedValue({
+			backend: 'direct',
+			statsCache: { concepts: { 'Legacy.md': legacyConcept } },
+		});
+		const saveData = jest.fn().mockResolvedValue(undefined);
+		plugin.saveData = saveData;
+
+		await plugin.onload();
+
+		expect(plugin.statsCache.concepts['Legacy.md']?.totalCards).toBe(1);
+		expect(app.vault.adapter.write).toHaveBeenCalledWith(
+			'test-plugin-dir/stats-cache.json',
+			expect.stringContaining('Legacy.md'),
+		);
+		expect(saveData).toHaveBeenCalledTimes(1);
+		expect(saveData.mock.calls[0][0]).not.toHaveProperty('statsCache');
 	});
 });

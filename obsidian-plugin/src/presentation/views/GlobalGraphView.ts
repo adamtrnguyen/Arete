@@ -351,7 +351,7 @@ export class GlobalGraphView extends ItemView {
 				const fromFile = cardToFile.get(e.fromId);
 				const toFile = cardToFile.get(e.toId);
 				if (!fromFile || !toFile || fromFile === toFile) continue;
-				const key = JSON.stringify([fromFile, toFile, type]);
+				const key = `${fromFile}\0${toFile}\0${type}`;
 				const existing = fileEdgeMap.get(key);
 				if (existing) {
 					existing.weight++;
@@ -494,13 +494,19 @@ export class GlobalGraphView extends ItemView {
 		this.simulation = sim;
 
 		this.fitToView = () => {
-			const placed = (nodes as any[]).filter((n) => Number.isFinite(n.x));
-			if (placed.length === 0) return;
-			const pad = (n: any) => (n.radius || 5) + 20;
-			const minX = Math.min(...placed.map((n) => n.x - pad(n)));
-			const maxX = Math.max(...placed.map((n) => n.x + pad(n)));
-			const minY = Math.min(...placed.map((n) => n.y - pad(n)));
-			const maxY = Math.max(...placed.map((n) => n.y + pad(n)));
+			let minX = Infinity;
+			let maxX = -Infinity;
+			let minY = Infinity;
+			let maxY = -Infinity;
+			for (const n of nodes as any[]) {
+				if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) continue;
+				const pad = (n.radius || 5) + 20;
+				if (n.x - pad < minX) minX = n.x - pad;
+				if (n.x + pad > maxX) maxX = n.x + pad;
+				if (n.y - pad < minY) minY = n.y - pad;
+				if (n.y + pad > maxY) maxY = n.y + pad;
+			}
+			if (!Number.isFinite(minX)) return;
 			const k = Math.max(
 				0.05,
 				Math.min(6, 0.95 / Math.max((maxX - minX) / width, (maxY - minY) / height)),

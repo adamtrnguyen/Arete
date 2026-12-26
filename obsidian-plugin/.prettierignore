@@ -8,4 +8,5 @@ package.json
 # Build and generated output.
 coverage/
 main.js
+force-graph-3d.js
 styles.css

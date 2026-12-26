@@ -212,3 +212,24 @@ def test_warm_noop_sync_skips_writeback_file_reads(root: Path, tmp_path: Path):
 
     assert run_once() == 3  # cold sync writes nid/cid into all 3 files
     assert run_once() == 0  # warm no-op sync reads 0 files in Stage 4 write-back
+
+
+def test_warm_unchanged_sync_skips_sqlite_note_writes(root: Path, tmp_path: Path):
+    """A warm sync where Anki reports `changed=False` writes 0 card cache rows."""
+    write_vault(root, files=3, cards=5)
+    cache = SpyCache(tmp_path / "cache.db")
+
+    class NoopAnki(FakeAnki):
+        async def sync_notes(self, batch):
+            out = await super().sync_notes(batch)
+            for u in out:
+                u.changed = False
+            return out
+
+    anki = NoopAnki()
+    sync(root, anki, cache)
+    assert sum(cache.batches) > 0  # cold sync populates cache
+
+    cache.batches.clear()
+    sync(root, anki, cache)
+    assert cache.batches == []  # warm unchanged sync skips redundant SQLite writes

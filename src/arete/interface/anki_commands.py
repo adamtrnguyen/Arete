@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from typing import Annotated, Any
@@ -149,7 +150,12 @@ def _run_anki_action(
 @anki_app.command("stats")
 def anki_stats(
     ctx: typer.Context,
-    nids: Annotated[str, typer.Option(help="Comma-separated list of Note IDs (or JSON list).")],
+    nids: Annotated[
+        str,
+        typer.Option(
+            help="Comma-separated list of Note IDs, JSON list, or '-' to read from stdin."
+        ),
+    ],
     json_output: Annotated[
         bool,
         typer.Option(
@@ -163,7 +169,8 @@ def anki_stats(
     anki_base: AnkiBaseOption = None,
 ):
     """Fetch card statistics for the given Note IDs."""
-    nids_list = _parse_int_list(nids, "--nids")
+    raw_nids = sys.stdin.read() if nids.strip() == "-" else nids
+    nids_list = _parse_int_list(raw_nids, "--nids")
 
     if not nids_list:
         if json_output:
@@ -189,7 +196,7 @@ def anki_stats(
     result = [asdict(s) for s in stats]
 
     if json_output:
-        typer.echo(json.dumps(result, indent=2))
+        typer.echo(json.dumps(result, separators=(",", ":")))
     else:
         import rich
         from rich.table import Table

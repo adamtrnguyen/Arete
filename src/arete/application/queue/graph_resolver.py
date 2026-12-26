@@ -16,6 +16,7 @@ from arete.application.utils.common import sanitize
 from arete.application.utils.fs import iter_markdown_files
 from arete.application.utils.text import frontmatter_slice, normalize_filename, parse_frontmatter
 from arete.domain.graph import CardNode, DependencyGraph
+from arete.domain.interfaces import ContentCache
 from arete.domain.ownership import id_key, is_arete_id
 
 if TYPE_CHECKING:
@@ -84,13 +85,81 @@ class GraphHealthResult:
 logger = logging.getLogger(__name__)
 
 
-def _parse_graph_file(md_path: Path, graph: DependencyGraph) -> list[Any] | None:
-    """Read and validate frontmatter for one markdown file; record parse failures on `graph`."""
-    try:
-        text = md_path.read_text(encoding="utf-8")
-        if not _may_hold_cards(text):
+_GRAPH_NOT_ARETE: dict[str, Any] = {"__not_arete__": True}
+
+
+def _read_frontmatter_header(md_path: Path) -> str | None:
+    """Stream-read only the YAML frontmatter block, stopping at the closing `---`."""
+    with md_path.open("r", encoding="utf-8") as fh:
+        first = fh.readline()
+        if not first:
             return None
-        meta, _ = parse_frontmatter(text)
+        first_clean = first.lstrip("\ufeff")
+        if first_clean.rstrip("\n").strip() != "---":
+            return None
+        fm_lines: list[str] = []
+        for line in fh:
+            if line.rstrip("\n").rstrip() == "---":
+                return f"---\n{''.join(fm_lines)}---\n"
+            fm_lines.append(line)
+    return None
+
+
+def _cards_from_meta(meta: dict[str, Any]) -> list[Any] | None:
+    if not meta or meta.get("arete") is not True:
+        return None
+    cards = meta.get("cards", [])
+    return cards if isinstance(cards, list) else None
+
+
+_CACHE_MISS = object()
+
+
+def _lookup_graph_cache(md_path: Path, cache: ContentCache | None) -> tuple[Any, Any]:
+    """Return `(stat_result, cached_cards_or_miss)` from `files` / `graph_files` cache."""
+    if cache is None:
+        return None, _CACHE_MISS
+    try:
+        st = md_path.stat()
+        cached = cache.get_file_meta_by_stat(md_path, st.st_mtime, st.st_size)
+        if cached is None:
+            cached = cache.get_graph_meta_by_stat(md_path, st.st_mtime, st.st_size)
+        if cached is not None:
+            return st, None if cached == _GRAPH_NOT_ARETE else _cards_from_meta(cached)
+        return st, _CACHE_MISS
+    except Exception as e:
+        logger.debug(f"Graph cache lookup skipped for {md_path}: {e}")
+        return None, _CACHE_MISS
+
+
+def _record_graph_cache(
+    pending_cache: list[tuple[Path, dict[str, Any], float, int]] | None,
+    md_path: Path,
+    st: Any,
+    meta: dict[str, Any],
+) -> None:
+    if st is not None and pending_cache is not None:
+        pending_cache.append((md_path, meta, st.st_mtime, st.st_size))
+
+
+def _parse_graph_file(
+    md_path: Path,
+    graph: DependencyGraph,
+    *,
+    cache: ContentCache | None = None,
+    pending_cache: list[tuple[Path, dict[str, Any], float, int]] | None = None,
+) -> list[Any] | None:
+    """Read and validate frontmatter for one markdown file; record parse failures on `graph`."""
+    st, hit = _lookup_graph_cache(md_path, cache)
+    if hit is not _CACHE_MISS:
+        return hit
+
+    try:
+        header = _read_frontmatter_header(md_path)
+        if header is None or not _may_hold_cards(header):
+            _record_graph_cache(pending_cache, md_path, st, _GRAPH_NOT_ARETE)
+            return None
+        meta, _ = parse_frontmatter(header)
     except Exception as e:
         logger.warning(f"Failed to parse {md_path}: {e}")
         graph.skipped_files.append((str(md_path), str(e)))
@@ -100,10 +169,9 @@ def _parse_graph_file(md_path: Path, graph: DependencyGraph) -> list[Any] | None
         logger.warning(f"Failed to parse {md_path}: {err}")
         graph.skipped_files.append((str(md_path), err))
         return None
-    if not meta or meta.get("arete") is not True:
-        return None
-    cards = meta.get("cards", [])
-    return cards if isinstance(cards, list) else None
+    cards = _cards_from_meta(meta)
+    _record_graph_cache(pending_cache, md_path, st, meta if cards is not None else _GRAPH_NOT_ARETE)
+    return cards
 
 
 def _index_card_entry(
@@ -185,7 +253,7 @@ def _link_pending_deps(
         _add_dep_edges(card_id, own_file, related, graph.add_related, card_file, index, graph)
 
 
-def build_graph(vault_root: Path) -> DependencyGraph:
+def build_graph(vault_root: Path, *, cache: ContentCache | None = None) -> DependencyGraph:
     """Build a complete dependency graph from all markdown files in the vault.
 
     Scans for files with cards that have `id` and `deps` fields.
@@ -201,9 +269,16 @@ def build_graph(vault_root: Path) -> DependencyGraph:
     card_file: dict[str, str] = {}
     pending_deps: list[tuple[str, list[str], list[str]]] = []
     first_by_key: dict[str, str] = {}
+    pending_cache: list[tuple[Path, dict[str, Any], float, int]] = []
+
+    if cache is not None:
+        try:
+            cache.preload()
+        except Exception as e:
+            logger.debug(f"Graph cache preload skipped: {e}")
 
     for md_path in iter_markdown_files(vault_root):
-        cards = _parse_graph_file(md_path, graph)
+        cards = _parse_graph_file(md_path, graph, cache=cache, pending_cache=pending_cache)
         if cards is None:
             continue
         fkey = str(md_path)
@@ -216,6 +291,12 @@ def build_graph(vault_root: Path) -> DependencyGraph:
             _index_card_entry(
                 card, md_path, fkey, graph, first_by_key, file_cards, card_file, pending_deps
             )
+
+    if cache is not None and pending_cache:
+        try:
+            cache.set_graph_metas(pending_cache)
+        except Exception as e:
+            logger.debug(f"Graph cache write skipped: {e}")
 
     index = _FileIndex(file_cards, by_basename, by_relpath, vault_root)
     _link_pending_deps(pending_deps, card_file, index, graph)
@@ -435,9 +516,9 @@ def vault_relative(path: str, vault_root: PurePath) -> str:
         return path
 
 
-def check_graph_health(vault_root: Path) -> GraphHealthResult:
+def check_graph_health(vault_root: Path, *, cache: ContentCache | None = None) -> GraphHealthResult:
     """Build the vault graph and report cycles, isolated cards, unresolved refs and counts."""
-    graph = build_graph(vault_root)
+    graph = build_graph(vault_root, cache=cache) if cache is not None else build_graph(vault_root)
 
     def rel(path: str) -> str:
         return vault_relative(path, vault_root)
@@ -537,9 +618,9 @@ class GraphExport:
     skipped_files: list[str]
 
 
-def export_graph(vault_root: Path) -> GraphExport:
+def export_graph(vault_root: Path, *, cache: ContentCache | None = None) -> GraphExport:
     """Build the vault graph and flatten it for a client."""
-    graph = build_graph(vault_root)
+    graph = build_graph(vault_root, cache=cache) if cache is not None else build_graph(vault_root)
 
     def rel(path: str) -> str:
         return vault_relative(path, vault_root)

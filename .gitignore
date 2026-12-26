@@ -29,6 +29,7 @@ release_artifacts/
 node_modules/
 obsidian-plugin/node_modules/
 obsidian-plugin/main.js
+obsidian-plugin/force-graph-3d.js
 obsidian-plugin/coverage/
 
 # IDE

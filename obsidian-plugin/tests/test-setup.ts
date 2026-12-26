@@ -286,7 +286,12 @@ jest.mock('obsidian', () => {
 		App: jest.fn().mockImplementation(() => ({
 			vault: {
 				configDir: '.obsidian',
-				adapter: { getBasePath: jest.fn() },
+				adapter: {
+					getBasePath: jest.fn(),
+					exists: jest.fn().mockResolvedValue(false),
+					read: jest.fn().mockResolvedValue(''),
+					write: jest.fn().mockResolvedValue(undefined),
+				},
 				getMarkdownFiles: jest.fn().mockReturnValue([]),
 				read: jest.fn(),
 				process: jest.fn(),
@@ -454,6 +459,7 @@ jest.mock('obsidian', () => {
 
 export const createMockChildProcess = () => {
 	const child: any = new EventEmitter();
+	child.stdin = { write: jest.fn(), end: jest.fn(), on: jest.fn() };
 	child.stdout = Object.assign(new EventEmitter(), { setEncoding: jest.fn() });
 	child.stderr = Object.assign(new EventEmitter(), { setEncoding: jest.fn() });
 	child.unref = jest.fn();

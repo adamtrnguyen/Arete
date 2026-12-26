@@ -853,3 +853,51 @@ def test_arete_prefixed_filename_ref_resolves(tmp_path: Path):
         "arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N1"
     ]
     assert not graph.unresolved_refs.get("arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2")
+
+
+def test_build_graph_with_content_cache_matches_and_invalidates_on_edit(tmp_path: Path):
+    """Cached `build_graph` matches uncached output and invalidates on file edit."""
+    from arete.infrastructure.persistence.cache import ContentCache
+
+    note_a = tmp_path / "a.md"
+    note_b = tmp_path / "b.md"
+    plain = tmp_path / "plain.md"
+    note_a.write_text(
+        "---\narete: true\ncards:\n"
+        "  - id: arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N1\n"
+        "    Front: A\n    Back: 1\n---\nbody\n",
+        encoding="utf-8",
+    )
+    note_b.write_text(
+        "---\narete: true\ncards:\n"
+        "  - id: arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2\n"
+        "    Front: B\n    Back: 2\n    deps:\n      requires: [a]\n---\nbody\n",
+        encoding="utf-8",
+    )
+    plain.write_text("# Plain note without frontmatter\n", encoding="utf-8")
+
+    uncached = build_graph(tmp_path)
+    cache = ContentCache(tmp_path / "cache.db")
+    try:
+        cold = build_graph(tmp_path, cache=cache)
+        warm = build_graph(tmp_path, cache=cache)
+        assert set(warm.nodes) == set(uncached.nodes) == set(cold.nodes)
+        assert warm.get_prerequisites("arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2") == [
+            "arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N1"
+        ]
+        # Does not pollute sync's `files` table with unsynced notes
+        assert cache._conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 0
+        assert cache._conn.execute("SELECT COUNT(*) FROM graph_files").fetchone()[0] == 3
+
+        # Editing note_b changes size/mtime and invalidates the cached graph entry
+        note_b.write_text(
+            "---\narete: true\ncards:\n"
+            "  - id: arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2\n"
+            "    Front: B updated\n    Back: 2\n---\n",
+            encoding="utf-8",
+        )
+        updated = build_graph(tmp_path, cache=cache)
+        assert updated.get_prerequisites("arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2") == []
+        assert updated.nodes["arete_01J9Z8Y7X6W5V4T3S2R1Q0P9N2"].title == "B updated"
+    finally:
+        cache.close()

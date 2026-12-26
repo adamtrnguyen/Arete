@@ -167,8 +167,39 @@ def test_anki_stats_command(monkeypatch):
     )
 
     assert result.exit_code == 0
-    assert '"difficulty": 0.5' in result.stdout
+    payload = json.loads(result.stdout)
+    assert payload[0]["difficulty"] == 0.5
     assert fake_repo.requested_nids == [[123]]
+    assert fake_repo.closed is True
+
+
+def test_anki_stats_reads_nids_from_stdin(monkeypatch):
+    fake_repo = FakeStatsRepository(card_stats=_sample_stats())
+
+    async def fake_get_repo(_config: AppConfig) -> FakeStatsRepository:
+        return fake_repo
+
+    monkeypatch.setattr("arete.composition.factory.get_stats_repo", fake_get_repo)
+
+    result = runner.invoke(
+        app,
+        [
+            "anki",
+            "stats",
+            "--nids",
+            "-",
+            "--backend",
+            "ankiconnect",
+            "--anki-connect-url",
+            "http://fake",
+        ],
+        input="[123, 456]",
+    )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload[0]["card_id"] == 123
+    assert fake_repo.requested_nids == [[123, 456]]
     assert fake_repo.closed is True
 
 
@@ -436,7 +467,9 @@ def test_graph_check_clean(monkeypatch, tmp_path):
     graph.add_node(CardNode("a", "A", "/a.md", 1))
     graph.add_node(CardNode("b", "B", "/b.md", 1))
     graph.add_requires("a", "b")
-    monkeypatch.setattr("arete.application.queue.graph_resolver.build_graph", lambda _root: graph)
+    monkeypatch.setattr(
+        "arete.application.queue.graph_resolver.build_graph", lambda _root, **_kw: graph
+    )
 
     result = runner.invoke(app, ["graph", "check", str(tmp_path)])
     assert result.exit_code == 0
@@ -451,7 +484,9 @@ def test_graph_check_with_cycles(monkeypatch, tmp_path):
     graph.add_node(CardNode("b", "B", "/b.md", 1))
     graph.add_requires("a", "b")
     graph.add_requires("b", "a")
-    monkeypatch.setattr("arete.application.queue.graph_resolver.build_graph", lambda _root: graph)
+    monkeypatch.setattr(
+        "arete.application.queue.graph_resolver.build_graph", lambda _root, **_kw: graph
+    )
 
     result = runner.invoke(app, ["graph", "check", str(tmp_path)])
     assert result.exit_code == 1
@@ -459,7 +494,7 @@ def test_graph_check_with_cycles(monkeypatch, tmp_path):
 
 
 def test_graph_check_json_redirects_chatter_to_stderr(monkeypatch, tmp_path):
-    def noisy_build(_root):
+    def noisy_build(_root, **_kw):
         print("library chatter")
         return DependencyGraph()
 

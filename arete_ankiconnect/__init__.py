@@ -28,7 +28,7 @@ from anki.cards import Card
 from anki.errors import NotFoundError
 from anki.notes import Note
 from aqt import gui_hooks
-from aqt.qt import QMessageBox, QTimer
+from aqt.qt import QMessageBox, QSocketNotifier, QTimer
 
 
 def _parse_anki_version(version_str: str) -> tuple[int, ...]:
@@ -81,6 +81,7 @@ class AnkiConnect(
         """Initialize the action dispatch table and HTTP server state."""
         self.log = None
         self.timer = None
+        self.acceptNotifier = None
         self.refreshTimer = None
         self.refreshPendingSince = 0.0
         self.refreshing = False
@@ -112,10 +113,12 @@ class AnkiConnect(
             port = util.setting("webBindPort")
             self.server.listen()
 
-            # parent to main window and keep reference to prevent garbage collection
+            # Parent to main window and keep reference to prevent garbage collection.
+            # Use QSocketNotifier on the listening socket so idle Anki does 0 Hz polling;
+            # run the QTimer only while active/partial client sockets remain open.
             self.timer = QTimer(self.window())
             self.timer.timeout.connect(self.advance)
-            self.timer.start(util.setting("apiPollInterval"))
+            self._attachAcceptNotifier()
         except OSError as e:
             QMessageBox.critical(
                 self.window(),
@@ -124,12 +127,38 @@ class AnkiConnect(
                 f"Make sure it is available and is not in use.\n\n{e}",
             )
 
+    def _attachAcceptNotifier(self):
+        sock = self.server.sock
+        if sock is None:
+            return
+        read_type = getattr(QSocketNotifier, "Type", QSocketNotifier).Read
+        self.acceptNotifier = QSocketNotifier(sock.fileno(), read_type, self.window())
+        self.acceptNotifier.activated.connect(self._onIncomingConnection)
+
+    def _onIncomingConnection(self, _fd=None):
+        notifier = self.acceptNotifier
+        if notifier is not None:
+            notifier.setEnabled(False)
+        try:
+            self.advance()
+        finally:
+            if (
+                self.acceptNotifier is notifier
+                and notifier is not None
+                and self.server.sock is not None
+            ):
+                notifier.setEnabled(True)
+
     def ensureRunning(self):
         self.initLogging()
         if self.server.sock is None:
             self.startWebServer()
 
     def shutdown(self):
+        if self.acceptNotifier is not None:
+            self.acceptNotifier.setEnabled(False)
+            self.acceptNotifier.deleteLater()
+            self.acceptNotifier = None
         if self.timer is not None:
             self.timer.stop()
             self.timer = None
@@ -151,6 +180,13 @@ class AnkiConnect(
 
     def advance(self):
         self.server.advance()
+        if self.timer is None:
+            return
+        if self.server.clients:
+            if not self.timer.isActive():
+                self.timer.start(util.setting("apiPollInterval"))
+        elif self.acceptNotifier is not None and self.timer.isActive():
+            self.timer.stop()
 
     @staticmethod
     def _apiKeyMatches(provided, expected):

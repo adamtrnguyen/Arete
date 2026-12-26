@@ -596,17 +596,23 @@ describe('AretePlugin commands, views and status bar', () => {
 			expect(saved.project_root).toBe(`${home}2/arete`);
 		});
 
-		test('saveStats stores the deduplicated stats cache beside the settings', async () => {
+		test('saveStats stores the deduplicated stats cache in stats-cache.json without rewriting data.json', async () => {
 			const stat = { cardId: 10, noteId: 99, lapses: 1, ease: 2500 };
 			const cache = {
 				concepts: { 'A.md': { cardStats: { 10: stat, 99: stat } } },
 			};
 			(plugin.statsService.getCache as jest.Mock).mockReturnValue(cache);
+			(plugin.saveData as jest.Mock).mockClear();
+			const writeSpy = plugin.app.vault.adapter.write as jest.Mock;
+			writeSpy.mockClear();
 
 			await plugin.saveStats();
 
-			const savedCache = (plugin.saveData as jest.Mock).mock.calls.pop()![0].statsCache;
-			expect(savedCache).toEqual({
+			expect(plugin.saveData).not.toHaveBeenCalled();
+			expect(writeSpy).toHaveBeenCalledTimes(1);
+			const [writtenPath, writtenJson] = writeSpy.mock.calls[0];
+			expect(writtenPath).toBe('test-plugin-dir/stats-cache.json');
+			expect(JSON.parse(writtenJson)).toEqual({
 				concepts: { 'A.md': { cardStats: { 10: stat } } },
 			});
 			// In-memory noteId alias stays intact for gutter lookup.

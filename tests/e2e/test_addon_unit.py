@@ -1497,3 +1497,147 @@ def test_tier3_refresh_and_validation_hygiene(host: AddonHost):
         assert updates == []
     finally:
         host.col.models.update_dict = orig_update  # type: ignore[method-assign]
+
+
+class _FakeQtSignal:
+    def __init__(self) -> None:
+        self.callbacks: list[Any] = []
+
+    def connect(self, cb: Any) -> None:
+        self.callbacks.append(cb)
+
+    def emit(self, *args: Any) -> None:
+        for cb in list(self.callbacks):
+            cb(*args)
+
+
+class _FakeQtTimer:
+    def __init__(self, _parent: Any) -> None:
+        self.timeout = _FakeQtSignal()
+        self._active = False
+        self.starts: list[int] = []
+        self.stops = 0
+
+    def start(self, ms: int) -> None:
+        self._active = True
+        self.starts.append(ms)
+
+    def stop(self) -> None:
+        self._active = False
+        self.stops += 1
+
+    def isActive(self) -> bool:
+        return self._active
+
+
+class _FakeQtSocketNotifier:
+    class Type:
+        Read = 1
+
+    def __init__(self, fd: int, kind: int, _parent: Any, events: list[str]) -> None:
+        self.fd = fd
+        self.kind = kind
+        self.activated = _FakeQtSignal()
+        self.enabled = True
+        self.deleted = False
+        self._events = events
+
+    def setEnabled(self, value: bool) -> None:
+        self.enabled = value
+        self._events.append(f"notifier:enabled={value}")
+
+    def deleteLater(self) -> None:
+        self.deleted = True
+        self._events.append("notifier:deleteLater")
+
+
+class _FakeListenSock:
+    def fileno(self) -> int:
+        return 42
+
+
+class _FakeAddonWebServer:
+    def __init__(self, _handler: Any, events: list[str]) -> None:
+        self.sock: _FakeListenSock | None = None
+        self.clients: list[str] = []
+        self._events = events
+
+    def listen(self) -> None:
+        self.sock = _FakeListenSock()
+
+    def advance(self) -> None:
+        self._events.append("server:advance")
+
+    def close(self) -> None:
+        self._events.append("server:close")
+        self.sock = None
+        self.clients = []
+
+
+def _build_notifier_addon(events: list[str]) -> Any:
+    class NotifierFactory(_FakeQtSocketNotifier):
+        def __init__(self, fd: int, kind: int, parent: Any) -> None:
+            super().__init__(fd, kind, parent, events)
+
+    ns: dict[str, Any] = {
+        "contextlib": __import__("contextlib"),
+        "hmac": __import__("hmac"),
+        "inspect": __import__("inspect"),
+        "json": json,
+        "threading": __import__("threading"),
+        "time": time,
+        "Card": Any,
+        "Note": Any,
+        "NotFoundError": Exception,
+        "QMessageBox": types.SimpleNamespace(critical=lambda *a: None),
+        "QSocketNotifier": NotifierFactory,
+        "QTimer": _FakeQtTimer,
+        "util": types.SimpleNamespace(setting=lambda k: 25 if k == "apiPollInterval" else 8765),
+        "web": types.SimpleNamespace(WebServer=lambda h: _FakeAddonWebServer(h, events)),
+        "format_success_reply": lambda _v, r: r,
+        "format_exception_reply": lambda _v, e: str(e),
+        **{
+            name: type(name, (), {})
+            for name in (
+                "AreteActions",
+                "DeckActions",
+                "NoteActions",
+                "CardActions",
+                "ModelActions",
+                "MediaActions",
+                "GuiActions",
+            )
+        },
+    }
+    cls = load_addon_names("__init__.py", ["AnkiConnect"], ns)["AnkiConnect"]
+    ac = cls()
+    ac.window = lambda: None
+    return ac
+
+
+def test_ankiconnect_uses_qsocketnotifier_and_stops_timer_when_idle():
+    """Verify QSocketNotifier attaches at 0 Hz idle and disables before socket close."""
+    events: list[str] = []
+    ac = _build_notifier_addon(events)
+
+    ac.startWebServer()
+    assert ac.acceptNotifier is not None and ac.acceptNotifier.fd == 42
+    assert ac.timer is not None and ac.timer.isActive() is False  # 0 Hz idle polling
+
+    # Incoming request with a slow client remaining -> timer starts
+    ac.server.clients = ["partial-client"]
+    ac.acceptNotifier.activated.emit(42)
+    assert ac.timer.isActive() is True and ac.timer.starts == [25]
+    assert ac.acceptNotifier.enabled is True
+
+    # Client finishes -> timer stops again
+    ac.server.clients = []
+    ac.advance()
+    assert ac.timer.isActive() is False
+
+    # Shutdown disables & deletes QSocketNotifier BEFORE closing the listening socket
+    events.clear()
+    ac.shutdown()
+    assert events.index("notifier:enabled=False") < events.index("server:close")
+    assert events.index("notifier:deleteLater") < events.index("server:close")
+    assert ac.acceptNotifier is None and ac.timer is None

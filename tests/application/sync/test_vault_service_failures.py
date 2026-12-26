@@ -140,18 +140,25 @@ def test_record_synced_skips_a_file_whose_yaml_no_longer_parses(vault):
     bad.write_text("---\nkey: : value\n---\n", encoding="utf-8")
     cache = MagicMock(spec=ContentCache)
     VaultService(vault, cache).record_synced([bad, good])
-    assert [c.args[0] for c in cache.set_file_meta.call_args_list] == [good]
+    assert cache.set_file_metas.call_count == 1
+    assert [row[0] for row in cache.set_file_metas.call_args.args[0]] == [good]
 
 
 def test_record_synced_logs_a_failure_and_still_records_the_rest(vault, caplog):
-    first = write_note(vault, "First.md")
+    missing = vault / "Missing.md"
     second = write_note(vault, "Second.md")
     cache = MagicMock(spec=ContentCache)
-    cache.set_file_meta.side_effect = [RuntimeError("db locked"), None]
     with caplog.at_level(logging.WARNING):
-        VaultService(vault, cache).record_synced([first, second])
-    assert "could not record First.md as synced: db locked" in caplog.text
-    assert cache.set_file_meta.call_count == 2
+        VaultService(vault, cache).record_synced([missing, second])
+    assert "could not record Missing.md as synced" in caplog.text
+    assert cache.set_file_metas.call_count == 1
+    assert [row[0] for row in cache.set_file_metas.call_args.args[0]] == [second]
+
+    caplog.clear()
+    cache.set_file_metas.side_effect = RuntimeError("db locked")
+    with caplog.at_level(logging.WARNING):
+        VaultService(vault, cache).record_synced([second])
+    assert "could not record 1 synced files: db locked" in caplog.text
 
 
 # --- format_vault ---

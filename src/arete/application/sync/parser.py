@@ -111,6 +111,7 @@ class MarkdownParser:
         if not allow_cached_render(render_key_matches, ids_match, contested, fresh_media):
             return None
         cached.source_file, cached.source_index = md_path, idx
+        cached.from_cache = True
         return cached
 
     def source_field(self, md_path: Path, line: int, arete_id: str) -> str | None:

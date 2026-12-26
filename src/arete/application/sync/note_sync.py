@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Collection, Mapping, Sequence
-from contextlib import AsyncExitStack
+from collections.abc import AsyncGenerator, Collection, Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from arete.domain.interfaces import NoteStorePort, NoteStoreSession
 from arete.domain.models import (
@@ -159,6 +159,17 @@ class NoteSync:
         self._outcomes: dict[CardLoc, tuple[int | None, str | None]] = {}
         self._snapshot: dict[int, HeldNote | None] = {}
         self._initial_slots: dict[FrontSlot, frozenset[int]] = {}
+        self._shared_session: _LazySession | None = None
+
+    @asynccontextmanager
+    async def session_scope(self) -> AsyncGenerator[None, None]:
+        """Hold one lazy store session across prefetch, batches, and source-line rewrites."""
+        async with AsyncExitStack() as stack:
+            self._shared_session = _LazySession(self._store, stack)
+            try:
+                yield
+            finally:
+                self._shared_session = None
 
     async def sync_notes(self, work_items: list[WorkItem]) -> list[UpdateItem]:
         """Plan and execute one batch of vault cards over a lazy store session."""
@@ -176,8 +187,11 @@ class NoteSync:
         )
         changed: dict[CardLoc, bool] = {}
         try:
-            async with AsyncExitStack() as stack:
-                await self._run(_LazySession(self._store, stack), draft, changed)
+            if self._shared_session is not None:
+                await self._run(self._shared_session, draft, changed)
+            else:
+                async with AsyncExitStack() as stack:
+                    await self._run(_LazySession(self._store, stack), draft, changed)
         except AddonOutdated:
             raise
         except Exception as e:
@@ -209,13 +223,11 @@ class NoteSync:
     async def prefetch(self, nids: Collection[int], models: Collection[str]) -> None:
         """Read note types, decks, and declared notes in one session before batches run."""
         try:
-            async with self._store.session() as s:
-                await self._load_types(s, models)
-                self._claims = resolve_vault_claims(self._claims, self._types)
-                async with self._decks_lock:
-                    if self._decks is None:
-                        self._decks = {d.casefold() for d in await s.deck_names()}
-                held = await s.read_notes(sorted(set(nids)))
+            if self._shared_session is not None:
+                held = await self._prefetch_with(self._shared_session, nids, models)
+            else:
+                async with self._store.session() as s:
+                    held = await self._prefetch_with(s, nids, models)
         except AddonOutdated:
             raise
         except Exception as e:
@@ -225,6 +237,16 @@ class NoteSync:
         for nid, note in held.items():
             self._index_snapshot_note(nid, note, slots)
         self._initial_slots = {k: frozenset(v) for k, v in slots.items()}
+
+    async def _prefetch_with(
+        self, s: NoteStoreSession, nids: Collection[int], models: Collection[str]
+    ) -> dict[int, HeldNote | None | Exception]:
+        await self._load_types(s, models)
+        self._claims = resolve_vault_claims(self._claims, self._types)
+        async with self._decks_lock:
+            if self._decks is None:
+                self._decks = {d.casefold() for d in await s.deck_names()}
+        return await s.read_notes(sorted(set(nids)))
 
     async def rewrite_fields(
         self, items: Sequence[tuple[int, str, dict[str, str]]]
@@ -239,8 +261,11 @@ class NoteSync:
         if self._dry or not changes:
             return {}
         try:
-            async with self._store.session() as s:
-                errors = await s.apply_changes(changes)
+            if self._shared_session is not None:
+                errors = await self._shared_session.apply_changes(changes)
+            else:
+                async with self._store.session() as s:
+                    errors = await s.apply_changes(changes)
         except AddonOutdated:
             raise
         except Exception as e:

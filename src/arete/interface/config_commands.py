@@ -6,11 +6,10 @@ import asyncio
 import json
 from dataclasses import asdict
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from arete.application.config import AppConfig, default_config_path
 from arete.interface._common import (
     get_cli_state,
     make_typer,
@@ -24,6 +23,9 @@ from arete.interface._options import (
     BackendOption,
     JsonOption,
 )
+
+if TYPE_CHECKING:
+    from arete.application.config import AppConfig
 
 config_app = make_typer(name="config", help="Manage arete configuration.")
 
@@ -58,6 +60,8 @@ def config_show(ctx: typer.Context):
 @config_app.command("open")
 def config_open(ctx: typer.Context):
     """Open the config file in your default editor."""
+    from arete.application.config import default_config_path
+
     state = get_cli_state(ctx)
     cfg_path = (
         state.config_file.expanduser() if state.config_file is not None else default_config_path()

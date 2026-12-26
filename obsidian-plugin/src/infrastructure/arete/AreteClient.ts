@@ -53,14 +53,7 @@ export class AreteClient
 		if (nids.length <= AreteClient.STATS_BATCH_SIZE) {
 			return this.runAnki(['stats', '--nids', JSON.stringify(nids)]);
 		}
-		const combined: unknown[] = [];
-		for (let i = 0; i < nids.length; i += AreteClient.STATS_BATCH_SIZE) {
-			const batch = nids.slice(i, i + AreteClient.STATS_BATCH_SIZE);
-			const part = await this.runAnki(['stats', '--nids', JSON.stringify(batch)]);
-			if (!Array.isArray(part)) return part;
-			combined.push(...part);
-		}
-		return combined;
+		return this.runAnki(['stats', '--nids', '-'], JSON.stringify(nids));
 	}
 
 	async suspendCards(cardIds: number[]): Promise<boolean> {
@@ -154,8 +147,8 @@ export class AreteClient
 	}
 
 	/** `arete anki <args>` with the backend settings. */
-	private runAnki(args: string[]): Promise<any> {
-		return this.runCLI(['anki', ...args, ...this.backendArgs()]);
+	private runAnki(args: string[], stdin?: string): Promise<any> {
+		return this.runCLI(['anki', ...args, ...this.backendArgs()], stdin);
 	}
 
 	private backendArgs(): string[] {
@@ -170,13 +163,17 @@ export class AreteClient
 	}
 
 	/** Run `arete <args>`; resolve with the JSON it prints, reject on any other outcome. */
-	private async runCLI(args: string[]): Promise<any> {
+	private async runCLI(args: string[], stdin?: string): Promise<any> {
 		const command = `arete ${args.slice(0, 2).join(' ')}`;
 		const resolved = resolvePythonCommand(this.settings, this.vaultRoot || undefined);
 		const finalArgs = [...resolved.args, ...args];
 
 		debugLog(`[Arete] Spawning: ${resolved.cmd} ${finalArgs.join(' ')}`);
-		const res = await this.processes.exec(resolved, finalArgs);
+		const res = await this.processes.exec(
+			resolved,
+			finalArgs,
+			stdin !== undefined ? { stdin } : undefined,
+		);
 		if (res.spawnError) {
 			throw new Error(
 				`Could not start Arete (${resolved.cmd}, project: ${resolved.cwd}): ${res.spawnError.message}`,

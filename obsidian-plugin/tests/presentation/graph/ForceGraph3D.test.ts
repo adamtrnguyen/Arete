@@ -1,4 +1,5 @@
 import {
+	configureForceGraph3DPath,
 	destroyForceGraph3D,
 	escapeTooltipHtml,
 	loadForceGraph3D,
@@ -31,6 +32,18 @@ describe('loadForceGraph3D', () => {
 
 	it('is the only module that requires the library', () => {
 		expect(typeof loadForceGraph3D).toBe('function');
+	});
+
+	it('falls back cleanly when a configured sidecar path is missing', () => {
+		const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			configureForceGraph3DPath('/nonexistent/force-graph-3d.js');
+			expect(typeof loadForceGraph3D()).toBe('function');
+			expect(warn).toHaveBeenCalled();
+		} finally {
+			configureForceGraph3DPath(null);
+			warn.mockRestore();
+		}
 	});
 });
 

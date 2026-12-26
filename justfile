@@ -278,7 +278,7 @@ verify: qa
 @release: verify build-python build-obsidian build-anki verify-wheel
     @echo "📦 Packaging release artifacts..."
     @cp dist/* {{RELEASE}}/
-    @cp {{PLUGIN}}/main.js {{PLUGIN}}/manifest.json {{PLUGIN}}/styles.css {{RELEASE}}/
+    @cp {{PLUGIN}}/main.js {{PLUGIN}}/force-graph-3d.js {{PLUGIN}}/manifest.json {{PLUGIN}}/styles.css {{RELEASE}}/
     @echo "✨ Release ready in {{RELEASE}}/"
     @ls -1 {{RELEASE}}/
 

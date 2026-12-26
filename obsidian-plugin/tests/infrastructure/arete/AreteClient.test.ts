@@ -46,19 +46,16 @@ describe('AreteClient: one `arete` process per call, JSON on stdout', () => {
 			expect(areteArgs()).toEqual(['anki', 'stats', '--nids', '[1,2]', ...BACKEND]);
 		});
 
-		it('getCardStats chunks large NID lists in batches of 500', async () => {
+		it('getCardStats sends large NID lists in one spawn via stdin (--nids -)', async () => {
 			const nids = Array.from({ length: 650 }, (_, i) => i + 1);
-			const child1 = cli();
-			const child2 = cli();
+			const child = cli();
 			const promise = client.getCardStats(nids);
-			reply(child1, '[{"card_id": 1}]');
-			await Promise.resolve();
-			await Promise.resolve();
-			reply(child2, '[{"card_id": 501}]');
+			reply(child, '[{"card_id": 1}, {"card_id": 501}]');
 			await expect(promise).resolves.toEqual([{ card_id: 1 }, { card_id: 501 }]);
-			expect(spawn).toHaveBeenCalledTimes(2);
-			expect(JSON.parse(areteArgs(0)[3])).toHaveLength(500);
-			expect(JSON.parse(areteArgs(1)[3])).toHaveLength(150);
+			expect(spawn).toHaveBeenCalledTimes(1);
+			expect(areteArgs(0)).toEqual(['anki', 'stats', '--nids', '-', ...BACKEND]);
+			expect(child.stdin.write).toHaveBeenCalledWith(JSON.stringify(nids));
+			expect(child.stdin.end).toHaveBeenCalledTimes(1);
 		});
 
 		it('suspendCards passes the card ids and returns the verdict', async () => {

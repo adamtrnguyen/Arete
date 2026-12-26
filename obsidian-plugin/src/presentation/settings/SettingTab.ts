@@ -14,16 +14,20 @@ export type SettingsHost = Plugin &
 		statsService?: Pick<StatsService, 'clearCache' | 'getCache' | 'recomputeProblematicCards'>;
 		graphService: GraphService;
 		saveSettings(): Promise<void>;
+		saveStats?(): Promise<void>;
 		testConfig(): Promise<void>;
 		testAnkiConnect(): Promise<void>;
 	};
 
 /** Quiet period after the last keystroke in a text field before the settings are saved. */
 const TEXT_SAVE_DELAY_MS = 500;
+/** Quiet period after dragging a threshold slider before `stats-cache.json` is persisted. */
+const STATS_SAVE_DELAY_MS = 300;
 
 export class AreteSettingTab extends PluginSettingTab {
 	plugin: SettingsHost;
 	private textSaveTimer: number | null = null;
+	private statsSaveTimer: number | null = null;
 
 	constructor(app: App, plugin: SettingsHost) {
 		super(app, plugin);
@@ -31,6 +35,7 @@ export class AreteSettingTab extends PluginSettingTab {
 		if (typeof plugin.register === 'function') {
 			plugin.register(() => {
 				void this.flushSave();
+				void this.flushStatsSave();
 			});
 		}
 	}
@@ -49,8 +54,25 @@ export class AreteSettingTab extends PluginSettingTab {
 		await this.plugin.saveSettings();
 	}
 
+	/** Persist recomputed stats cache once slider movement settles. */
+	private saveStatsSoon(): void {
+		if (this.statsSaveTimer) window.clearTimeout(this.statsSaveTimer);
+		this.statsSaveTimer = window.setTimeout(
+			() => void this.flushStatsSave(),
+			STATS_SAVE_DELAY_MS,
+		);
+	}
+
+	private async flushStatsSave(): Promise<void> {
+		if (!this.statsSaveTimer) return;
+		window.clearTimeout(this.statsSaveTimer);
+		this.statsSaveTimer = null;
+		await this.plugin.saveStats?.();
+	}
+
 	hide(): void {
 		void this.flushSave();
+		void this.flushStatsSave();
 	}
 
 	private async saveThresholdChange(): Promise<void> {
@@ -59,6 +81,7 @@ export class AreteSettingTab extends PluginSettingTab {
 			this.plugin.statsCache = this.plugin.statsService.getCache();
 		}
 		await this.plugin.saveSettings();
+		this.saveStatsSoon();
 		(this.app.workspace as any).trigger?.('arete:stats-updated');
 	}
 
@@ -255,6 +278,7 @@ export class AreteSettingTab extends PluginSettingTab {
 							this.plugin.statsCache = { concepts: {} };
 						}
 						await this.plugin.saveSettings();
+						await this.plugin.saveStats?.();
 						(this.app.workspace as any).trigger?.('arete:stats-updated');
 						this.display(); // Re-render to show algorithm-specific options
 					}),

@@ -20,6 +20,7 @@ RENDERER_LIBRARY = f"markdown {markdown.__version__}"
 # A line prefix made only of blockquote markers ("> ", ">> ", "  > ").
 _QUOTE_PREFIX = re.compile(r"[ \t]*(?:>[ \t]?)+")
 _QUOTE_LINE = re.compile(r"(?m)^[ \t]*(?:>[ \t]?)+")
+_MATH_PLACEHOLDER_RE = re.compile(r"MATHPLACEHOLDER\d+END")
 
 
 class MathProtectExtension(Extension):
@@ -49,6 +50,11 @@ class MathPreprocessor(Preprocessor):
         self.counter = 0
         self.placeholders.clear()
 
+        for line in lines:
+            if "$" in line:
+                break
+        else:
+            return lines
         lines_joined = "\n".join(lines)
         lines_processed = self._replace_math_delimiters(lines_joined)
         return lines_processed.split("\n")
@@ -154,13 +160,16 @@ class MathPostprocessor(Postprocessor):
         self.placeholders: dict[str, str] = placeholders
 
     def run(self, text: str) -> str:
+        if not self.placeholders:
+            return text
+
         # Replace complete placeholder tokens only; the END terminator keeps
         # MATHPLACEHOLDER1END from matching inside MATHPLACEHOLDER10END.
         def restore(match: re.Match[str]) -> str:
             placeholder = match.group(0)
             return self.placeholders.get(placeholder, placeholder)
 
-        return re.sub(r"MATHPLACEHOLDER\d+END", restore, text)
+        return _MATH_PLACEHOLDER_RE.sub(restore, text)
 
 
 _md_local = threading.local()

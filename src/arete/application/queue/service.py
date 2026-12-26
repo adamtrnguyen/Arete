@@ -26,7 +26,7 @@ from arete.domain.constants import (
     QueueAlgo,
 )
 from arete.domain.graph import DependencyGraph
-from arete.domain.interfaces import QueuePort
+from arete.domain.interfaces import ContentCache, QueuePort
 from arete.domain.reconciliation import allow_queue_card
 
 logger = logging.getLogger(__name__)
@@ -173,6 +173,7 @@ async def build_study_queue(
     deck_name: str = DEFAULT_QUEUE_DECK,
     reschedule: bool = True,
     enrich: bool = True,
+    cache: ContentCache | None = None,
 ) -> QueueOrchestratorResult:
     """Fetch due cards, map them to Arete ids, build the queue, and create the filtered deck.
 
@@ -197,7 +198,7 @@ async def build_study_queue(
     effective_depth = depth if (not deck or cross_deck) else 0
 
     # One graph per request: the builder, the final sort and the enrich step share it.
-    graph = build_graph(vault_root)
+    graph = build_graph(vault_root, cache=cache) if cache is not None else build_graph(vault_root)
     build_fn = build_dynamic_queue if algo == "dynamic" else build_simple_queue
     build_result = build_fn(
         vault_root=vault_root,

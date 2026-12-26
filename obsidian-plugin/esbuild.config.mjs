@@ -39,6 +39,7 @@ const context = await esbuild.context({
 	external: [
 		'obsidian',
 		'electron',
+		'3d-force-graph',
 		'@codemirror/autocomplete',
 		'@codemirror/collab',
 		'@codemirror/commands',
@@ -63,9 +64,31 @@ const context = await esbuild.context({
 	plugins: [dropUnusedWebGPU],
 });
 
+// Lazy sidecar bundle for `3d-force-graph` + `three.js` (~773 KB), loaded only when a user
+// opens a 3D graph view so Obsidian startup never compiles three.js.
+const forceGraph3dContext = await esbuild.context({
+	banner: {
+		js: banner,
+	},
+	stdin: {
+		contents: "module.exports = require('3d-force-graph');",
+		resolveDir: process.cwd(),
+		sourcefile: 'force-graph-3d-entry.js',
+	},
+	outfile: 'force-graph-3d.js',
+	bundle: true,
+	format: 'cjs',
+	target: 'es2022',
+	logLevel: 'info',
+	sourcemap: prod ? false : 'inline',
+	treeShaking: true,
+	minify: prod,
+	plugins: [dropUnusedWebGPU],
+});
+
 if (prod) {
-	await context.rebuild();
+	await Promise.all([context.rebuild(), forceGraph3dContext.rebuild()]);
 	process.exit(0);
 } else {
-	await context.watch();
+	await Promise.all([context.watch(), forceGraph3dContext.watch()]);
 }
