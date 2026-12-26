@@ -627,7 +627,7 @@
 <h3 id="6-media-dry-run-purity-and-attachment-freshness-allow_media_copy-allow_cached_render">6. Media dry-run purity and attachment freshness (<code>allow_media_copy</code>, <code>allow_cached_render</code>)</h3>
 <ul>
 <li>Dry runs resolve attachment target names read-only without creating directories or copying bytes.</li>
-<li>Each rendered <code>AnkiNote</code> records its attachment dependencies <code>(src, dest, mtime_ns, size, md5)</code>. Any edit to a referenced image (or missing copy in Anki media) sets <code>media_fresh = False</code> and invalidates the cached render.</li>
+<li>Each rendered <code>AnkiNote</code> records its attachment dependencies <code>(src, dest, mtime_ns, size, md5)</code>. Any edit to a referenced image (or missing copy in Anki media) sets <code>media_fresh = False</code> and invalidates the cached render. An embed that found no file is recorded as unresolved and is never fresh, so an attachment that arrives after its note reaches Anki on the next sync.</li>
 </ul>
 <h3 id="7-queue-deck-isolation-and-card-cap-allow_queue_card">7. Queue deck isolation and card cap (<code>allow_queue_card</code>)</h3>
 <ul>
